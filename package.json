@@ -2,7 +2,7 @@
   "name": "car-pooling-frontend",
   "version": "1.0.0",
   "private": true,
-  "main": "App.js",
+  "main": "index.js",
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android --device",
