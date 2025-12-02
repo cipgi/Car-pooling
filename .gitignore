@@ -1,0 +1,7 @@
+node_modules/
+.expo/
+.expo-shared/
+*.log
+npm-debug.log*
+yarn-error.log*
+.expo-dev-client
