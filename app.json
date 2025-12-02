@@ -5,6 +5,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "platforms": ["ios", "android", "web"],
+    "ios": {
+      "bundleIdentifier": "com.trentingo.carpooling",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.trentingo.carpooling"
+    },
     "assetBundlePatterns": ["**/*"],
     "splash": {
       "resizeMode": "contain",
