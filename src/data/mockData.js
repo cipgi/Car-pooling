@@ -72,3 +72,31 @@ export const weeklySummary = [
   { id: 'w1', label: 'Questa settimana', value: '42 km', trend: '+12% vs scorsa settimana' },
   { id: 'w2', label: 'CO₂ risparmiata', value: '45.2 kg', trend: 'equiv. 6 alberi' }
 ];
+
+export const rideRequests = [
+  {
+    id: 'req-1',
+    label: 'Casa → Polo Ferrari',
+    date: 'Oggi',
+    time: '14:00',
+    pickup: 'Piazza Duomo, Trento',
+    status: 'In attesa di conferma',
+    driver: null,
+    price: '€2.50'
+  },
+  {
+    id: 'req-2',
+    label: 'Mesiano → Rovereto',
+    date: 'Domani',
+    time: '08:15',
+    pickup: 'Dipartimento di Ingegneria',
+    status: 'Confermato',
+    driver: 'Laura Bianchi',
+    price: '€3.00'
+  }
+];
+
+export const favoriteRoutes = [
+  { id: 'fav-1', from: 'Trento Centro', to: 'Povo - Polo Ferrari', eta: '30m', seats: 3 },
+  { id: 'fav-2', from: 'Rovereto Stazione', to: 'Povo - Mesiano', eta: '55m', seats: 2 }
+];
