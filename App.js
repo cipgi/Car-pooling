@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { SafeAreaView, View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { user, nextTrips, rewards, messages, weeklySummary } from './src/data/mockData';
+import { user, nextTrips, rewards, messages, weeklySummary, rideRequests, favoriteRoutes } from './src/data/mockData';
 
 const tabs = [
   { id: 'home', label: 'Home', icon: '🏠' },
@@ -67,10 +67,18 @@ function HomeScreen() {
           <Stat label="Punti TrentinGO" value={user.stats.travelPoints} />
           <Stat label="Livello" value={user.stats.level} />
         </View>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]}>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>Proponi corsa</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.ctaButton}>
+            <Text style={styles.ctaText}>Prenota passaggio</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Riassunto senza grafico</Text>
+        <Text style={styles.sectionTitle}>Riassunto sostenibilità</Text>
         {weeklySummary.map(item => (
           <View key={item.id} style={styles.summaryItem}>
             <View>
@@ -105,6 +113,29 @@ function HomeScreen() {
           </View>
         ))}
       </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>Le tue richieste</Text>
+          <Text style={styles.subtleText}>Stato aggiornato in tempo reale</Text>
+        </View>
+        {rideRequests.map(request => (
+          <View key={request.id} style={styles.requestCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.summaryLabel}>{request.label}</Text>
+              <Text style={styles.subtleText}>{request.date} · {request.time}</Text>
+              <Text style={styles.subtleText}>Pickup: {request.pickup}</Text>
+            </View>
+            <View style={styles.requestMeta}>
+              <Text style={[styles.badge, request.status === 'Confermato' ? styles.badgeSuccess : styles.badgePending]}>
+                {request.status}
+              </Text>
+              <Text style={styles.price}>{request.price}</Text>
+              <Text style={styles.subtleText}>{request.driver ? `Autista: ${request.driver}` : 'In cerca di autista'}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
     </ScrollView>
   );
 }
@@ -112,8 +143,56 @@ function HomeScreen() {
 function SearchScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.cardPrimary}>
+        <Text style={styles.sectionTitle}>Prenota un passaggio</Text>
+        <Text style={styles.subtleLight}>Completa i dettagli e invia la richiesta agli autisti disponibili.</Text>
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Partenza</Text>
+          <View style={styles.inputFake}><Text style={styles.inputPlaceholder}>Trento Centro</Text></View>
+        </View>
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Destinazione</Text>
+          <View style={styles.inputFake}><Text style={styles.inputPlaceholder}>Povo - Polo Ferrari</Text></View>
+        </View>
+        <View style={styles.inlineInputs}>
+          <View style={[styles.formGroup, { flex: 1 }]}> 
+            <Text style={styles.formLabel}>Data</Text>
+            <View style={styles.inputFake}><Text style={styles.inputPlaceholder}>Oggi</Text></View>
+          </View>
+          <View style={[styles.formGroup, { flex: 1 }]}> 
+            <Text style={styles.formLabel}>Orario</Text>
+            <View style={styles.inputFake}><Text style={styles.inputPlaceholder}>14:00</Text></View>
+          </View>
+        </View>
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Posti richiesti</Text>
+          <View style={styles.inputFake}><Text style={styles.inputPlaceholder}>1 passeggero</Text></View>
+        </View>
+        <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]}>
+          <Text style={styles.ctaText}>Invia richiesta</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Dove vuoi andare?</Text>
+        <Text style={styles.sectionTitle}>Suggerimenti rapidi</Text>
+        <View style={styles.filterRow}>
+          {favoriteRoutes.map(route => (
+            <View key={route.id} style={styles.quickRoute}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.summaryLabel}>{route.from}</Text>
+                <Text style={styles.subtleText}>→ {route.to}</Text>
+              </View>
+              <View style={styles.routeMeta}>
+                <Text style={styles.badge}>{route.eta}</Text>
+                <Text style={styles.subtleText}>{route.seats} posti</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Viaggi disponibili</Text>
         <View style={styles.filterRow}>
           {['Tutti', 'Oggi', 'Domani', 'Solo Autisti 4.8+'].map(filter => (
             <View key={filter} style={styles.chip}>
@@ -258,6 +337,7 @@ const styles = StyleSheet.create({
   logoText: { color: '#fff', fontWeight: '700' },
   appName: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
   subtleText: { color: '#6b7280', fontSize: 13 },
+  subtleLight: { color: '#e5f5ec', fontSize: 13 },
   menuButton: { padding: 8 },
   menuIcon: { fontSize: 20 },
   container: { flex: 1 },
@@ -282,6 +362,7 @@ const styles = StyleSheet.create({
   greeting: { color: '#fff', fontSize: 22, fontWeight: '700' },
   primarySubtitle: { color: '#e5f5ec', marginTop: 4 },
   statsRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
+  actionRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   stat: { alignItems: 'flex-start', flex: 1 },
   statValue: { fontWeight: '700', fontSize: 16, color: '#0f172a' },
   sectionTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 10 },
@@ -319,6 +400,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
     alignSelf: 'flex-start'
   },
+  badgePending: { backgroundColor: '#fff7ed', color: '#c2410c' },
+  badgeSuccess: { backgroundColor: '#ecfdf3', color: '#15803d' },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: '#e5e7eb', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { color: '#111827', fontWeight: '600' },
@@ -338,6 +421,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14
   },
+  ctaSecondary: { backgroundColor: '#e5f5ec' },
+  ctaTextDark: { color: '#0a8f4b' },
+  fullWidthButton: { marginTop: 6, alignSelf: 'stretch', alignItems: 'center' },
   ctaText: { color: '#fff', fontWeight: '700' },
   messageBubble: {
     padding: 12,
@@ -380,5 +466,36 @@ const styles = StyleSheet.create({
   tabIcon: { fontSize: 18, color: '#6b7280' },
   tabIconActive: { color: '#0a8f4b' },
   tabLabel: { fontSize: 12, color: '#6b7280' },
-  tabLabelActive: { color: '#0a8f4b', fontWeight: '700' }
+  tabLabelActive: { color: '#0a8f4b', fontWeight: '700' },
+  requestCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#edf2f7',
+    gap: 12
+  },
+  requestMeta: { alignItems: 'flex-end', minWidth: 130 },
+  formGroup: { marginTop: 10 },
+  formLabel: { color: '#e5f5ec', fontWeight: '700', marginBottom: 4 },
+  inputFake: {
+    backgroundColor: '#f7f9fb',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0'
+  },
+  inputPlaceholder: { color: '#0f172a', fontWeight: '600' },
+  inlineInputs: { flexDirection: 'row', gap: 10 },
+  quickRoute: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%'
+  },
+  routeMeta: { alignItems: 'flex-end' }
 });
