@@ -11,9 +11,10 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
 
 const fallbackUser = {
+  _id: null,
   name: 'Ospite',
   location: 'Trento',
   role: 'Passeggero',
@@ -27,12 +28,6 @@ const fallbackUser = {
   },
   preferences: ['Musica: Rock/Indie', 'Chiacchierone', 'Animali ammessi']
 };
-
-const fallbackMessages = [
-  { id: 'm1', author: 'Marco Rossi', message: 'Ciao! Confermo la partenza alle 14:00 dalla stazione.', time: '09:31', role: 'driver' },
-  { id: 'm2', author: 'Alessandro', message: 'Perfetto, grazie! Ho uno zaino medio, c’è spazio nel bagagliaio?', time: '09:41', role: 'rider' },
-  { id: 'm3', author: 'Marco Rossi', message: 'Sì certo, nessun problema per il bagagliaio.', time: '09:44', role: 'driver' }
-];
 
 const memoryStore = {};
 const storage = {
@@ -66,6 +61,73 @@ const tabs = [
   { id: 'profile', label: 'Profilo', icon: '👤' }
 ];
 
+const formatTime = value => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatDate = value => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const normalizeRide = ride => {
+  const passengers = Array.isArray(ride.passengers)
+    ? ride.passengers.reduce((sum, passenger) => sum + (passenger.seats || 0), 0)
+    : 0;
+
+  const seatsLeft = typeof ride.seats === 'number' ? Math.max(ride.seats - passengers, 0) : ride.seatsLeft;
+
+  return {
+    id: ride._id || ride.id,
+    from: ride.from,
+    to: ride.to,
+    time: formatTime(ride.time),
+    duration: ride.duration,
+    driver: ride.driver,
+    driverId: ride.driverId,
+    rating: ride.rating,
+    seatsLeft,
+    price: typeof ride.price === 'number' ? `€${ride.price.toFixed(2)}` : ride.price,
+    status: ride.status,
+  };
+};
+
+const normalizeBooking = booking => ({
+  id: booking._id || booking.id,
+  rideId: booking.ride?._id || booking.ride,
+  from: booking.from,
+  to: booking.to,
+  date: formatDate(booking.time),
+  time: formatTime(booking.time || booking.hour),
+  pickup: booking.pickup || booking.meetingPoint,
+  status: booking.status,
+  driver: booking.driverName || booking.driver,
+  driverId: booking.driverId,
+  price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
+});
+
+const getStatusProps = status => {
+  const normalized = (status || '').toLowerCase();
+  if (normalized === 'confirmed') {
+    return { label: 'Confermato', style: [styles.badge, styles.badgeSuccess] };
+  }
+
+  if (normalized === 'cancelled') {
+    return { label: 'Annullato', style: [styles.badge, styles.badgeDanger] };
+  }
+
+  return { label: 'In attesa', style: [styles.badge, styles.badgePending] };
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [authToken, setAuthToken] = useState(null);
@@ -81,6 +143,11 @@ export default function App() {
   const [actionMessage, setActionMessage] = useState('');
   const [formState, setFormState] = useState({ from: '', to: '', date: '', time: '', seats: '1' });
   const [formStatus, setFormStatus] = useState({ loading: false, error: '', success: '' });
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatTarget, setChatTarget] = useState(null);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [chatInput, setChatInput] = useState('');
 
   useEffect(() => {
     const restoreToken = async () => {
@@ -129,33 +196,47 @@ export default function App() {
   const loadData = useCallback(async () => {
     setDataLoading(true);
     setDataError('');
-    try {
-      const [ridesResponse, bookingsResponse, rewardsResponse] = await Promise.all([
-        apiFetch('/rides'),
-        apiFetch('/bookings'),
-        apiFetch('/rewards')
-      ]);
-      const ridesData = ridesResponse?.rides ?? ridesResponse ?? [];
-      const bookingsData = bookingsResponse?.bookings ?? bookingsResponse ?? [];
-      setRides(Array.isArray(ridesData) ? ridesData : []);
-      setBookings(Array.isArray(bookingsData) ? bookingsData : []);
-      if (rewardsResponse) {
-        setRewards({
-          balance: rewardsResponse.balance ?? 0,
-          status: rewardsResponse.status ?? 'Bronze',
-          historyLink: rewardsResponse.historyLink ?? 'Vedi Storico',
-          items: rewardsResponse.items ?? []
-        });
-      }
-      if (bookingsResponse?.user) {
-        setUser({ ...fallbackUser, ...bookingsResponse.user });
-      }
-    } catch (error) {
-      setDataError(error.message || 'Impossibile caricare i dati.');
-    } finally {
-      setDataLoading(false);
+
+    const [ridesResult, bookingsResult, profileResult] = await Promise.allSettled([
+      apiFetch('/rides'),
+      apiFetch('/bookings/mine'),
+      apiFetch('/auth/me')
+    ]);
+
+    let normalizedRides = [];
+    let normalizedBookings = [];
+
+    if (ridesResult.status === 'fulfilled') {
+      const ridesData = ridesResult.value?.rides ?? ridesResult.value ?? [];
+      normalizedRides = Array.isArray(ridesData) ? ridesData.map(normalizeRide) : [];
+      setRides(normalizedRides);
+    } else {
+      setRides([]);
+      setDataError(prev => prev || ridesResult.reason?.message || 'Impossibile caricare le corse');
     }
-  }, [apiFetch]);
+
+    if (bookingsResult.status === 'fulfilled') {
+      const bookingsData = bookingsResult.value?.bookings ?? bookingsResult.value ?? [];
+      normalizedBookings = Array.isArray(bookingsData) ? bookingsData.map(normalizeBooking) : [];
+      setBookings(normalizedBookings);
+    } else {
+      setBookings([]);
+      setDataError(prev => prev || bookingsResult.reason?.message || 'Impossibile caricare le prenotazioni');
+    }
+
+    if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
+      setUser(prev => ({ ...fallbackUser, ...prev, ...profileResult.value.user }));
+    }
+
+    const firstBooking = normalizedBookings[0];
+    const firstRide = normalizedRides[0];
+
+    if (!chatTarget && (firstBooking?.rideId || firstRide?.id)) {
+      setChatTarget({ rideId: firstBooking?.rideId || firstRide?.id, bookingId: firstBooking?.id || null });
+    }
+
+    setDataLoading(false);
+  }, [apiFetch, chatTarget]);
 
   useEffect(() => {
     if (authToken) {
@@ -163,11 +244,27 @@ export default function App() {
     }
   }, [authToken, loadData]);
 
+  useEffect(() => {
+    if (!chatTarget && (bookings[0] || rides[0])) {
+      setChatTarget({ rideId: bookings[0]?.rideId || rides[0]?.id, bookingId: bookings[0]?.id || null });
+    }
+  }, [bookings, rides, chatTarget]);
+
+  useEffect(() => {
+    if (activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
+      return undefined;
+    }
+
+    fetchChatMessages();
+    const interval = setInterval(fetchChatMessages, 10000);
+    return () => clearInterval(interval);
+  }, [activeTab, authToken, chatTarget, fetchChatMessages]);
+
   const handleLogin = async (email, password) => {
     setAuthError('');
     setAuthLoading(true);
     try {
-      const payload = await apiFetch('/login', {
+      const payload = await apiFetch('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password })
       });
@@ -177,6 +274,9 @@ export default function App() {
       }
       await storage.setItem('authToken', token);
       setAuthToken(token);
+      if (payload?.user) {
+        setUser(prev => ({ ...fallbackUser, ...prev, ...payload.user }));
+      }
       setActiveTab('home');
     } catch (error) {
       setAuthError(error.message || 'Accesso non riuscito');
@@ -191,6 +291,8 @@ export default function App() {
     setBookings([]);
     setRides([]);
     setRewards({ balance: 0, status: 'Bronze', historyLink: 'Vedi Storico', items: [] });
+    setChatMessages([]);
+    setChatTarget(null);
     setUser(fallbackUser);
   };
 
@@ -235,17 +337,73 @@ export default function App() {
   const handleSubmitRequest = async () => {
     setFormStatus({ loading: true, error: '', success: '' });
     try {
-      await apiFetch('/bookings', {
+      const matchedRide = rides.find(ride => {
+        const fromMatch = formState.from ? ride.from?.toLowerCase().includes(formState.from.toLowerCase()) : true;
+        const toMatch = formState.to ? ride.to?.toLowerCase().includes(formState.to.toLowerCase()) : true;
+        return fromMatch && toMatch;
+      });
+
+      const rideToBook = matchedRide || rides[0];
+
+      if (!rideToBook) {
+        setFormStatus({ loading: false, error: 'Nessuna corsa disponibile per questi criteri.', success: '' });
+        return;
+      }
+
+      await apiFetch(`/rides/${rideToBook.id}/book`, {
         method: 'POST',
         body: JSON.stringify({
-          ...formState,
           seats: Number(formState.seats) || 1
         })
       });
+
       setFormStatus({ loading: false, error: '', success: 'Richiesta inviata agli autisti disponibili.' });
+      setChatTarget(prev => prev || { rideId: rideToBook.id, bookingId: null });
       loadData();
     } catch (error) {
       setFormStatus({ loading: false, error: error.message || 'Errore durante l’invio', success: '' });
+    }
+  };
+
+  const fetchChatMessages = useCallback(async () => {
+    if (!chatTarget?.rideId) {
+      return;
+    }
+
+    setChatError('');
+    setChatLoading(true);
+    try {
+      const query = chatTarget.bookingId ? `?bookingId=${chatTarget.bookingId}` : '';
+      const payload = await apiFetch(`/rides/${chatTarget.rideId}/messages${query}`);
+      setChatMessages(Array.isArray(payload) ? payload : []);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile caricare i messaggi');
+    } finally {
+      setChatLoading(false);
+    }
+  }, [apiFetch, chatTarget]);
+
+  const handleSendChatMessage = async () => {
+    if (!chatTarget?.rideId || !chatInput.trim()) {
+      return;
+    }
+
+    setChatError('');
+    try {
+      const body = { text: chatInput.trim() };
+      if (chatTarget.bookingId) {
+        body.bookingId = chatTarget.bookingId;
+      }
+
+      const response = await apiFetch(`/rides/${chatTarget.rideId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify(body)
+      });
+
+      setChatMessages(prev => [...prev, response]);
+      setChatInput('');
+    } catch (error) {
+      setChatError(error.message || 'Impossibile inviare il messaggio');
     }
   };
 
@@ -263,13 +421,13 @@ export default function App() {
   }
 
   const weeklySummary = useMemo(() => {
-    const confirmedTrips = bookings.filter(booking => (booking.status || '').toLowerCase().includes('confermato')).length;
+    const confirmedTrips = bookings.filter(booking => (booking.status || '').toLowerCase() === 'confirmed').length;
     return [
       {
         id: 'w1',
         label: 'Viaggi confermati',
         value: `${confirmedTrips} viaggi`,
-        trend: 'aggiornamento da /bookings'
+        trend: 'aggiornato dalle prenotazioni'
       },
       {
         id: 'w2',
@@ -279,6 +437,16 @@ export default function App() {
       }
     ];
   }, [bookings, rides]);
+
+  const activeChatRide = useMemo(
+    () => rides.find(ride => ride.id === chatTarget?.rideId),
+    [rides, chatTarget]
+  );
+
+  const activeChatBooking = useMemo(
+    () => bookings.find(booking => booking.id === chatTarget?.bookingId),
+    [bookings, chatTarget]
+  );
 
   const renderScreen = () => {
     switch (activeTab) {
@@ -299,7 +467,24 @@ export default function App() {
       case 'rewards':
         return <RewardsScreen rewards={rewards} />;
       case 'chat':
-        return <ChatScreen messages={fallbackMessages} />;
+        return (
+          <ChatScreen
+            messages={chatMessages}
+            loading={chatLoading}
+            error={chatError}
+            onRefresh={fetchChatMessages}
+            onSend={handleSendChatMessage}
+            inputValue={chatInput}
+            onChangeInput={setChatInput}
+            routeLabel={activeChatRide ? `${activeChatRide.from} → ${activeChatRide.to}` : 'Chat corsa'}
+            bookingStatus={activeChatBooking ? getStatusProps(activeChatBooking.status) : null}
+            availableBookings={bookings}
+            onChangeTarget={setChatTarget}
+            activeBookingId={chatTarget?.bookingId}
+            activeRideId={chatTarget?.rideId}
+            user={user}
+          />
+        );
       case 'profile':
         return <ProfileScreen user={user} onLogout={handleLogout} />;
       default:
@@ -428,27 +613,24 @@ function HomeScreen({
           <Text style={styles.subtleText}>Stato aggiornato in tempo reale</Text>
         </View>
         {rideRequests.length === 0 && <Text style={styles.subtleText}>Nessuna richiesta presente.</Text>}
-        {rideRequests.map(request => (
-          <View key={request.id} style={styles.requestCard}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.summaryLabel}>{request.label || `${request.from} → ${request.to}`}</Text>
-              <Text style={styles.subtleText}>{request.date || request.day} · {request.time || request.hour}</Text>
-              <Text style={styles.subtleText}>Pickup: {request.pickup || request.meetingPoint || 'Da definire'}</Text>
+        {rideRequests.map(request => {
+          const statusProps = getStatusProps(request.status);
+
+          return (
+            <View key={request.id} style={styles.requestCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.summaryLabel}>{request.label || `${request.from} → ${request.to}`}</Text>
+                <Text style={styles.subtleText}>{request.date || request.day} · {request.time || request.hour}</Text>
+                <Text style={styles.subtleText}>Pickup: {request.pickup || request.meetingPoint || 'Da definire'}</Text>
+              </View>
+              <View style={styles.requestMeta}>
+                <Text style={statusProps.style}>{statusProps.label}</Text>
+                {request.price ? <Text style={styles.price}>{request.price}</Text> : null}
+                <Text style={styles.subtleText}>{request.driver ? `Autista: ${request.driver}` : 'In cerca di autista'}</Text>
+              </View>
             </View>
-            <View style={styles.requestMeta}>
-              <Text
-                style={[
-                  styles.badge,
-                  (request.status || '').toLowerCase().includes('confermato') ? styles.badgeSuccess : styles.badgePending
-                ]}
-              >
-                {request.status || 'In attesa'}
-              </Text>
-              {request.price ? <Text style={styles.price}>{request.price}</Text> : null}
-              <Text style={styles.subtleText}>{request.driver ? `Autista: ${request.driver}` : 'In cerca di autista'}</Text>
-            </View>
-          </View>
-        ))}
+          );
+        })}
         {dataLoading ? <ActivityIndicator style={{ marginTop: 8 }} color="#0a8f4b" /> : null}
         {dataError ? <Text style={styles.errorText}>{dataError}</Text> : null}
       </View>
@@ -615,21 +797,89 @@ function RewardsScreen({ rewards }) {
   );
 }
 
-function ChatScreen({ messages }) {
+function ChatScreen({
+  messages,
+  loading,
+  error,
+  onRefresh,
+  onSend,
+  inputValue,
+  onChangeInput,
+  routeLabel,
+  bookingStatus,
+  availableBookings = [],
+  onChangeTarget,
+  activeBookingId,
+  activeRideId,
+  user
+}) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Chat con Marco Rossi</Text>
-        {messages.map(msg => (
-          <View key={msg.id} style={[styles.messageBubble, msg.role === 'rider' ? styles.messageSelf : styles.messageOther]}>
-            <Text style={styles.messageAuthor}>{msg.author}</Text>
-            <Text style={styles.messageText}>{msg.message}</Text>
-            <Text style={styles.messageTime}>{msg.time}</Text>
-          </View>
-        ))}
-        <View style={styles.inputStub}>
-          <Text style={styles.subtleText}>Scrivi un messaggio…</Text>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>{routeLabel}</Text>
+          {bookingStatus ? <Text style={bookingStatus.style}>{bookingStatus.label}</Text> : null}
         </View>
+
+        {availableBookings?.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+            {availableBookings.map(booking => {
+              const isActive = booking.id === activeBookingId || booking.rideId === activeRideId;
+              const statusProps = getStatusProps(booking.status);
+              return (
+                <TouchableOpacity
+                  key={booking.id}
+                  style={[styles.bookingPill, isActive ? styles.bookingPillActive : null]}
+                  onPress={() => onChangeTarget({ rideId: booking.rideId, bookingId: booking.id })}
+                >
+                  <Text style={styles.pillTitle}>{`${booking.from} → ${booking.to}`}</Text>
+                  <Text style={styles.subtleText}>{booking.date} · {booking.time}</Text>
+                  <Text style={statusProps.style}>{statusProps.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
+        {loading ? <ActivityIndicator color="#0a8f4b" style={{ marginVertical: 8 }} /> : null}
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
+
+        {messages.map(msg => {
+          const author = msg.sender?.name || msg.author || msg.sender?.email || 'Utente';
+          const isSelf = user?._id && (msg.sender?._id === user._id || msg.sender === user._id);
+          return (
+            <View
+              key={msg._id || msg.id}
+              style={[styles.messageBubble, isSelf ? styles.messageSelf : styles.messageOther]}
+            >
+              <Text style={styles.messageAuthor}>{author}</Text>
+              <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+              <Text style={styles.messageTime}>{formatTime(msg.timestamp || msg.createdAt || msg.time)}</Text>
+            </View>
+          );
+        })}
+
+        <View style={styles.messageInputRow}>
+          <TextInput
+            style={[styles.inputField, styles.messageInput]}
+            placeholder="Scrivi un messaggio..."
+            placeholderTextColor="#6b7280"
+            value={inputValue}
+            onChangeText={onChangeInput}
+          />
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.smallButton, !inputValue.trim() && styles.disabledButton]}
+            onPress={onSend}
+            disabled={!inputValue.trim()}
+          >
+            <Text style={styles.ctaText}>Invia</Text>
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
+          <Text style={styles.link}>Aggiorna chat</Text>
+        </TouchableOpacity>
       </View>
     </ScrollView>
   );
@@ -816,6 +1066,7 @@ const styles = StyleSheet.create({
   },
   badgePending: { backgroundColor: '#fff7ed', color: '#c2410c' },
   badgeSuccess: { backgroundColor: '#ecfdf3', color: '#15803d' },
+  badgeDanger: { backgroundColor: '#fef2f2', color: '#b91c1c' },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: '#e5e7eb', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { color: '#111827', fontWeight: '600' },
@@ -829,6 +1080,20 @@ const styles = StyleSheet.create({
     gap: 12
   },
   rewardTitle: { fontSize: 16, fontWeight: '700', color: '#111827' },
+  bookingPill: {
+    backgroundColor: '#f9fafb',
+    borderRadius: 12,
+    padding: 10,
+    marginRight: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    minWidth: 220
+  },
+  bookingPillActive: {
+    borderColor: '#0a8f4b',
+    backgroundColor: '#ecfdf3'
+  },
+  pillTitle: { fontWeight: '700', color: '#0f172a' },
   ctaButton: {
     backgroundColor: '#0a8f4b',
     borderRadius: 12,
@@ -840,6 +1105,7 @@ const styles = StyleSheet.create({
   ctaTextDark: { color: '#0a8f4b' },
   fullWidthButton: { marginTop: 6, alignSelf: 'stretch', alignItems: 'center' },
   ctaText: { color: '#fff', fontWeight: '700' },
+  disabledButton: { opacity: 0.6 },
   messageBubble: {
     padding: 12,
     borderRadius: 12,
@@ -850,6 +1116,8 @@ const styles = StyleSheet.create({
   messageAuthor: { fontWeight: '700', marginBottom: 4, color: '#111827' },
   messageText: { color: '#111827', marginBottom: 6 },
   messageTime: { color: '#6b7280', fontSize: 12, textAlign: 'right' },
+  messageInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  messageInput: { flex: 1 },
   inputStub: {
     borderWidth: 1,
     borderColor: '#e5e7eb',
@@ -857,6 +1125,7 @@ const styles = StyleSheet.create({
     padding: 12,
     marginTop: 6
   },
+  linkButton: { marginTop: 8 },
   profileStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
   logoutButton: {
     marginTop: 12,
