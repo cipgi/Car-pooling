@@ -34,3 +34,10 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 - `POST /auth/login`: login con email e password, restituisce access/refresh token.
 - `POST /auth/refresh`: rigenera i token usando un refresh token valido.
 - `GET /auth/me`: restituisce il profilo dell'utente autenticato (Authorization: `Bearer <access_token>`).
+- `POST /rides`: crea una corsa (ruolo `driver`).
+- `GET /rides?from&to&date`: ricerca corse disponibili.
+- `POST /rides/:id/book`: prenota una corsa (ruolo `passenger`).
+- `GET /bookings/mine`: elenca le prenotazioni dell'utente autenticato (ruolo `passenger`).
+- `PATCH /bookings/:id/status`: aggiorna lo stato di una prenotazione (ruolo `driver`).
+
+La documentazione OpenAPI è disponibile all'endpoint `/docs`.

@@ -27,12 +27,16 @@ async function issueTokens(userId) {
 router.post(
   '/register',
   asyncHandler(async (req, res) => {
-    const { email, password, name } = req.body;
+    const { email, password, name, role = 'passenger' } = req.body;
 
     if (!email || !password) {
       return res
         .status(400)
         .json({ message: 'Email e password sono obbligatorie' });
+    }
+
+    if (!['driver', 'passenger'].includes(role)) {
+      return res.status(400).json({ message: 'Ruolo non valido' });
     }
 
     const existingUser = await User.findOne({ email });
@@ -41,7 +45,7 @@ router.post(
       return res.status(409).json({ message: 'Utente già registrato' });
     }
 
-    const user = await User.create({ email, password, name });
+    const user = await User.create({ email, password, name, role });
     const tokens = await issueTokens(user._id);
 
     return res.status(201).json({ user, ...tokens });
