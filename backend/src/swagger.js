@@ -88,6 +88,33 @@ const swaggerDocument = {
           status: { type: 'string', enum: ['confirmed', 'cancelled'] },
         },
       },
+      Message: {
+        type: 'object',
+        properties: {
+          _id: { type: 'string' },
+          ride: { type: 'string' },
+          booking: { type: 'string' },
+          sender: {
+            oneOf: [
+              { type: 'string' },
+              {
+                type: 'object',
+                properties: { _id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' } },
+              },
+            ],
+          },
+          text: { type: 'string' },
+          timestamp: { type: 'string', format: 'date-time' },
+        },
+      },
+      MessageInput: {
+        type: 'object',
+        required: ['text'],
+        properties: {
+          text: { type: 'string' },
+          bookingId: { type: 'string' },
+        },
+      },
       AuthResponse: {
         type: 'object',
         properties: {
@@ -229,6 +256,64 @@ const swaggerDocument = {
         },
         responses: {
           200: { description: 'Prenotazione aggiornata', content: { 'application/json': { schema: { $ref: '#/components/schemas/Booking' } } } },
+        },
+      },
+    },
+    '/rides/{rideId}/messages': {
+      get: {
+        summary: 'Leggi i messaggi di una corsa',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'rideId', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'bookingId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          200: {
+            description: 'Messaggi della corsa',
+            content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Message' } } } },
+          },
+        },
+      },
+      post: {
+        summary: 'Invia un messaggio legato a una corsa',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'rideId', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/MessageInput' } },
+          },
+        },
+        responses: {
+          201: {
+            description: 'Messaggio creato',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Message' } } },
+          },
+        },
+      },
+    },
+    '/bookings/{bookingId}/messages': {
+      get: {
+        summary: 'Leggi i messaggi di una prenotazione',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: {
+            description: 'Messaggi della prenotazione',
+            content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Message' } } } },
+          },
+        },
+      },
+      post: {
+        summary: 'Invia un messaggio relativo a una prenotazione',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/MessageInput' } } },
+        },
+        responses: {
+          201: { description: 'Messaggio creato', content: { 'application/json': { schema: { $ref: '#/components/schemas/Message' } } } },
         },
       },
     },

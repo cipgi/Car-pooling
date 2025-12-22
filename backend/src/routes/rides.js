@@ -1,6 +1,7 @@
 import express from 'express';
 import Joi from 'joi';
 import Booking from '../models/Booking.js';
+import Message from '../models/Message.js';
 import Ride from '../models/Ride.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
@@ -27,6 +28,37 @@ const rideQuerySchema = Joi.object({
 const bookingSchema = Joi.object({
   seats: Joi.number().integer().min(1).default(1),
 });
+
+const messageSchema = Joi.object({
+  text: Joi.string().trim().min(1).max(2000).required(),
+  bookingId: Joi.string().hex().length(24),
+});
+
+const messageQuerySchema = Joi.object({
+  bookingId: Joi.string().hex().length(24),
+});
+
+async function ensureRideParticipant(rideId, userId) {
+  const ride = await Ride.findById(rideId);
+
+  if (!ride) {
+    return { ride: null, allowed: false };
+  }
+
+  const isDriver = ride.driverId.toString() === userId.toString();
+
+  if (isDriver) {
+    return { ride, allowed: true };
+  }
+
+  const booking = await Booking.findOne({
+    ride: ride._id,
+    passengerId: userId,
+    status: { $ne: 'cancelled' },
+  });
+
+  return { ride, allowed: Boolean(booking) };
+}
 
 router.post(
   '/',
@@ -125,6 +157,80 @@ router.post(
     });
 
     return res.status(201).json(booking);
+  })
+);
+
+router.get(
+  '/:rideId/messages',
+  authenticate,
+  validate(messageQuerySchema, 'query'),
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const { bookingId } = req.query;
+
+    const { ride, allowed } = await ensureRideParticipant(rideId, req.user._id);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (!allowed) {
+      return res.status(403).json({ message: 'Non autorizzato a leggere i messaggi di questa corsa' });
+    }
+
+    const filter = { ride: ride._id };
+
+    if (bookingId) {
+      filter.booking = bookingId;
+    }
+
+    const messages = await Message.find(filter)
+      .sort({ timestamp: 1 })
+      .populate('sender', 'name email');
+
+    return res.json(messages);
+  })
+);
+
+router.post(
+  '/:rideId/messages',
+  authenticate,
+  validate(messageSchema),
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const { text, bookingId } = req.body;
+
+    const { ride, allowed } = await ensureRideParticipant(rideId, req.user._id);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (!allowed) {
+      return res.status(403).json({ message: 'Non autorizzato a inviare messaggi per questa corsa' });
+    }
+
+    let booking = null;
+
+    if (bookingId) {
+      booking = await Booking.findOne({ _id: bookingId, ride: ride._id });
+
+      if (!booking) {
+        return res.status(400).json({ message: 'Prenotazione non valida per questa corsa' });
+      }
+    }
+
+    const message = await Message.create({
+      ride: ride._id,
+      booking: booking?._id,
+      sender: req.user._id,
+      text,
+      timestamp: new Date(),
+    });
+
+    const populated = await message.populate('sender', 'name email');
+
+    return res.status(201).json(populated);
   })
 );
 

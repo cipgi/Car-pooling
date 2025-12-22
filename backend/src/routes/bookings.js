@@ -1,6 +1,7 @@
 import express from 'express';
 import Joi from 'joi';
 import Booking from '../models/Booking.js';
+import Message from '../models/Message.js';
 import Ride from '../models/Ride.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
@@ -13,6 +14,24 @@ const bookingStatusSchema = Joi.object({
   status: Joi.string().valid('confirmed', 'cancelled').required(),
 });
 
+const messageSchema = Joi.object({
+  text: Joi.string().trim().min(1).max(2000).required(),
+});
+
+async function ensureBookingParticipant(bookingId, userId) {
+  const booking = await Booking.findById(bookingId);
+
+  if (!booking) {
+    return { booking: null, allowed: false };
+  }
+
+  const isOwner =
+    booking.passengerId.toString() === userId.toString() ||
+    booking.driverId.toString() === userId.toString();
+
+  return { booking, allowed: isOwner };
+}
+
 router.get(
   '/mine',
   authenticate,
@@ -20,6 +39,62 @@ router.get(
   asyncHandler(async (req, res) => {
     const bookings = await Booking.find({ passengerId: req.user._id }).sort({ createdAt: -1 });
     return res.json(bookings);
+  })
+);
+
+router.get(
+  '/:bookingId/messages',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { bookingId } = req.params;
+
+    const { booking, allowed } = await ensureBookingParticipant(bookingId, req.user._id);
+
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (!allowed) {
+      return res.status(403).json({ message: 'Non autorizzato a consultare i messaggi di questa prenotazione' });
+    }
+
+    const messages = await Message.find({ booking: booking._id })
+      .sort({ timestamp: 1 })
+      .populate('sender', 'name email');
+
+    return res.json(messages);
+  })
+);
+
+router.post(
+  '/:bookingId/messages',
+  authenticate,
+  validate(messageSchema),
+  asyncHandler(async (req, res) => {
+    const { bookingId } = req.params;
+    const { text } = req.body;
+
+    const { booking, allowed } = await ensureBookingParticipant(bookingId, req.user._id);
+
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (!allowed) {
+      return res.status(403).json({ message: 'Non autorizzato a inviare messaggi per questa prenotazione' });
+    }
+
+    const message = await Message.create({
+      ride: booking.ride,
+      booking: booking._id,
+      sender: req.user._id,
+      text,
+      timestamp: new Date(),
+    });
+
+    const populated = await message.populate('sender', 'name email');
+
+    return res.status(201).json(populated);
   })
 );
 
