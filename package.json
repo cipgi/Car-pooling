@@ -5,6 +5,7 @@
   "workspaces": ["frontend", "backend"],
   "scripts": {
     "dev:front": "npm run start --workspace frontend",
-    "dev:back": "npm run dev --workspace backend"
+    "dev:back": "npm run dev --workspace backend",
+    "dev:e2e": "npm run dev:back & npm run dev:front & wait"
   }
 }

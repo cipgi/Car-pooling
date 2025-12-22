@@ -27,6 +27,18 @@ Monorepo organizzato in `frontend/` (app mobile Expo) e `backend/` (placeholder 
   npm run dev:back
   ```
 
+## Dev client Expo (Android/iOS)
+1. Configura l'URL dell'API esponendo `EXPO_PUBLIC_API_URL` (es. in `frontend/.env`) verso il backend raggiungibile dal dispositivo/emulatore. Valore di default: `http://localhost:4000`.
+2. Costruisci e installa il dev client:
+   ```bash
+   npm run android --workspace frontend   # dev client Android
+   npm run ios --workspace frontend       # dev client iOS
+   ```
+3. Avvia Metro in modalità dev-client:
+   ```bash
+   npm run start --workspace frontend
+   ```
+
 ## Struttura
 - `frontend/`: progetto Expo React Native (configurazioni e app spostate dalla root).
 - `backend/`: cartella pronta per ospitare l'API/server.
