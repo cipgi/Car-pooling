@@ -1,0 +1,8 @@
+{
+  "name": "car-pooling-backend",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo \"Backend non ancora implementato. Aggiungi qui il server.\""
+  }
+}
