@@ -10,6 +10,14 @@ import {
   ActivityIndicator
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import {
+  user as mockUser,
+  rewards as mockRewards,
+  weeklySummary as mockWeeklySummary,
+  nextTrips as mockNextTrips,
+  rideRequests as mockRideRequests,
+  messages as mockChatMessages
+} from './src/data/mockData';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -132,6 +140,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [authToken, setAuthToken] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [useMockData, setUseMockData] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [user, setUser] = useState(fallbackUser);
@@ -197,6 +206,26 @@ export default function App() {
     setDataLoading(true);
     setDataError('');
 
+    if (useMockData) {
+      const normalizedRides = mockNextTrips.map(normalizeRide);
+      const normalizedBookings = mockRideRequests.map(normalizeBooking);
+
+      setUser({ ...fallbackUser, ...mockUser });
+      setRides(normalizedRides);
+      setBookings(normalizedBookings);
+      setRewards(mockRewards);
+      setChatMessages(mockChatMessages);
+
+      const firstBooking = normalizedBookings[0];
+      const firstRide = normalizedRides[0];
+      if (!chatTarget && (firstBooking?.rideId || firstRide?.id)) {
+        setChatTarget({ rideId: firstBooking?.rideId || firstRide?.id, bookingId: firstBooking?.id || null });
+      }
+
+      setDataLoading(false);
+      return;
+    }
+
     const [ridesResult, bookingsResult, profileResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
@@ -236,7 +265,7 @@ export default function App() {
     }
 
     setDataLoading(false);
-  }, [apiFetch, chatTarget]);
+  }, [apiFetch, chatTarget, useMockData]);
 
   useEffect(() => {
     if (authToken) {
@@ -251,7 +280,7 @@ export default function App() {
   }, [bookings, rides, chatTarget]);
 
   useEffect(() => {
-    if (activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
+    if (useMockData || activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
       return undefined;
     }
 
@@ -276,6 +305,7 @@ export default function App() {
   const handleMockLogin = async provider => {
     setAuthError('');
     setAuthLoading(true);
+    setUseMockData(false);
 
     const mockPayloads = {
       google: {
@@ -303,9 +333,21 @@ export default function App() {
     }
   };
 
+  const handleDemoLogin = async () => {
+    setUseMockData(true);
+    setAuthToken('demo-mock-token');
+    setUser({ ...fallbackUser, ...mockUser });
+    setRewards(mockRewards);
+    setBookings(mockRideRequests.map(normalizeBooking));
+    setRides(mockNextTrips.map(normalizeRide));
+    setChatMessages(mockChatMessages);
+    setActiveTab('home');
+  };
+
   const handleLogout = async () => {
     await storage.removeItem('authToken');
     setAuthToken(null);
+    setUseMockData(false);
     setBookings([]);
     setRides([]);
     setRewards({ balance: 0, status: 'Bronze', historyLink: 'Vedi Storico', items: [] });
@@ -315,6 +357,23 @@ export default function App() {
   };
 
   const handleProposeRide = async () => {
+    if (useMockData) {
+      const newRide = normalizeRide({
+        id: `mock-ride-${rides.length + 1}`,
+        from: 'Trento Centro',
+        to: 'Povo - Polo Ferrari',
+        seats: 3,
+        time: new Date().toISOString(),
+        duration: '45m',
+        driver: 'Autista disponibile',
+        rating: 4.9,
+        price: '€2.50'
+      });
+      setRides(prev => [newRide, ...prev]);
+      setActionMessage('Corsa proposta (demo).');
+      return;
+    }
+
     setActionMessage('Invio proposta di corsa...');
     try {
       await apiFetch('/rides', {
@@ -334,6 +393,30 @@ export default function App() {
   };
 
   const handleBookRide = async rideId => {
+    if (useMockData) {
+      const targetRide = rides.find(ride => ride.id === rideId) || rides[0];
+      if (!targetRide) {
+        setActionMessage('Nessun viaggio disponibile da prenotare.');
+        return;
+      }
+      setBookings(prev => [
+        normalizeBooking({
+          id: `booking-${Date.now()}`,
+          rideId: targetRide.id,
+          from: targetRide.from,
+          to: targetRide.to,
+          time: new Date().toISOString(),
+          status: 'confirmed',
+          driver: targetRide.driver,
+          price: targetRide.price
+        }),
+        ...prev
+      ]);
+      setActionMessage('Richiesta di prenotazione inviata (demo).');
+      setChatTarget(prev => prev || { rideId: targetRide.id, bookingId: null });
+      return;
+    }
+
     const targetRideId = rideId || rides[0]?.id;
     if (!targetRideId) {
       setActionMessage('Nessun viaggio disponibile da prenotare.');
@@ -368,6 +451,12 @@ export default function App() {
         return;
       }
 
+      if (useMockData) {
+        setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (demo).' });
+        setChatTarget(prev => prev || { rideId: rideToBook.id, bookingId: null });
+        return;
+      }
+
       await apiFetch(`/rides/${rideToBook.id}/book`, {
         method: 'POST',
         body: JSON.stringify({
@@ -388,6 +477,11 @@ export default function App() {
       return;
     }
 
+    if (useMockData) {
+      setChatMessages(mockChatMessages);
+      return;
+    }
+
     setChatError('');
     setChatLoading(true);
     try {
@@ -399,7 +493,7 @@ export default function App() {
     } finally {
       setChatLoading(false);
     }
-  }, [apiFetch, chatTarget]);
+  }, [apiFetch, chatTarget, useMockData]);
 
   const handleSendChatMessage = async () => {
     if (!chatTarget?.rideId || !chatInput.trim()) {
@@ -407,6 +501,21 @@ export default function App() {
     }
 
     setChatError('');
+    if (useMockData) {
+      setChatMessages(prev => [
+        ...prev,
+        {
+          id: `local-${Date.now()}`,
+          author: user.name,
+          message: chatInput.trim(),
+          time: new Date().toISOString(),
+          sender: { _id: user._id || 'demo-user', name: user.name }
+        }
+      ]);
+      setChatInput('');
+      return;
+    }
+
     try {
       const body = { text: chatInput.trim() };
       if (chatTarget.bookingId) {
@@ -426,6 +535,10 @@ export default function App() {
   };
 
   const weeklySummary = useMemo(() => {
+    if (useMockData) {
+      return mockWeeklySummary;
+    }
+
     const confirmedTrips = bookings.filter(booking => (booking.status || '').toLowerCase() === 'confirmed').length;
     return [
       {
@@ -441,7 +554,7 @@ export default function App() {
         trend: 'aggiornate da /rides'
       }
     ];
-  }, [bookings, rides]);
+  }, [bookings, rides, useMockData]);
 
   const activeChatRide = useMemo(
     () => rides.find(ride => ride.id === chatTarget?.rideId),
@@ -466,6 +579,7 @@ export default function App() {
     return (
       <LoginScreen
         onMockLogin={handleMockLogin}
+        onDemoLogin={handleDemoLogin}
         loading={authLoading}
         error={authError}
       />
@@ -953,7 +1067,7 @@ function Stat({ label, value }) {
   );
 }
 
-function LoginScreen({ onMockLogin, loading, error }) {
+function LoginScreen({ onMockLogin, onDemoLogin, loading, error }) {
   return (
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
@@ -978,8 +1092,13 @@ function LoginScreen({ onMockLogin, loading, error }) {
             <Text style={styles.socialText}>Università (mock)</Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity style={[styles.socialButton, styles.demoButton]} onPress={onDemoLogin} disabled={loading}>
+          <Text style={styles.socialIcon}>🧪</Text>
+          <Text style={styles.socialText}>Prova in demo (dati locali)</Text>
+        </TouchableOpacity>
         <Text style={styles.helperText}>
-          L'accesso con Google o Università utilizza token fittizi e non contatta provider reali.
+          L'accesso con Google o Università utilizza token fittizi e non contatta provider reali. Il bottone demo carica i dati
+          mock senza API.
         </Text>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
       </View>
@@ -1231,6 +1350,11 @@ const styles = StyleSheet.create({
   uniButton: {
     backgroundColor: '#eef2ff',
     borderColor: '#c7d2fe'
+  },
+  demoButton: {
+    marginTop: 12,
+    backgroundColor: '#ecfdf3',
+    borderColor: '#bbf7d0'
   },
   socialIcon: { marginRight: 8, fontSize: 16 },
   socialText: { color: '#0f172a', fontWeight: '700' },
