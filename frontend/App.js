@@ -260,22 +260,6 @@ export default function App() {
     return () => clearInterval(interval);
   }, [activeTab, authToken, chatTarget, fetchChatMessages]);
 
-  const handleLogin = async (email, password) => {
-    setAuthError('');
-    setAuthLoading(true);
-    try {
-      const payload = await apiFetch('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password })
-      });
-      await handleAuthSuccess(payload);
-    } catch (error) {
-      setAuthError(error.message || 'Accesso non riuscito');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
   const handleAuthSuccess = async payload => {
     const token = payload?.token || payload?.accessToken;
     if (!token) {
@@ -453,7 +437,6 @@ export default function App() {
   if (!authToken) {
     return (
       <LoginScreen
-        onLogin={handleLogin}
         onMockLogin={handleMockLogin}
         loading={authLoading}
         error={authError}
@@ -970,51 +953,13 @@ function Stat({ label, value }) {
   );
 }
 
-function LoginScreen({ onLogin, onMockLogin, loading, error }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
+function LoginScreen({ onMockLogin, loading, error }) {
   return (
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
       <View style={styles.loginCard}>
         <Text style={styles.loginTitle}>Accedi a TrentinGO</Text>
-        <Text style={styles.loginSubtitle}>Inserisci le credenziali per sincronizzare corse e premi.</Text>
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabelDark}>Email</Text>
-          <TextInput
-            style={styles.inputField}
-            placeholder="nome.cognome@example.com"
-            placeholderTextColor="#0f172a"
-            autoCapitalize="none"
-            keyboardType="email-address"
-            value={email}
-            onChangeText={setEmail}
-          />
-        </View>
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabelDark}>Password</Text>
-          <TextInput
-            style={styles.inputField}
-            placeholder="••••••••"
-            placeholderTextColor="#0f172a"
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-          />
-        </View>
-        <TouchableOpacity
-          style={[styles.ctaButton, styles.fullWidthButton, styles.loginButton]}
-          onPress={() => onLogin(email, password)}
-          disabled={loading}
-        >
-          {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Accedi</Text>}
-        </TouchableOpacity>
-        <View style={styles.dividerRow}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>Oppure</Text>
-          <View style={styles.dividerLine} />
-        </View>
+        <Text style={styles.loginSubtitle}>Accedi solo con i provider SSO previsti dal RF1.</Text>
         <View style={styles.socialRow}>
           <TouchableOpacity
             style={[styles.socialButton, styles.googleButton]}
@@ -1266,15 +1211,6 @@ const styles = StyleSheet.create({
   },
   loginTitle: { fontSize: 22, fontWeight: '800', color: '#0f172a', marginBottom: 6 },
   loginSubtitle: { color: '#6b7280', marginBottom: 12 },
-  loginButton: { marginTop: 14 },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 16,
-    gap: 8
-  },
-  dividerLine: { flex: 1, height: 1, backgroundColor: '#e2e8f0' },
-  dividerText: { color: '#6b7280', fontWeight: '700' },
   socialRow: { flexDirection: 'row', gap: 10 },
   socialButton: {
     flex: 1,
