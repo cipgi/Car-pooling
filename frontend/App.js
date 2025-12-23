@@ -425,25 +425,6 @@ export default function App() {
     }
   };
 
-  if (!authReady) {
-    return (
-      <SafeAreaView style={[styles.safe, styles.centered]}>
-        <ActivityIndicator color="#0a8f4b" />
-        <Text style={styles.subtleText}>Verifica sessione in corso...</Text>
-      </SafeAreaView>
-    );
-  }
-
-  if (!authToken) {
-    return (
-      <LoginScreen
-        onMockLogin={handleMockLogin}
-        loading={authLoading}
-        error={authError}
-      />
-    );
-  }
-
   const weeklySummary = useMemo(() => {
     const confirmedTrips = bookings.filter(booking => (booking.status || '').toLowerCase() === 'confirmed').length;
     return [
@@ -471,6 +452,25 @@ export default function App() {
     () => bookings.find(booking => booking.id === chatTarget?.bookingId),
     [bookings, chatTarget]
   );
+
+  if (!authReady) {
+    return (
+      <SafeAreaView style={[styles.safe, styles.centered]}>
+        <ActivityIndicator color="#0a8f4b" />
+        <Text style={styles.subtleText}>Verifica sessione in corso...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!authToken) {
+    return (
+      <LoginScreen
+        onMockLogin={handleMockLogin}
+        loading={authLoading}
+        error={authError}
+      />
+    );
+  }
 
   const renderScreen = () => {
     switch (activeTab) {
