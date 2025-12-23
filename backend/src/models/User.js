@@ -18,6 +18,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    provider: {
+      type: String,
+      enum: ['local', 'google', 'university'],
+      default: 'local',
+    },
+    providerId: {
+      type: String,
+      trim: true,
+    },
     role: {
       type: String,
       enum: ['driver', 'passenger'],

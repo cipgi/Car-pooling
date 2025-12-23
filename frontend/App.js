@@ -268,16 +268,50 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ email, password })
       });
-      const token = payload?.token || payload?.accessToken;
-      if (!token) {
-        throw new Error('Token non ricevuto dal server.');
+      await handleAuthSuccess(payload);
+    } catch (error) {
+      setAuthError(error.message || 'Accesso non riuscito');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleAuthSuccess = async payload => {
+    const token = payload?.token || payload?.accessToken;
+    if (!token) {
+      throw new Error('Token non ricevuto dal server.');
+    }
+    await storage.setItem('authToken', token);
+    setAuthToken(token);
+    if (payload?.user) {
+      setUser(prev => ({ ...fallbackUser, ...prev, ...payload.user }));
+    }
+    setActiveTab('home');
+  };
+
+  const handleMockLogin = async provider => {
+    setAuthError('');
+    setAuthLoading(true);
+
+    const mockPayloads = {
+      google: {
+        mockToken: 'google-demo-token',
+        email: 'utente.google@example.com',
+        name: 'Utente Google Mock'
+      },
+      university: {
+        mockToken: 'uni-demo-token',
+        email: 'studente@unitn.example.com',
+        name: 'Studente Uni Mock'
       }
-      await storage.setItem('authToken', token);
-      setAuthToken(token);
-      if (payload?.user) {
-        setUser(prev => ({ ...fallbackUser, ...prev, ...payload.user }));
-      }
-      setActiveTab('home');
+    };
+
+    try {
+      const payload = await apiFetch(`/auth/mock/${provider}`, {
+        method: 'POST',
+        body: JSON.stringify(mockPayloads[provider] || {})
+      });
+      await handleAuthSuccess(payload);
     } catch (error) {
       setAuthError(error.message || 'Accesso non riuscito');
     } finally {
@@ -417,7 +451,14 @@ export default function App() {
   }
 
   if (!authToken) {
-    return <LoginScreen onLogin={handleLogin} loading={authLoading} error={authError} />;
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        onMockLogin={handleMockLogin}
+        loading={authLoading}
+        error={authError}
+      />
+    );
   }
 
   const weeklySummary = useMemo(() => {
@@ -929,7 +970,7 @@ function Stat({ label, value }) {
   );
 }
 
-function LoginScreen({ onLogin, loading, error }) {
+function LoginScreen({ onLogin, onMockLogin, loading, error }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
@@ -969,6 +1010,32 @@ function LoginScreen({ onLogin, loading, error }) {
         >
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Accedi</Text>}
         </TouchableOpacity>
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>Oppure</Text>
+          <View style={styles.dividerLine} />
+        </View>
+        <View style={styles.socialRow}>
+          <TouchableOpacity
+            style={[styles.socialButton, styles.googleButton]}
+            onPress={() => onMockLogin?.('google')}
+            disabled={loading}
+          >
+            <Text style={styles.socialIcon}>🟢</Text>
+            <Text style={styles.socialText}>Google (mock)</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.socialButton, styles.uniButton]}
+            onPress={() => onMockLogin?.('university')}
+            disabled={loading}
+          >
+            <Text style={styles.socialIcon}>🎓</Text>
+            <Text style={styles.socialText}>Università (mock)</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.helperText}>
+          L'accesso con Google o Università utilizza token fittizi e non contatta provider reali.
+        </Text>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
       </View>
     </SafeAreaView>
@@ -1199,5 +1266,37 @@ const styles = StyleSheet.create({
   },
   loginTitle: { fontSize: 22, fontWeight: '800', color: '#0f172a', marginBottom: 6 },
   loginSubtitle: { color: '#6b7280', marginBottom: 12 },
-  loginButton: { marginTop: 14 }
+  loginButton: { marginTop: 14 },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 16,
+    gap: 8
+  },
+  dividerLine: { flex: 1, height: 1, backgroundColor: '#e2e8f0' },
+  dividerText: { color: '#6b7280', fontWeight: '700' },
+  socialRow: { flexDirection: 'row', gap: 10 },
+  socialButton: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#e2e8f0'
+  },
+  googleButton: {
+    backgroundColor: '#ecfdf3',
+    borderColor: '#bbf7d0'
+  },
+  uniButton: {
+    backgroundColor: '#eef2ff',
+    borderColor: '#c7d2fe'
+  },
+  socialIcon: { marginRight: 8, fontSize: 16 },
+  socialText: { color: '#0f172a', fontWeight: '700' },
+  helperText: { color: '#6b7280', marginTop: 8 }
 });
