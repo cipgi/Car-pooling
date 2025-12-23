@@ -2,6 +2,9 @@
 
 Server Express con autenticazione JWT e persistenza su MongoDB.
 
+> **Modalità mock**
+> Per consentire al frontend di funzionare senza database o servizi esterni, il server espone di default degli endpoint mock che restituiscono dati statici/in-memory. La modalità è attiva salvo impostare `MOCK_MODE=false`.
+
 ## Requisiti
 - Node.js 18+
 - MongoDB accessibile via URI
