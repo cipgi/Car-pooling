@@ -17,8 +17,6 @@ Monorepo organizzato in `frontend/` (app mobile Expo) e `backend/` (placeholder 
    npm install
    ```
 
-   - ciao mamma
-
 ## Esecuzione
 - Avvia il frontend Expo:
   ```bash
@@ -28,7 +26,6 @@ Monorepo organizzato in `frontend/` (app mobile Expo) e `backend/` (placeholder 
   ```bash
   npm run dev:back
   ```
-
 
 ## Dev client Expo (Android/iOS)
 1. Configura l'URL dell'API esponendo `EXPO_PUBLIC_API_URL` (es. in `frontend/.env`) verso il backend raggiungibile dal dispositivo/emulatore. Valore di default: `http://localhost:4000`.
