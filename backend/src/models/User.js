@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { decryptField, encryptField } from '../utils/crypto.js';
+import { decryptField, encryptField, hashPII } from '../utils/crypto.js';
 
 const encryptedFieldSchema = new mongoose.Schema(
   {
@@ -8,6 +8,34 @@ const encryptedFieldSchema = new mongoose.Schema(
     iv: { type: String },
     tag: { type: String },
     keyId: { type: String },
+  },
+  { _id: false }
+);
+
+const gdprAuditSchema = new mongoose.Schema(
+  {
+    consents: {
+      termsAcceptedAt: { type: Date },
+      privacyAcceptedAt: { type: Date },
+      ipAddress: { type: String },
+      userAgent: { type: String },
+    },
+    dataExport: {
+      requestedAt: { type: Date },
+      fulfilledAt: { type: Date },
+      requestId: { type: String },
+    },
+    deletion: {
+      requestedAt: { type: Date },
+      scheduledFor: { type: Date },
+      processedAt: { type: Date },
+      reason: { type: String },
+    },
+    lifecyclePolicy: {
+      policyName: { type: String, default: 'standard' },
+      retentionUntil: { type: Date },
+      lastReviewedAt: { type: Date },
+    },
   },
   { _id: false }
 );
@@ -26,6 +54,15 @@ const userSchema = new mongoose.Schema(
       required: true,
     },
     nameEncrypted: encryptedFieldSchema,
+    unitnIdEncrypted: encryptedFieldSchema,
+    unitnIdHash: { type: String, unique: true, sparse: true, index: true },
+    eduPersonPrincipalNameEncrypted: encryptedFieldSchema,
+    eduPersonPrincipalNameHash: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
     provider: {
       type: String,
       enum: ['local', 'google', 'unitn'],
@@ -63,12 +100,7 @@ const userSchema = new mongoose.Schema(
     verificationExpiresAt: {
       type: Date,
     },
-    gdprConsent: {
-      termsAcceptedAt: { type: Date },
-      privacyAcceptedAt: { type: Date },
-      ipAddress: { type: String },
-      userAgent: { type: String },
-    },
+    gdprAudit: gdprAuditSchema,
   },
   {
     timestamps: true,
@@ -78,6 +110,8 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ provider: 1, providerId: 1 }, { unique: true, sparse: true });
+userSchema.index({ unitnIdHash: 1 }, { unique: true, sparse: true });
+userSchema.index({ eduPersonPrincipalNameHash: 1 }, { unique: true, sparse: true });
 
 userSchema
   .virtual('name')
@@ -86,6 +120,26 @@ userSchema
   })
   .set(function setName(value) {
     this.nameEncrypted = encryptField(value);
+  });
+
+userSchema
+  .virtual('unitnId')
+  .get(function getUnitnId() {
+    return decryptField(this.unitnIdEncrypted);
+  })
+  .set(function setUnitnId(value) {
+    this.unitnIdEncrypted = encryptField(value);
+    this.unitnIdHash = hashPII(value);
+  });
+
+userSchema
+  .virtual('eduPersonPrincipalName')
+  .get(function getEduPersonPrincipalName() {
+    return decryptField(this.eduPersonPrincipalNameEncrypted);
+  })
+  .set(function setEduPersonPrincipalName(value) {
+    this.eduPersonPrincipalNameEncrypted = encryptField(value);
+    this.eduPersonPrincipalNameHash = hashPII(value);
   });
 
 userSchema
@@ -113,11 +167,40 @@ userSchema.methods.comparePassword = function comparePassword(candidate) {
 
 userSchema.methods.toJSON = function toJSON() {
   const obj = this.toObject({ virtuals: true });
+  const gdprAudit = obj.gdprAudit || {};
+  const consents = gdprAudit.consents || {};
+  const dataExport = gdprAudit.dataExport || {};
+  const deletion = gdprAudit.deletion || {};
+  const lifecyclePolicy = gdprAudit.lifecyclePolicy || {};
+
+  obj.verification = {
+    emailVerifiedAt: obj.emailVerifiedAt || null,
+    identityStatus: obj.identityStatus || 'unverified',
+    identityProvider: obj.identityProvider || null,
+    identityVerifiedAt: obj.identityVerifiedAt || null,
+  };
+  obj.gdpr = {
+    termsAcceptedAt: consents.termsAcceptedAt || null,
+    privacyAcceptedAt: consents.privacyAcceptedAt || null,
+    dataExportRequestedAt: dataExport.requestedAt || null,
+    dataExportedAt: dataExport.fulfilledAt || null,
+    deletionRequestedAt: deletion.requestedAt || null,
+    deletionScheduledFor: deletion.scheduledFor || null,
+    deletionProcessedAt: deletion.processedAt || null,
+    lifecyclePolicy: lifecyclePolicy.policyName || null,
+    retentionUntil: lifecyclePolicy.retentionUntil || null,
+    lastReviewedAt: lifecyclePolicy.lastReviewedAt || null,
+  };
   delete obj.password;
   delete obj.verificationTokenHash;
   delete obj.verificationExpiresAt;
   delete obj.nameEncrypted;
+  delete obj.unitnIdEncrypted;
+  delete obj.unitnIdHash;
+  delete obj.eduPersonPrincipalNameEncrypted;
+  delete obj.eduPersonPrincipalNameHash;
   delete obj.universityIdEncrypted;
+  delete obj.gdprAudit;
   return obj;
 };
 
