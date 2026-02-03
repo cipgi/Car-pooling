@@ -36,7 +36,11 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 - `POST /auth/register`: registra un nuovo utente (email, password, nome opzionale) e restituisce access/refresh token.
 - `POST /auth/login`: login con email e password, restituisce access/refresh token.
 - `POST /auth/refresh`: rigenera i token usando un refresh token valido.
+- `POST /auth/logout`: revoca la sessione corrente o quella associata a un refresh token.
 - `GET /auth/me`: restituisce il profilo dell'utente autenticato (Authorization: `Bearer <access_token>`).
+- `GET /auth/oauth/google`: avvia il flusso OAuth/OIDC con Google.
+- `GET /auth/oauth/unitn`: avvia il flusso OAuth/OIDC con UniTrento.
+- `GET /auth/oauth/callback`: callback OAuth/OIDC per completare il login.
 - `POST /rides`: crea una corsa (ruolo `driver`).
 - `GET /rides?from&to&date`: ricerca corse disponibili.
 - `POST /rides/:id/book`: prenota una corsa (ruolo `passenger`).

@@ -12,7 +12,23 @@ const sessionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    sid: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
     expiresAt: {
+      type: Date,
+      required: true,
+      index: true,
+    },
+    lastSeenAt: {
+      type: Date,
+      required: true,
+      index: true,
+    },
+    idleExpiresAt: {
       type: Date,
       required: true,
       index: true,

@@ -20,10 +20,14 @@ const userSchema = new mongoose.Schema(
     },
     provider: {
       type: String,
-      enum: ['local', 'google', 'university'],
+      enum: ['local', 'google', 'unitn'],
       default: 'local',
     },
     providerId: {
+      type: String,
+      trim: true,
+    },
+    universityId: {
       type: String,
       trim: true,
     },
@@ -37,6 +41,9 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+userSchema.index({ provider: 1, providerId: 1 }, { unique: true, sparse: true });
+userSchema.index({ universityId: 1 }, { unique: true, sparse: true });
 
 userSchema.pre('save', async function hashPassword(next) {
   if (!this.isModified('password')) {

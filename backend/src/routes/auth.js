@@ -1,10 +1,23 @@
+import crypto from 'crypto';
 import express from 'express';
+import jwt from 'jsonwebtoken';
+import {
+  OAUTH_GOOGLE_CLIENT_ID,
+  OAUTH_GOOGLE_CLIENT_SECRET,
+  OAUTH_REDIRECT_URI,
+  OAUTH_UNITN_CLIENT_ID,
+  OAUTH_UNITN_CLIENT_SECRET,
+  OAUTH_UNITN_ISSUER,
+  JWT_SECRET,
+} from '../config.js';
 import Session from '../models/Session.js';
 import User from '../models/User.js';
 import { authenticate } from '../middleware/auth.js';
 import {
   createAccessToken,
   createRefreshToken,
+  createSessionId,
+  idleExpirationDate,
   refreshExpirationDate,
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -12,14 +25,20 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 const router = express.Router();
 
 async function issueTokens(userId) {
-  const accessToken = createAccessToken(userId);
   const refreshToken = createRefreshToken();
+  const sid = createSessionId();
+  const now = new Date();
 
   await Session.create({
     user: userId,
     refreshToken,
-    expiresAt: refreshExpirationDate(),
+    sid,
+    expiresAt: refreshExpirationDate(now),
+    lastSeenAt: now,
+    idleExpiresAt: idleExpirationDate(now),
   });
+
+  const accessToken = createAccessToken(userId, sid);
 
   return { accessToken, refreshToken };
 }
@@ -34,19 +53,21 @@ const MOCK_PROVIDERS = {
     },
     validTokens: ['google-demo-token', 'google-preview-token'],
   },
-  university: {
+  unitn: {
     label: 'Università',
     defaultProfile: {
       email: 'studente@unitn.example.com',
       name: 'Studente Uni',
       providerId: 'uni-mock-456',
+      universityId: 'unitn-98765',
     },
     validTokens: ['uni-demo-token', 'uni-faculty-token'],
   },
 };
 
 function buildMockProfile(provider, payload = {}) {
-  const providerConfig = MOCK_PROVIDERS[provider];
+  const providerKey = provider === 'university' ? 'unitn' : provider;
+  const providerConfig = MOCK_PROVIDERS[providerKey];
 
   if (!providerConfig) {
     return { error: 'Provider non supportato' };
@@ -61,11 +82,286 @@ function buildMockProfile(provider, payload = {}) {
   const profile = {
     email: email || providerConfig.defaultProfile.email,
     name: name || providerConfig.defaultProfile.name,
-    providerId: providerId || mockToken || providerConfig.defaultProfile.providerId,
-    provider,
+    providerId:
+      providerId || mockToken || providerConfig.defaultProfile.providerId,
+    provider: providerKey,
+    universityId: providerConfig.defaultProfile.universityId,
   };
 
   return { profile };
+}
+
+router.get(
+  '/oauth/:provider',
+  asyncHandler(async (req, res) => {
+    const { provider } = req.params;
+    const { role = 'passenger' } = req.query;
+
+    if (!['driver', 'passenger'].includes(role)) {
+      return res.status(400).json({ message: 'Ruolo non valido' });
+    }
+
+    const providerConfig = OAUTH_PROVIDERS[provider];
+
+    if (!providerConfig) {
+      return res.status(404).json({ message: 'Provider non supportato' });
+    }
+
+    const redirectUri = resolveRedirectUri(req);
+    const metadata = await getOidcMetadata(provider);
+
+    if (!metadata || !metadata.authorization_endpoint) {
+      return res
+        .status(500)
+        .json({ message: 'Configurazione OAuth non disponibile' });
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const state = createOauthState({ provider, role, nonce });
+    const authUrl = new URL(metadata.authorization_endpoint);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', providerConfig.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('scope', providerConfig.scope);
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('nonce', nonce);
+
+    return res.redirect(authUrl);
+  })
+);
+
+router.get(
+  '/oauth/callback',
+  asyncHandler(async (req, res) => {
+    const { state } = req.query;
+
+    if (!state) {
+      return res.status(400).json({ message: 'State mancante' });
+    }
+
+    let decodedState;
+
+    try {
+      decodedState = decodeOauthState(state);
+    } catch (error) {
+      return res.status(400).json({ message: 'State non valida' });
+    }
+
+    const { provider, role, nonce } = decodedState;
+
+    if (!provider || !OAUTH_PROVIDERS[provider]) {
+      return res.status(400).json({ message: 'Provider non valido' });
+    }
+
+    const redirectUri = resolveRedirectUri(req);
+    const providerConfig = OAUTH_PROVIDERS[provider];
+    const metadata = await getOidcMetadata(provider);
+
+    if (!metadata || !metadata.token_endpoint) {
+      return res
+        .status(500)
+        .json({ message: 'Configurazione OAuth non disponibile' });
+    }
+
+    if (!req.query.code) {
+      return res.status(400).json({ message: 'Codice OAuth mancante' });
+    }
+
+    if (req.query.state !== state) {
+      return res.status(400).json({ message: 'State non valida' });
+    }
+
+    const tokenResponse = await fetch(metadata.token_endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: req.query.code,
+        redirect_uri: redirectUri,
+        client_id: providerConfig.clientId,
+        client_secret: providerConfig.clientSecret,
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      return res.status(401).json({ message: 'Token OAuth non valido' });
+    }
+
+    const tokenSet = await tokenResponse.json();
+    let profile = {};
+
+    if (metadata.userinfo_endpoint && tokenSet.access_token) {
+      try {
+        const userinfoResponse = await fetch(metadata.userinfo_endpoint, {
+          headers: { Authorization: `Bearer ${tokenSet.access_token}` },
+        });
+        if (userinfoResponse.ok) {
+          profile = await userinfoResponse.json();
+        }
+      } catch (error) {
+        // ignore userinfo errors
+      }
+    }
+
+    if (!profile.sub && tokenSet.id_token) {
+      const [, payload] = tokenSet.id_token.split('.');
+      if (payload) {
+        profile = {
+          ...profile,
+          ...JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')),
+        };
+      }
+    }
+
+    if (profile.nonce && profile.nonce !== nonce) {
+      return res.status(400).json({ message: 'Nonce non valida' });
+    }
+
+    let user;
+
+    try {
+      user = await resolveUserFromProfile(provider, profile, role);
+    } catch (error) {
+      if (error.message === 'provider_id_mancante') {
+        return res.status(400).json({ message: 'Provider ID mancante' });
+      }
+      if (error.message === 'email_mancante') {
+        return res.status(400).json({ message: 'Email mancante' });
+      }
+      if (error.message === 'provider_gia_associato') {
+        return res
+          .status(409)
+          .json({ message: 'Account già associato ad un provider diverso' });
+      }
+      throw error;
+    }
+    const tokens = await issueTokens(user._id);
+
+    return res.json({ user, ...tokens, provider });
+  })
+);
+
+const OAUTH_PROVIDERS = {
+  google: {
+    issuer: 'https://accounts.google.com',
+    clientId: OAUTH_GOOGLE_CLIENT_ID,
+    clientSecret: OAUTH_GOOGLE_CLIENT_SECRET,
+    scope: 'openid email profile',
+  },
+  unitn: {
+    issuer: OAUTH_UNITN_ISSUER,
+    clientId: OAUTH_UNITN_CLIENT_ID,
+    clientSecret: OAUTH_UNITN_CLIENT_SECRET,
+    scope: 'openid email profile',
+  },
+};
+
+const oauthMetadataCache = new Map();
+
+function resolveRedirectUri(req) {
+  if (OAUTH_REDIRECT_URI) {
+    return OAUTH_REDIRECT_URI;
+  }
+
+  return `${req.protocol}://${req.get('host')}/auth/oauth/callback`;
+}
+
+function createOauthState(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '10m' });
+}
+
+function decodeOauthState(stateToken) {
+  return jwt.verify(stateToken, JWT_SECRET);
+}
+
+async function getOidcMetadata(provider) {
+  const config = OAUTH_PROVIDERS[provider];
+
+  if (!config || !config.issuer || !config.clientId || !config.clientSecret) {
+    return null;
+  }
+
+  if (oauthMetadataCache.has(provider)) {
+    return oauthMetadataCache.get(provider);
+  }
+
+  const response = await fetch(
+    `${config.issuer.replace(/\\/$/, '')}/.well-known/openid-configuration`
+  );
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const metadata = await response.json();
+
+  oauthMetadataCache.set(provider, metadata);
+  return metadata;
+}
+
+async function resolveUserFromProfile(provider, profile, role) {
+  const providerId = profile.sub || profile.providerId;
+
+  if (!providerId) {
+    throw new Error('provider_id_mancante');
+  }
+
+  let user = await User.findOne({ provider, providerId });
+
+  if (!user && profile.email) {
+    user = await User.findOne({ email: profile.email });
+  }
+
+  if (user && user.provider && user.provider !== provider && user.provider !== 'local') {
+    throw new Error('provider_gia_associato');
+  }
+
+  if (!user && !profile.email) {
+    throw new Error('email_mancante');
+  }
+
+  const universityId =
+    provider === 'unitn'
+      ? profile.universityId || profile.studentId || profile.uid || null
+      : null;
+
+  if (!user) {
+    user = await User.create({
+      email: profile.email,
+      password: `oauth-${provider}-${Date.now()}`,
+      name: profile.name,
+      role,
+      provider,
+      providerId,
+      universityId,
+    });
+    return user;
+  }
+
+  if (user.provider === 'local' || !user.provider) {
+    user.provider = provider;
+  }
+
+  if (!user.providerId) {
+    user.providerId = providerId;
+  }
+
+  if (provider === 'unitn' && universityId && !user.universityId) {
+    user.universityId = universityId;
+  }
+
+  if (!user.name && profile.name) {
+    user.name = profile.name;
+  }
+
+  if (!user.role && role) {
+    user.role = role;
+  }
+
+  await user.save();
+  return user;
 }
 
 router.post(
@@ -140,9 +436,16 @@ router.post(
       return res.status(401).json({ message: 'Refresh token non valido' });
     }
 
-    if (session.expiresAt < new Date()) {
+    const now = new Date();
+
+    if (session.expiresAt < now) {
       await Session.deleteOne({ _id: session._id });
       return res.status(401).json({ message: 'Refresh token scaduto' });
+    }
+
+    if (session.idleExpiresAt && session.idleExpiresAt < now) {
+      await Session.deleteOne({ _id: session._id });
+      return res.status(401).json({ message: 'Sessione inattiva scaduta' });
     }
 
     const user = await User.findById(session.user);
@@ -165,6 +468,46 @@ router.get('/me', authenticate, (req, res) => {
 });
 
 router.post(
+  '/logout',
+  asyncHandler(async (req, res) => {
+    const { refreshToken } = req.body || {};
+    let session = null;
+
+    if (refreshToken) {
+      session = await Session.findOne({ refreshToken });
+    } else {
+      const authHeader = req.headers.authorization;
+
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ message: 'Token mancante o non valido' });
+      }
+
+      const token = authHeader.replace('Bearer ', '');
+
+      try {
+        const payload = jwt.verify(token, JWT_SECRET);
+        if (payload.sid) {
+          session = await Session.findOne({
+            sid: payload.sid,
+            user: payload.sub,
+          });
+        }
+      } catch (error) {
+        return res.status(401).json({ message: 'Token non valido' });
+      }
+    }
+
+    if (!session) {
+      return res.status(200).json({ message: 'Logout completato' });
+    }
+
+    await Session.deleteOne({ _id: session._id });
+
+    return res.status(200).json({ message: 'Logout completato' });
+  })
+);
+
+router.post(
   '/mock/:provider',
   asyncHandler(async (req, res) => {
     const { provider } = req.params;
@@ -180,6 +523,7 @@ router.post(
       return res.status(400).json({ message: error });
     }
 
+    const resolvedProvider = profile.provider;
     let user = await User.findOne({ email: profile.email });
 
     if (!user) {
@@ -188,15 +532,19 @@ router.post(
         password: `mock-${provider}-${Date.now()}`,
         name: profile.name,
         role,
-        provider,
+        provider: resolvedProvider,
         providerId: profile.providerId,
+        universityId: profile.universityId,
       });
     } else {
-      if (!user.provider) {
-        user.provider = provider;
+      if (!user.provider || user.provider === 'local') {
+        user.provider = resolvedProvider;
       }
       if (!user.providerId) {
         user.providerId = profile.providerId;
+      }
+      if (!user.universityId && profile.universityId) {
+        user.universityId = profile.universityId;
       }
       if (!user.name && profile.name) {
         user.name = profile.name;

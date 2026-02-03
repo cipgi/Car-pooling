@@ -22,6 +22,9 @@ const swaggerDocument = {
           email: { type: 'string', format: 'email' },
           name: { type: 'string' },
           role: { type: 'string', enum: ['driver', 'passenger'] },
+          provider: { type: 'string', enum: ['local', 'google', 'unitn'] },
+          providerId: { type: 'string' },
+          universityId: { type: 'string' },
         },
       },
       Ride: {
@@ -132,6 +135,18 @@ const swaggerDocument = {
           role: { type: 'string', enum: ['driver', 'passenger'] },
         },
       },
+      AuthLogout: {
+        type: 'object',
+        properties: {
+          refreshToken: { type: 'string' },
+        },
+      },
+      ErrorResponse: {
+        type: 'object',
+        properties: {
+          message: { type: 'string' },
+        },
+      },
     },
   },
   security: [{ bearerAuth: [] }],
@@ -165,6 +180,88 @@ const swaggerDocument = {
         },
         responses: {
           200: { description: 'Login effettuato', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
+        },
+      },
+    },
+    '/auth/refresh': {
+      post: {
+        summary: 'Rigenera i token usando un refresh token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['refreshToken'],
+                properties: { refreshToken: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Token rigenerati', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
+          401: { description: 'Refresh token non valido o sessione scaduta', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/me': {
+      get: {
+        summary: 'Restituisce il profilo dell\'utente autenticato',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Profilo utente', content: { 'application/json': { schema: { type: 'object', properties: { user: { $ref: '#/components/schemas/User' } } } } } },
+          401: { description: 'Sessione non valida o scaduta', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/logout': {
+      post: {
+        summary: 'Logout e revoca del refresh token',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/AuthLogout' } },
+          },
+        },
+        responses: {
+          200: { description: 'Logout completato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          401: { description: 'Token non valido', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/oauth/google': {
+      get: {
+        summary: 'Avvia il flusso OAuth con Google',
+        parameters: [
+          { name: 'role', in: 'query', schema: { type: 'string', enum: ['driver', 'passenger'] } },
+        ],
+        responses: {
+          302: { description: 'Redirect al provider OAuth' },
+          500: { description: 'Configurazione OAuth non disponibile', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/oauth/unitn': {
+      get: {
+        summary: 'Avvia il flusso OAuth con UniTrento',
+        parameters: [
+          { name: 'role', in: 'query', schema: { type: 'string', enum: ['driver', 'passenger'] } },
+        ],
+        responses: {
+          302: { description: 'Redirect al provider OAuth' },
+          500: { description: 'Configurazione OAuth non disponibile', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/oauth/callback': {
+      get: {
+        summary: 'Callback OAuth per completare il login',
+        responses: {
+          200: { description: 'Login completato', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
+          400: { description: 'State o provider non validi', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Account già associato ad un altro provider', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          500: { description: 'Configurazione OAuth non disponibile', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
