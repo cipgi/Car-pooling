@@ -426,10 +426,31 @@ export default function App() {
     setAuthError('');
     setAuthLoading(true);
     setUseMockData(false);
-    const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
-    const authUrl = `${API_BASE}/auth/${provider}?redirectUri=${encodeURIComponent(redirectUri)}`;
+    const resolvedProvider = provider === 'unitrento' ? 'unitn' : provider;
+    let shouldUseMock = false;
+    try {
+      const health = await apiFetch('/health', {}, { skipAuth: true });
+      shouldUseMock = Boolean(health?.mock);
+    } catch (error) {
+      shouldUseMock = false;
+    }
 
     try {
+      if (shouldUseMock) {
+        const payload = await apiFetch(
+          `/auth/mock/${resolvedProvider}`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ role: 'passenger' })
+          },
+          { skipAuth: true }
+        );
+        await handleAuthSuccess(payload);
+        return;
+      }
+
+      const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
+      const authUrl = `${API_BASE}/auth/oauth/${resolvedProvider}?redirectUri=${encodeURIComponent(redirectUri)}`;
       const result = await startAuthSession(authUrl);
       if (result.type === 'success') {
         if (result.params?.error) {
@@ -437,18 +458,6 @@ export default function App() {
         }
         if (result.params?.token || result.params?.accessToken) {
           await handleAuthSuccess(result.params);
-          return;
-        }
-        if (result.params?.code) {
-          const payload = await apiFetch(
-            `/auth/${provider}/exchange`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ code: result.params.code, redirectUri })
-            },
-            { skipAuth: true }
-          );
-          await handleAuthSuccess(payload);
           return;
         }
         throw new Error('Risposta OAuth incompleta.');
@@ -1538,7 +1547,7 @@ function AuthScreen({
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.socialButton, styles.uniButton]}
-                onPress={() => onOAuthLogin?.('unitrento')}
+                onPress={() => onOAuthLogin?.('unitn')}
                 disabled={loading}
               >
                 <Text style={styles.socialIcon}>🎓</Text>
