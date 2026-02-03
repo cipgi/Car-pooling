@@ -9,6 +9,27 @@ const defaultUser = {
   name: 'Utente Demo',
   email: 'demo@carpooling.test',
   role: 'passenger',
+  identityStatus: 'verified',
+  identityProvider: 'unitn',
+  identityVerifiedAt: new Date().toISOString(),
+  verification: {
+    emailVerifiedAt: new Date().toISOString(),
+    identityStatus: 'verified',
+    identityProvider: 'unitn',
+    identityVerifiedAt: new Date().toISOString(),
+  },
+  gdpr: {
+    termsAcceptedAt: new Date().toISOString(),
+    privacyAcceptedAt: new Date().toISOString(),
+    dataExportRequestedAt: null,
+    dataExportedAt: null,
+    deletionRequestedAt: null,
+    deletionScheduledFor: null,
+    deletionProcessedAt: null,
+    lifecyclePolicy: 'standard',
+    retentionUntil: null,
+    lastReviewedAt: new Date().toISOString(),
+  },
   stats: {
     co2SavedKg: 12.5,
     travelPoints: 240,
@@ -114,7 +135,11 @@ router.post('/auth/mock/:provider', (req, res) => {
 });
 
 router.get('/auth/me', mockAuth, (req, res) => {
-  return res.json({ user: req.user });
+  return res.json({
+    user: req.user,
+    verification: req.user.verification || null,
+    gdpr: req.user.gdpr || null,
+  });
 });
 
 router.get('/rides', mockAuth, (_req, res) => {

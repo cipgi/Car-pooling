@@ -63,6 +63,8 @@ const MOCK_PROVIDERS = {
       name: 'Studente Uni',
       providerId: 'uni-mock-456',
       universityId: 'unitn-98765',
+      unitnId: 'unitn-98765',
+      eduPersonPrincipalName: 'studente@unitn.example.com',
     },
     validTokens: ['uni-demo-token', 'uni-faculty-token'],
   },
@@ -89,6 +91,8 @@ function buildMockProfile(provider, payload = {}) {
       providerId || mockToken || providerConfig.defaultProfile.providerId,
     provider: providerKey,
     universityId: providerConfig.defaultProfile.universityId,
+    unitnId: providerConfig.defaultProfile.unitnId,
+    eduPersonPrincipalName: providerConfig.defaultProfile.eduPersonPrincipalName,
   };
 
   return { profile };
@@ -325,10 +329,16 @@ async function resolveUserFromProfile(provider, profile, role) {
     throw new Error('email_mancante');
   }
 
-  const universityId =
-    provider === 'unitn'
-      ? profile.universityId || profile.studentId || profile.uid || null
-      : null;
+  const unitnProfile = provider === 'unitn';
+  const universityId = unitnProfile
+    ? profile.universityId || profile.studentId || profile.uid || null
+    : null;
+  const unitnId = unitnProfile
+    ? profile.unitnId || profile.studentId || profile.uid || null
+    : null;
+  const eduPersonPrincipalName = unitnProfile
+    ? profile.eduPersonPrincipalName || profile.eppn || profile.upn || null
+    : null;
 
   if (!user) {
     user = await User.create({
@@ -339,6 +349,8 @@ async function resolveUserFromProfile(provider, profile, role) {
       provider,
       providerId,
       universityId,
+      unitnId,
+      eduPersonPrincipalName,
       emailVerifiedAt: new Date(),
     });
     return user;
@@ -352,8 +364,16 @@ async function resolveUserFromProfile(provider, profile, role) {
     user.providerId = providerId;
   }
 
-  if (provider === 'unitn' && universityId && !user.universityId) {
-    user.universityId = universityId;
+  if (provider === 'unitn') {
+    if (universityId && !user.universityId) {
+      user.universityId = universityId;
+    }
+    if (unitnId && !user.unitnId) {
+      user.unitnId = unitnId;
+    }
+    if (eduPersonPrincipalName && !user.eduPersonPrincipalName) {
+      user.eduPersonPrincipalName = eduPersonPrincipalName;
+    }
   }
 
   if (!user.name && profile.name) {
@@ -430,11 +450,17 @@ router.post(
       role,
       verificationTokenHash,
       verificationExpiresAt,
-      gdprConsent: {
-        termsAcceptedAt: termsDate,
-        privacyAcceptedAt: privacyDate,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
+      gdprAudit: {
+        consents: {
+          termsAcceptedAt: termsDate,
+          privacyAcceptedAt: privacyDate,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+        },
+        lifecyclePolicy: {
+          policyName: 'standard',
+          lastReviewedAt: new Date(),
+        },
       },
     });
 
@@ -526,7 +552,8 @@ router.post(
 );
 
 router.get('/me', authenticate, (req, res) => {
-  return res.json({ user: req.user });
+  const user = req.user.toJSON();
+  return res.json({ user, verification: user.verification, gdpr: user.gdpr });
 });
 
 async function verifyEmailToken(token) {
@@ -681,6 +708,8 @@ router.post(
         provider: resolvedProvider,
         providerId: profile.providerId,
         universityId: profile.universityId,
+        unitnId: profile.unitnId,
+        eduPersonPrincipalName: profile.eduPersonPrincipalName,
         emailVerifiedAt: new Date(),
       });
     } else {
@@ -692,6 +721,12 @@ router.post(
       }
       if (!user.universityId && profile.universityId) {
         user.universityId = profile.universityId;
+      }
+      if (!user.unitnId && profile.unitnId) {
+        user.unitnId = profile.unitnId;
+      }
+      if (!user.eduPersonPrincipalName && profile.eduPersonPrincipalName) {
+        user.eduPersonPrincipalName = profile.eduPersonPrincipalName;
       }
       if (!user.name && profile.name) {
         user.name = profile.name;
