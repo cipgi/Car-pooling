@@ -1,6 +1,5 @@
 1. Architettura generale
 Client web: SPA React.
-Client mobile: app React Native per Android + iOS.
 Backend: RESTful Web API con Node.js + Express.js.
 Database: MongoDB + Mongoose come ODM.
 Autenticazione / autorizzazione: JWT token-based.
