@@ -3,7 +3,7 @@ import Joi from 'joi';
 import Booking from '../models/Booking.js';
 import Message from '../models/Message.js';
 import Ride from '../models/Ride.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -35,6 +35,7 @@ async function ensureBookingParticipant(bookingId, userId) {
 router.get(
   '/mine',
   authenticate,
+  requireIdentityVerified,
   requireRole('passenger'),
   asyncHandler(async (req, res) => {
     const bookings = await Booking.find({ passengerId: req.user._id }).sort({ createdAt: -1 });
@@ -101,6 +102,7 @@ router.post(
 router.patch(
   '/:bookingId/status',
   authenticate,
+  requireIdentityVerified,
   requireRole('driver'),
   validate(bookingStatusSchema),
   asyncHandler(async (req, res) => {

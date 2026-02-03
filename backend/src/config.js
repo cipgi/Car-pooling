@@ -30,6 +30,10 @@ export const EMAIL_VERIFICATION_TTL_HOURS = Number.parseInt(
   process.env.EMAIL_VERIFICATION_TTL_HOURS || '24',
   10
 );
+export const IDENTITY_VERIFICATION_TTL_MINUTES = Number.parseInt(
+  process.env.IDENTITY_VERIFICATION_TTL_MINUTES || '20',
+  10
+);
 
 export const OAUTH_GOOGLE_CLIENT_ID = process.env.OAUTH_GOOGLE_CLIENT_ID;
 export const OAUTH_GOOGLE_CLIENT_SECRET = process.env.OAUTH_GOOGLE_CLIENT_SECRET;
