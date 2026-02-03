@@ -279,6 +279,29 @@ export default function App() {
     }
   }, [bookings, rides, chatTarget]);
 
+  const fetchChatMessages = useCallback(async () => {
+    if (!chatTarget?.rideId) {
+      return;
+    }
+
+    if (useMockData) {
+      setChatMessages(mockChatMessages);
+      return;
+    }
+
+    setChatError('');
+    setChatLoading(true);
+    try {
+      const query = chatTarget.bookingId ? `?bookingId=${chatTarget.bookingId}` : '';
+      const payload = await apiFetch(`/rides/${chatTarget.rideId}/messages${query}`);
+      setChatMessages(Array.isArray(payload) ? payload : []);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile caricare i messaggi');
+    } finally {
+      setChatLoading(false);
+    }
+  }, [apiFetch, chatTarget, useMockData]);
+
   useEffect(() => {
     if (useMockData || activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
       return undefined;
@@ -471,29 +494,6 @@ export default function App() {
       setFormStatus({ loading: false, error: error.message || 'Errore durante l’invio', success: '' });
     }
   };
-
-  const fetchChatMessages = useCallback(async () => {
-    if (!chatTarget?.rideId) {
-      return;
-    }
-
-    if (useMockData) {
-      setChatMessages(mockChatMessages);
-      return;
-    }
-
-    setChatError('');
-    setChatLoading(true);
-    try {
-      const query = chatTarget.bookingId ? `?bookingId=${chatTarget.bookingId}` : '';
-      const payload = await apiFetch(`/rides/${chatTarget.rideId}/messages${query}`);
-      setChatMessages(Array.isArray(payload) ? payload : []);
-    } catch (error) {
-      setChatError(error.message || 'Impossibile caricare i messaggi');
-    } finally {
-      setChatLoading(false);
-    }
-  }, [apiFetch, chatTarget, useMockData]);
 
   const handleSendChatMessage = async () => {
     if (!chatTarget?.rideId || !chatInput.trim()) {
