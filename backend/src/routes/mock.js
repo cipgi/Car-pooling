@@ -113,12 +113,11 @@ function mockAuth(req, res, next) {
   next();
 }
 
-router.post('/auth/mock/:provider', (req, res) => {
-  const { provider } = req.params;
-  const { email, name, role = 'passenger' } = req.body;
-
+function createMockUser({ provider, email, name, role }) {
   const token = `mock-token-${provider}`;
-  const existingUser = Array.from(users.values()).find((entry) => entry.email === email) || users.get(defaultUser._id);
+  const existingUser =
+    Array.from(users.values()).find((entry) => entry.email === email) ||
+    users.get(defaultUser._id);
 
   const user = {
     ...existingUser,
@@ -130,8 +129,37 @@ router.post('/auth/mock/:provider', (req, res) => {
   };
 
   users.set(user._id, user);
+  return { user, accessToken: token };
+}
 
-  return res.json({ user, accessToken: token });
+router.post('/auth/mock/:provider', (req, res) => {
+  const { provider } = req.params;
+  const { email, name, role = 'passenger' } = req.body;
+
+  const payload = createMockUser({ provider, email, name, role });
+  return res.json(payload);
+});
+
+router.get('/auth/oauth/:provider', (req, res) => {
+  const { provider } = req.params;
+  const { redirectUri } = req.query;
+
+  if (!redirectUri) {
+    return res.status(400).json({ message: 'redirectUri mancante' });
+  }
+
+  let redirectUrl;
+  try {
+    redirectUrl = new URL(redirectUri);
+  } catch (error) {
+    return res.status(400).json({ message: 'redirectUri non valida' });
+  }
+
+  const payload = createMockUser({ provider, role: 'passenger' });
+  redirectUrl.searchParams.set('accessToken', payload.accessToken);
+  redirectUrl.searchParams.set('provider', provider);
+
+  return res.redirect(redirectUrl.toString());
 });
 
 router.get('/auth/me', mockAuth, (req, res) => {
