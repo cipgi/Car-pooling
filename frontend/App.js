@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   SafeAreaView,
   View,
@@ -7,9 +7,13 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  ActivityIndicator
+  ActivityIndicator,
+  Linking,
+  Platform
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as AuthSession from 'expo-auth-session';
+import * as SecureStore from 'expo-secure-store';
 import {
   user as mockUser,
   rewards as mockRewards,
@@ -40,12 +44,27 @@ const fallbackUser = {
 const memoryStore = {};
 const storage = {
   getItem: async key => {
+    try {
+      if (await SecureStore.isAvailableAsync()) {
+        return SecureStore.getItemAsync(key);
+      }
+    } catch (error) {
+      // Ignore secure store failures and fall back to local storage.
+    }
     if (typeof localStorage !== 'undefined') {
       return localStorage.getItem(key);
     }
     return memoryStore[key] ?? null;
   },
   setItem: async (key, value) => {
+    try {
+      if (await SecureStore.isAvailableAsync()) {
+        await SecureStore.setItemAsync(key, value);
+        return;
+      }
+    } catch (error) {
+      // Ignore secure store failures and fall back to local storage.
+    }
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(key, value);
       return;
@@ -53,6 +72,14 @@ const storage = {
     memoryStore[key] = value;
   },
   removeItem: async key => {
+    try {
+      if (await SecureStore.isAvailableAsync()) {
+        await SecureStore.deleteItemAsync(key);
+        return;
+      }
+    } catch (error) {
+      // Ignore secure store failures and fall back to local storage.
+    }
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(key);
       return;
@@ -60,6 +87,9 @@ const storage = {
     delete memoryStore[key];
   }
 };
+
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart'];
 
 const tabs = [
   { id: 'home', label: 'Home', icon: '🏠' },
@@ -139,10 +169,20 @@ const getStatusProps = status => {
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [authToken, setAuthToken] = useState(null);
+  const [refreshToken, setRefreshToken] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [useMockData, setUseMockData] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [registrationState, setRegistrationState] = useState({
+    loading: false,
+    error: '',
+    success: '',
+    pendingEmail: false,
+    email: ''
+  });
+  const [registerForm, setRegisterForm] = useState({ email: '', password: '', acceptTerms: false });
+  const [verificationState, setVerificationState] = useState({ loading: false, error: '', success: '' });
   const [user, setUser] = useState(fallbackUser);
   const [rides, setRides] = useState([]);
   const [bookings, setBookings] = useState([]);
@@ -157,12 +197,20 @@ export default function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [lastActiveAt, setLastActiveAt] = useState(Date.now());
+  const idleTimerRef = useRef(null);
 
   useEffect(() => {
     const restoreToken = async () => {
-      const savedToken = await storage.getItem('authToken');
+      const [savedToken, savedRefreshToken] = await Promise.all([
+        storage.getItem('authToken'),
+        storage.getItem('refreshToken')
+      ]);
       if (savedToken) {
         setAuthToken(savedToken);
+      }
+      if (savedRefreshToken) {
+        setRefreshToken(savedRefreshToken);
       }
       setAuthReady(true);
     };
@@ -170,12 +218,12 @@ export default function App() {
   }, []);
 
   const apiFetch = useCallback(
-    async (path, options = {}) => {
+    async (path, options = {}, config = {}) => {
       const headers = {
         'Content-Type': 'application/json',
         ...(options.headers || {})
       };
-      if (authToken) {
+      if (authToken && !config.skipAuth) {
         headers.Authorization = `Bearer ${authToken}`;
       }
 
@@ -183,6 +231,30 @@ export default function App() {
         ...options,
         headers
       });
+
+      if (response.status === 401 && refreshToken && !config.retry) {
+        const refreshResponse = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken })
+        });
+        const refreshText = await refreshResponse.text();
+        let refreshPayload = null;
+        try {
+          refreshPayload = refreshText ? JSON.parse(refreshText) : null;
+        } catch (error) {
+          refreshPayload = null;
+        }
+        if (refreshResponse.ok && refreshPayload?.accessToken) {
+          await storage.setItem('authToken', refreshPayload.accessToken);
+          setAuthToken(refreshPayload.accessToken);
+          if (refreshPayload.refreshToken) {
+            await storage.setItem('refreshToken', refreshPayload.refreshToken);
+            setRefreshToken(refreshPayload.refreshToken);
+          }
+          return apiFetch(path, options, { ...config, retry: true });
+        }
+      }
 
       const rawText = await response.text();
       let payload = null;
@@ -199,7 +271,7 @@ export default function App() {
 
       return payload;
     },
-    [authToken]
+    [authToken, refreshToken]
   );
 
   const loadData = useCallback(async () => {
@@ -255,6 +327,9 @@ export default function App() {
 
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
       setUser(prev => ({ ...fallbackUser, ...prev, ...profileResult.value.user }));
+      if (profileResult.value.user.email) {
+        setRegistrationState(prev => ({ ...prev, email: profileResult.value.user.email }));
+      }
     }
 
     const firstBooking = normalizedBookings[0];
@@ -319,36 +394,68 @@ export default function App() {
     }
     await storage.setItem('authToken', token);
     setAuthToken(token);
+    if (payload?.refreshToken) {
+      await storage.setItem('refreshToken', payload.refreshToken);
+      setRefreshToken(payload.refreshToken);
+    }
     if (payload?.user) {
       setUser(prev => ({ ...fallbackUser, ...prev, ...payload.user }));
+      if (payload.user.email) {
+        setRegistrationState(prev => ({ ...prev, email: payload.user.email }));
+      }
     }
+    setRegistrationState(prev => ({ ...prev, pendingEmail: false, error: '', success: '' }));
+    setLastActiveAt(Date.now());
     setActiveTab('home');
   };
 
-  const handleMockLogin = async provider => {
+  const startAuthSession = async authUrl => {
+    const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
+    if (AuthSession.startAsync) {
+      return AuthSession.startAsync({ authUrl, returnUrl: redirectUri });
+    }
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.location.href = authUrl;
+      return { type: 'redirect' };
+    }
+    await Linking.openURL(authUrl);
+    return { type: 'redirect' };
+  };
+
+  const handleOAuthLogin = async provider => {
     setAuthError('');
     setAuthLoading(true);
     setUseMockData(false);
-
-    const mockPayloads = {
-      google: {
-        mockToken: 'google-demo-token',
-        email: 'utente.google@example.com',
-        name: 'Utente Google Mock'
-      },
-      university: {
-        mockToken: 'uni-demo-token',
-        email: 'studente@unitn.example.com',
-        name: 'Studente Uni Mock'
-      }
-    };
+    const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
+    const authUrl = `${API_BASE}/auth/${provider}?redirectUri=${encodeURIComponent(redirectUri)}`;
 
     try {
-      const payload = await apiFetch(`/auth/mock/${provider}`, {
-        method: 'POST',
-        body: JSON.stringify(mockPayloads[provider] || {})
-      });
-      await handleAuthSuccess(payload);
+      const result = await startAuthSession(authUrl);
+      if (result.type === 'success') {
+        if (result.params?.error) {
+          throw new Error(result.params.error);
+        }
+        if (result.params?.token || result.params?.accessToken) {
+          await handleAuthSuccess(result.params);
+          return;
+        }
+        if (result.params?.code) {
+          const payload = await apiFetch(
+            `/auth/${provider}/exchange`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ code: result.params.code, redirectUri })
+            },
+            { skipAuth: true }
+          );
+          await handleAuthSuccess(payload);
+          return;
+        }
+        throw new Error('Risposta OAuth incompleta.');
+      }
+      if (result.type === 'dismiss' || result.type === 'cancel') {
+        throw new Error('Accesso annullato.');
+      }
     } catch (error) {
       setAuthError(error.message || 'Accesso non riuscito');
     } finally {
@@ -356,9 +463,145 @@ export default function App() {
     }
   };
 
+  const validateRegistration = useCallback(form => {
+    const errors = [];
+    if (!form.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+      errors.push('Inserisci una email valida.');
+    }
+    if (!form.password || form.password.length < 8) {
+      errors.push('La password deve avere almeno 8 caratteri.');
+    }
+    if (!form.acceptTerms) {
+      errors.push('Devi accettare termini e condizioni.');
+    }
+    return errors;
+  }, []);
+
+  const handleRegister = async () => {
+    const errors = validateRegistration(registerForm);
+    if (errors.length) {
+      setRegistrationState({ loading: false, error: errors[0], success: '', pendingEmail: false, email: registerForm.email });
+      return;
+    }
+
+    setRegistrationState({ loading: true, error: '', success: '', pendingEmail: false, email: registerForm.email });
+    try {
+      const payload = await apiFetch(
+        '/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: registerForm.email, password: registerForm.password })
+        },
+        { skipAuth: true }
+      );
+
+      if (payload?.accessToken || payload?.token) {
+        await handleAuthSuccess(payload);
+        return;
+      }
+
+      if (payload?.requiresEmailConfirmation || payload?.emailConfirmationRequired) {
+        setRegistrationState({
+          loading: false,
+          error: '',
+          success: 'Registrazione completata. Controlla la tua email.',
+          pendingEmail: true,
+          email: registerForm.email
+        });
+        return;
+      }
+
+      setRegistrationState({
+        loading: false,
+        error: '',
+        success: payload?.message || 'Registrazione completata con successo.',
+        pendingEmail: false,
+        email: registerForm.email
+      });
+    } catch (error) {
+      setRegistrationState({
+        loading: false,
+        error: error.message || 'Registrazione non riuscita',
+        success: '',
+        pendingEmail: false,
+        email: registerForm.email
+      });
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    if (!registrationState.email) {
+      setRegistrationState(prev => ({ ...prev, error: 'Inserisci una email valida per il reinvio.' }));
+      return;
+    }
+    setRegistrationState(prev => ({ ...prev, loading: true, error: '', success: '' }));
+    try {
+      const payload = await apiFetch(
+        '/auth/resend-confirmation',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: registrationState.email })
+        },
+        { skipAuth: true }
+      );
+      setRegistrationState(prev => ({
+        ...prev,
+        loading: false,
+        success: payload?.message || 'Link di conferma inviato. Controlla la tua email.',
+        error: ''
+      }));
+    } catch (error) {
+      setRegistrationState(prev => ({
+        ...prev,
+        loading: false,
+        error: error.message || 'Impossibile inviare il link.',
+        success: ''
+      }));
+    }
+  };
+
+  const handleVerification = async provider => {
+    setVerificationState({ loading: true, error: '', success: '' });
+    const redirectUri = AuthSession.makeRedirectUri({ useProxy: true });
+    const authUrl = `${API_BASE}/auth/verify/${provider}?redirectUri=${encodeURIComponent(redirectUri)}`;
+    try {
+      const result = await startAuthSession(authUrl);
+      if (result.type === 'success') {
+        if (result.params?.error) {
+          throw new Error(result.params.error);
+        }
+        const verificationPayload = result.params?.status
+          ? result.params
+          : await apiFetch(
+              `/auth/verify/${provider}/exchange`,
+              {
+                method: 'POST',
+                body: JSON.stringify({ code: result.params?.code, redirectUri })
+              },
+              { skipAuth: true }
+            );
+        if (verificationPayload?.user) {
+          setUser(prev => ({ ...fallbackUser, ...prev, ...verificationPayload.user }));
+        }
+        setVerificationState({
+          loading: false,
+          error: '',
+          success: verificationPayload?.message || 'Verifica completata.'
+        });
+        return;
+      }
+      if (result.type === 'dismiss' || result.type === 'cancel') {
+        throw new Error('Verifica annullata.');
+      }
+    } catch (error) {
+      setVerificationState({ loading: false, error: error.message || 'Verifica non riuscita.', success: '' });
+    }
+  };
+
   const handleDemoLogin = async () => {
     setUseMockData(true);
     setAuthToken('demo-mock-token');
+    setRefreshToken(null);
     setUser({ ...fallbackUser, ...mockUser });
     setRewards(mockRewards);
     setBookings(mockRideRequests.map(normalizeBooking));
@@ -367,9 +610,11 @@ export default function App() {
     setActiveTab('home');
   };
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     await storage.removeItem('authToken');
+    await storage.removeItem('refreshToken');
     setAuthToken(null);
+    setRefreshToken(null);
     setUseMockData(false);
     setBookings([]);
     setRides([]);
@@ -377,9 +622,41 @@ export default function App() {
     setChatMessages([]);
     setChatTarget(null);
     setUser(fallbackUser);
-  };
+    setRegistrationState({ loading: false, error: '', success: '', pendingEmail: false, email: '' });
+    setVerificationState({ loading: false, error: '', success: '' });
+  }, []);
+
+  const recordActivity = useCallback(() => {
+    setLastActiveAt(Date.now());
+  }, []);
+
+  useEffect(() => {
+    if (!authToken) {
+      return undefined;
+    }
+    idleTimerRef.current = setInterval(() => {
+      if (Date.now() - lastActiveAt > IDLE_TIMEOUT_MS) {
+        setAuthError('Sessione terminata per inattività.');
+        handleLogout();
+      }
+    }, 30000);
+    return () => clearInterval(idleTimerRef.current);
+  }, [authToken, handleLogout, lastActiveAt]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const handler = () => recordActivity();
+    ACTIVITY_EVENTS.forEach(eventName => window.addEventListener(eventName, handler));
+    return () => ACTIVITY_EVENTS.forEach(eventName => window.removeEventListener(eventName, handler));
+  }, [recordActivity]);
 
   const handleProposeRide = async () => {
+    if (authToken && !isVerified && !useMockData) {
+      setActionMessage('Completa la verifica del profilo per proporre una corsa.');
+      return;
+    }
     if (useMockData) {
       const newRide = normalizeRide({
         id: `mock-ride-${rides.length + 1}`,
@@ -416,6 +693,10 @@ export default function App() {
   };
 
   const handleBookRide = async rideId => {
+    if (authToken && !isVerified && !useMockData) {
+      setActionMessage('Completa la verifica del profilo per prenotare un passaggio.');
+      return;
+    }
     if (useMockData) {
       const targetRide = rides.find(ride => ride.id === rideId) || rides[0];
       if (!targetRide) {
@@ -459,6 +740,10 @@ export default function App() {
   };
 
   const handleSubmitRequest = async () => {
+    if (authToken && !isVerified && !useMockData) {
+      setFormStatus({ loading: false, error: 'Completa la verifica del profilo per inviare richieste.', success: '' });
+      return;
+    }
     setFormStatus({ loading: true, error: '', success: '' });
     try {
       const matchedRide = rides.find(ride => {
@@ -500,6 +785,11 @@ export default function App() {
       return;
     }
 
+    if (authToken && !isVerified && !useMockData) {
+      setChatError('Completa la verifica del profilo per usare la chat.');
+      return;
+    }
+
     setChatError('');
     if (useMockData) {
       setChatMessages(prev => [
@@ -533,6 +823,21 @@ export default function App() {
       setChatError(error.message || 'Impossibile inviare il messaggio');
     }
   };
+
+  const isVerified = useMemo(() => {
+    if (useMockData) {
+      return true;
+    }
+    return Boolean(
+      user?.isVerified ||
+      user?.verified ||
+      user?.emailVerified ||
+      user?.verification?.email ||
+      user?.verification?.status === 'verified'
+    );
+  }, [useMockData, user]);
+
+  const limitedAccess = Boolean(authToken && !isVerified);
 
   const weeklySummary = useMemo(() => {
     if (useMockData) {
@@ -577,16 +882,33 @@ export default function App() {
 
   if (!authToken) {
     return (
-      <LoginScreen
-        onMockLogin={handleMockLogin}
+      <AuthScreen
+        onOAuthLogin={handleOAuthLogin}
         onDemoLogin={handleDemoLogin}
+        onRegister={handleRegister}
+        onResendConfirmation={handleResendConfirmation}
         loading={authLoading}
         error={authError}
+        registrationState={registrationState}
+        registerForm={registerForm}
+        onRegisterFormChange={(field, value) => setRegisterForm(prev => ({ ...prev, [field]: value }))}
       />
     );
   }
 
+  const restrictedTabs = ['search', 'rewards', 'chat'];
   const renderScreen = () => {
+    if (limitedAccess && restrictedTabs.includes(activeTab)) {
+      return (
+        <RestrictedScreen
+          onGoProfile={() => setActiveTab('profile')}
+          onVerifyEmail={handleResendConfirmation}
+          onStartVerification={handleVerification}
+          verificationState={verificationState}
+          registrationState={registrationState}
+        />
+      );
+    }
     switch (activeTab) {
       case 'search':
         return (
@@ -600,6 +922,11 @@ export default function App() {
             onBookRide={handleBookRide}
             dataLoading={dataLoading}
             dataError={dataError}
+            limitedAccess={limitedAccess}
+            registrationState={registrationState}
+            verificationState={verificationState}
+            onVerifyEmail={handleResendConfirmation}
+            onStartVerification={handleVerification}
           />
         );
       case 'rewards':
@@ -624,7 +951,17 @@ export default function App() {
           />
         );
       case 'profile':
-        return <ProfileScreen user={user} onLogout={handleLogout} />;
+        return (
+          <ProfileScreen
+            user={user}
+            onLogout={handleLogout}
+            limitedAccess={limitedAccess}
+            onStartVerification={handleVerification}
+            verificationState={verificationState}
+            registrationState={registrationState}
+            onVerifyEmail={handleResendConfirmation}
+          />
+        );
       default:
         return (
           <HomeScreen
@@ -637,6 +974,11 @@ export default function App() {
             dataLoading={dataLoading}
             dataError={dataError}
             actionMessage={actionMessage}
+            limitedAccess={limitedAccess}
+            onStartVerification={handleVerification}
+            verificationState={verificationState}
+            registrationState={registrationState}
+            onVerifyEmail={handleResendConfirmation}
           />
         );
     }
@@ -659,12 +1001,36 @@ export default function App() {
       {renderScreen()}
 
       <View style={styles.tabBar}>
-        {tabs.map(tab => (
-          <TouchableOpacity key={tab.id} style={styles.tab} onPress={() => setActiveTab(tab.id)}>
-            <Text style={[styles.tabIcon, activeTab === tab.id && styles.tabIconActive]}>{tab.icon}</Text>
-            <Text style={[styles.tabLabel, activeTab === tab.id && styles.tabLabelActive]}>{tab.label}</Text>
-          </TouchableOpacity>
-        ))}
+        {tabs.map(tab => {
+          const isRestricted = limitedAccess && restrictedTabs.includes(tab.id);
+          return (
+            <TouchableOpacity
+              key={tab.id}
+              style={styles.tab}
+              onPress={() => (isRestricted ? setActiveTab('profile') : setActiveTab(tab.id))}
+              disabled={isRestricted}
+            >
+              <Text
+                style={[
+                  styles.tabIcon,
+                  activeTab === tab.id && styles.tabIconActive,
+                  isRestricted && styles.tabIconDisabled
+                ]}
+              >
+                {tab.icon}
+              </Text>
+              <Text
+                style={[
+                  styles.tabLabel,
+                  activeTab === tab.id && styles.tabLabelActive,
+                  isRestricted && styles.tabLabelDisabled
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
     </SafeAreaView>
   );
@@ -679,7 +1045,12 @@ function HomeScreen({
   onBookRide,
   dataLoading,
   dataError,
-  actionMessage
+  actionMessage,
+  limitedAccess,
+  onStartVerification,
+  verificationState,
+  registrationState,
+  onVerifyEmail
 }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -701,6 +1072,15 @@ function HomeScreen({
         </View>
         {actionMessage ? <Text style={styles.infoText}>{actionMessage}</Text> : null}
       </View>
+
+      {limitedAccess ? (
+        <VerificationBanner
+          onStartVerification={onStartVerification}
+          verificationState={verificationState}
+          registrationState={registrationState}
+          onVerifyEmail={onVerifyEmail}
+        />
+      ) : null}
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Riassunto sostenibilità</Text>
@@ -785,10 +1165,23 @@ function SearchScreen({
   formStatus,
   onBookRide,
   dataLoading,
-  dataError
+  dataError,
+  limitedAccess,
+  onStartVerification,
+  verificationState,
+  registrationState,
+  onVerifyEmail
 }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      {limitedAccess ? (
+        <VerificationBanner
+          onStartVerification={onStartVerification}
+          verificationState={verificationState}
+          registrationState={registrationState}
+          onVerifyEmail={onVerifyEmail}
+        />
+      ) : null}
       <View style={styles.cardPrimary}>
         <Text style={styles.sectionTitle}>Prenota un passaggio</Text>
         <Text style={styles.subtleLight}>Completa i dettagli e invia la richiesta agli autisti disponibili.</Text>
@@ -1023,7 +1416,15 @@ function ChatScreen({
   );
 }
 
-function ProfileScreen({ user, onLogout }) {
+function ProfileScreen({
+  user,
+  onLogout,
+  limitedAccess,
+  onStartVerification,
+  verificationState,
+  registrationState,
+  onVerifyEmail
+}) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
@@ -1034,7 +1435,18 @@ function ProfileScreen({ user, onLogout }) {
           <Stat label="Rating" value={user.stats.rating} />
           <Stat label="Livello" value={user.stats.level} />
         </View>
+        {limitedAccess ? (
+          <Text style={styles.warningText}>Profilo non verificato: alcune funzionalità sono limitate.</Text>
+        ) : null}
       </View>
+      {limitedAccess ? (
+        <VerificationBanner
+          onStartVerification={onStartVerification}
+          verificationState={verificationState}
+          registrationState={registrationState}
+          onVerifyEmail={onVerifyEmail}
+        />
+      ) : null}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
         <View style={styles.filterRow}>
@@ -1047,9 +1459,21 @@ function ProfileScreen({ user, onLogout }) {
       </View>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Documenti & Privacy</Text>
-        <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Verifica documenti</Text><Text style={styles.link}>SPID · Carta Identità</Text></View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Verifica documenti</Text>
+          <View style={styles.inlineActions}>
+            <TouchableOpacity style={styles.inlineButton} onPress={() => onStartVerification?.('spid')}>
+              <Text style={styles.link}>SPID</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.inlineButton} onPress={() => onStartVerification?.('cie')}>
+              <Text style={styles.link}>CIE</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
         <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Indirizzi salvati</Text><Text style={styles.subtleText}>3 preferiti</Text></View>
         <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Impostazioni</Text><Text style={styles.subtleText}>Notifiche, sicurezza</Text></View>
+        {verificationState?.error ? <Text style={styles.errorText}>{verificationState.error}</Text> : null}
+        {verificationState?.success ? <Text style={styles.successText}>{verificationState.success}</Text> : null}
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -1067,42 +1491,169 @@ function Stat({ label, value }) {
   );
 }
 
-function LoginScreen({ onMockLogin, onDemoLogin, loading, error }) {
+function AuthScreen({
+  onOAuthLogin,
+  onDemoLogin,
+  onRegister,
+  onResendConfirmation,
+  loading,
+  error,
+  registrationState,
+  registerForm,
+  onRegisterFormChange
+}) {
+  const [mode, setMode] = useState('login');
+
   return (
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
       <View style={styles.loginCard}>
         <Text style={styles.loginTitle}>Accedi a TrentinGO</Text>
-        <Text style={styles.loginSubtitle}>Accedi solo con i provider SSO previsti dal RF1.</Text>
-        <View style={styles.socialRow}>
+        <Text style={styles.loginSubtitle}>Scegli il provider SSO o crea un nuovo account.</Text>
+        <View style={styles.authModeRow}>
           <TouchableOpacity
-            style={[styles.socialButton, styles.googleButton]}
-            onPress={() => onMockLogin?.('google')}
-            disabled={loading}
+            style={[styles.authModeButton, mode === 'login' && styles.authModeButtonActive]}
+            onPress={() => setMode('login')}
           >
-            <Text style={styles.socialIcon}>🟢</Text>
-            <Text style={styles.socialText}>Google (mock)</Text>
+            <Text style={[styles.authModeText, mode === 'login' && styles.authModeTextActive]}>Login</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.socialButton, styles.uniButton]}
-            onPress={() => onMockLogin?.('university')}
-            disabled={loading}
+            style={[styles.authModeButton, mode === 'register' && styles.authModeButtonActive]}
+            onPress={() => setMode('register')}
           >
-            <Text style={styles.socialIcon}>🎓</Text>
-            <Text style={styles.socialText}>Università (mock)</Text>
+            <Text style={[styles.authModeText, mode === 'register' && styles.authModeTextActive]}>Registrati</Text>
           </TouchableOpacity>
         </View>
-        <TouchableOpacity style={[styles.socialButton, styles.demoButton]} onPress={onDemoLogin} disabled={loading}>
-          <Text style={styles.socialIcon}>🧪</Text>
-          <Text style={styles.socialText}>Prova in demo (dati locali)</Text>
-        </TouchableOpacity>
-        <Text style={styles.helperText}>
-          L'accesso con Google o Università utilizza token fittizi e non contatta provider reali. Il bottone demo carica i dati
-          mock senza API.
-        </Text>
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+        {mode === 'login' ? (
+          <>
+            <View style={styles.socialRow}>
+              <TouchableOpacity
+                style={[styles.socialButton, styles.googleButton]}
+                onPress={() => onOAuthLogin?.('google')}
+                disabled={loading}
+              >
+                <Text style={styles.socialIcon}>🟢</Text>
+                <Text style={styles.socialText}>Google</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.socialButton, styles.uniButton]}
+                onPress={() => onOAuthLogin?.('unitrento')}
+                disabled={loading}
+              >
+                <Text style={styles.socialIcon}>🎓</Text>
+                <Text style={styles.socialText}>UniTrento</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={[styles.socialButton, styles.demoButton]} onPress={onDemoLogin} disabled={loading}>
+              <Text style={styles.socialIcon}>🧪</Text>
+              <Text style={styles.socialText}>Prova in demo (dati locali)</Text>
+            </TouchableOpacity>
+            <Text style={styles.helperText}>
+              Verrai reindirizzato al provider scelto per completare l'accesso.
+            </Text>
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          </>
+        ) : (
+          <>
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabelDark}>Email</Text>
+              <TextInput
+                value={registerForm.email}
+                onChangeText={text => onRegisterFormChange('email', text)}
+                placeholder="nome.cognome@email.com"
+                placeholderTextColor="#6b7280"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                style={styles.inputField}
+              />
+            </View>
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabelDark}>Password</Text>
+              <TextInput
+                value={registerForm.password}
+                onChangeText={text => onRegisterFormChange('password', text)}
+                placeholder="Minimo 8 caratteri"
+                placeholderTextColor="#6b7280"
+                secureTextEntry
+                style={styles.inputField}
+              />
+            </View>
+            <TouchableOpacity
+              style={styles.termsRow}
+              onPress={() => onRegisterFormChange('acceptTerms', !registerForm.acceptTerms)}
+            >
+              <View style={[styles.checkbox, registerForm.acceptTerms && styles.checkboxChecked]} />
+              <Text style={styles.helperText}>Accetto termini e condizioni</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]} onPress={onRegister} disabled={registrationState.loading}>
+              {registrationState.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Crea account</Text>}
+            </TouchableOpacity>
+            {registrationState.pendingEmail ? (
+              <View style={styles.noticeBox}>
+                <Text style={styles.noticeTitle}>Conferma la tua email</Text>
+                <Text style={styles.subtleText}>
+                  Abbiamo inviato un link di verifica a {registrationState.email}. Completa la verifica per accedere.
+                </Text>
+                <TouchableOpacity style={styles.linkButton} onPress={onResendConfirmation} disabled={registrationState.loading}>
+                  <Text style={styles.link}>Invia di nuovo il link</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            {registrationState.error ? <Text style={styles.errorText}>{registrationState.error}</Text> : null}
+            {registrationState.success ? <Text style={styles.successText}>{registrationState.success}</Text> : null}
+          </>
+        )}
       </View>
     </SafeAreaView>
+  );
+}
+
+function VerificationBanner({ onStartVerification, verificationState, registrationState, onVerifyEmail }) {
+  return (
+    <View style={styles.noticeCard}>
+      <Text style={styles.sectionTitle}>Verifica necessaria</Text>
+      <Text style={styles.subtleText}>
+        Completa la verifica email e SPID/CIE per accedere alle funzioni complete.
+      </Text>
+      <View style={styles.noticeActions}>
+        <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onVerifyEmail}>
+          <Text style={[styles.ctaText, styles.ctaTextDark]}>Reinvia email</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.ctaButton} onPress={() => onStartVerification?.('spid')}>
+          <Text style={styles.ctaText}>Verifica SPID</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.ctaButton} onPress={() => onStartVerification?.('cie')}>
+          <Text style={styles.ctaText}>Verifica CIE</Text>
+        </TouchableOpacity>
+      </View>
+      {registrationState?.error ? <Text style={styles.errorText}>{registrationState.error}</Text> : null}
+      {verificationState?.error ? <Text style={styles.errorText}>{verificationState.error}</Text> : null}
+      {registrationState?.success ? <Text style={styles.successText}>{registrationState.success}</Text> : null}
+      {verificationState?.success ? <Text style={styles.successText}>{verificationState.success}</Text> : null}
+    </View>
+  );
+}
+
+function RestrictedScreen({ onGoProfile, onVerifyEmail, onStartVerification, verificationState, registrationState }) {
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Accesso limitato</Text>
+        <Text style={styles.subtleText}>
+          Completa la verifica del profilo per continuare a utilizzare tutte le funzionalità.
+        </Text>
+        <VerificationBanner
+          onStartVerification={onStartVerification}
+          verificationState={verificationState}
+          registrationState={registrationState}
+          onVerifyEmail={onVerifyEmail}
+        />
+        <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]} onPress={onGoProfile}>
+          <Text style={styles.ctaText}>Vai al profilo</Text>
+        </TouchableOpacity>
+      </View>
+    </ScrollView>
   );
 }
 
@@ -1130,6 +1681,7 @@ const styles = StyleSheet.create({
   appName: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
   subtleText: { color: '#6b7280', fontSize: 13 },
   subtleLight: { color: '#e5f5ec', fontSize: 13 },
+  warningText: { color: '#fef9c3', marginTop: 8, fontWeight: '700' },
   menuButton: { padding: 8 },
   menuIcon: { fontSize: 20 },
   container: { flex: 1 },
@@ -1172,6 +1724,7 @@ const styles = StyleSheet.create({
   successText: { color: '#15803d', marginTop: 8, fontWeight: '700' },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   link: { color: '#0a8f4b', fontWeight: '700' },
+  linkMuted: { color: '#6b7280', fontWeight: '600' },
   tripCard: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1237,6 +1790,24 @@ const styles = StyleSheet.create({
   fullWidthButton: { marginTop: 6, alignSelf: 'stretch', alignItems: 'center' },
   ctaText: { color: '#fff', fontWeight: '700' },
   disabledButton: { opacity: 0.6 },
+  noticeCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 18,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#fde68a'
+  },
+  noticeBox: {
+    marginTop: 12,
+    backgroundColor: '#fffbeb',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#fde68a'
+  },
+  noticeTitle: { fontSize: 14, fontWeight: '700', color: '#92400e', marginBottom: 4 },
+  noticeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   messageBubble: {
     padding: 12,
     borderRadius: 12,
@@ -1257,6 +1828,8 @@ const styles = StyleSheet.create({
     marginTop: 6
   },
   linkButton: { marginTop: 8 },
+  inlineActions: { flexDirection: 'row', gap: 10 },
+  inlineButton: { paddingHorizontal: 8 },
   profileStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
   logoutButton: {
     marginTop: 12,
@@ -1280,8 +1853,10 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center' },
   tabIcon: { fontSize: 18, color: '#6b7280' },
   tabIconActive: { color: '#0a8f4b' },
+  tabIconDisabled: { color: '#cbd5f5' },
   tabLabel: { fontSize: 12, color: '#6b7280' },
   tabLabelActive: { color: '#0a8f4b', fontWeight: '700' },
+  tabLabelDisabled: { color: '#cbd5f5' },
   requestCard: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1330,6 +1905,17 @@ const styles = StyleSheet.create({
   },
   loginTitle: { fontSize: 22, fontWeight: '800', color: '#0f172a', marginBottom: 6 },
   loginSubtitle: { color: '#6b7280', marginBottom: 12 },
+  authModeRow: {
+    flexDirection: 'row',
+    backgroundColor: '#f1f5f9',
+    borderRadius: 999,
+    padding: 4,
+    marginBottom: 16
+  },
+  authModeButton: { flex: 1, paddingVertical: 6, borderRadius: 999, alignItems: 'center' },
+  authModeButtonActive: { backgroundColor: '#0a8f4b' },
+  authModeText: { fontWeight: '700', color: '#64748b' },
+  authModeTextActive: { color: '#fff' },
   socialRow: { flexDirection: 'row', gap: 10 },
   socialButton: {
     flex: 1,
@@ -1358,5 +1944,15 @@ const styles = StyleSheet.create({
   },
   socialIcon: { marginRight: 8, fontSize: 16 },
   socialText: { color: '#0f172a', fontWeight: '700' },
-  helperText: { color: '#6b7280', marginTop: 8 }
+  helperText: { color: '#6b7280', marginTop: 8 },
+  termsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
+  checkbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#cbd5f5',
+    backgroundColor: '#fff'
+  },
+  checkboxChecked: { backgroundColor: '#0a8f4b', borderColor: '#0a8f4b' }
 });
