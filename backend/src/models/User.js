@@ -1,5 +1,16 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { decryptField, encryptField } from '../utils/crypto.js';
+
+const encryptedFieldSchema = new mongoose.Schema(
+  {
+    value: { type: String },
+    iv: { type: String },
+    tag: { type: String },
+    keyId: { type: String },
+  },
+  { _id: false }
+);
 
 const userSchema = new mongoose.Schema(
   {
@@ -14,10 +25,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
-    name: {
-      type: String,
-      trim: true,
-    },
+    nameEncrypted: encryptedFieldSchema,
     provider: {
       type: String,
       enum: ['local', 'google', 'unitn'],
@@ -27,23 +35,55 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
-    universityId: {
-      type: String,
-      trim: true,
-    },
+    universityIdEncrypted: encryptedFieldSchema,
     role: {
       type: String,
       enum: ['driver', 'passenger'],
       default: 'passenger',
     },
+    emailVerifiedAt: {
+      type: Date,
+    },
+    verificationTokenHash: {
+      type: String,
+      index: true,
+    },
+    verificationExpiresAt: {
+      type: Date,
+    },
+    gdprConsent: {
+      termsAcceptedAt: { type: Date },
+      privacyAcceptedAt: { type: Date },
+      ipAddress: { type: String },
+      userAgent: { type: String },
+    },
   },
   {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
 
 userSchema.index({ provider: 1, providerId: 1 }, { unique: true, sparse: true });
-userSchema.index({ universityId: 1 }, { unique: true, sparse: true });
+
+userSchema
+  .virtual('name')
+  .get(function getName() {
+    return decryptField(this.nameEncrypted);
+  })
+  .set(function setName(value) {
+    this.nameEncrypted = encryptField(value);
+  });
+
+userSchema
+  .virtual('universityId')
+  .get(function getUniversityId() {
+    return decryptField(this.universityIdEncrypted);
+  })
+  .set(function setUniversityId(value) {
+    this.universityIdEncrypted = encryptField(value);
+  });
 
 userSchema.pre('save', async function hashPassword(next) {
   if (!this.isModified('password')) {
@@ -60,8 +100,12 @@ userSchema.methods.comparePassword = function comparePassword(candidate) {
 };
 
 userSchema.methods.toJSON = function toJSON() {
-  const obj = this.toObject();
+  const obj = this.toObject({ virtuals: true });
   delete obj.password;
+  delete obj.verificationTokenHash;
+  delete obj.verificationExpiresAt;
+  delete obj.nameEncrypted;
+  delete obj.universityIdEncrypted;
   return obj;
 };
 

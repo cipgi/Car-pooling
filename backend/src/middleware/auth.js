@@ -44,6 +44,10 @@ export async function authenticate(req, res, next) {
       return res.status(401).json({ message: 'Utente non trovato' });
     }
 
+    if (user.provider === 'local' && !user.emailVerifiedAt) {
+      return res.status(403).json({ message: 'Account non verificato' });
+    }
+
     session.lastSeenAt = now;
     session.idleExpiresAt = idleExpirationDate(now);
     await session.save();

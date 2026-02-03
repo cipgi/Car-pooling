@@ -8,6 +8,7 @@ import {
   OAUTH_UNITN_CLIENT_ID,
   OAUTH_UNITN_CLIENT_SECRET,
   OAUTH_UNITN_ISSUER,
+  EMAIL_VERIFICATION_TTL_HOURS,
   JWT_SECRET,
 } from '../config.js';
 import Session from '../models/Session.js';
@@ -21,6 +22,8 @@ import {
   refreshExpirationDate,
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { hashToken } from '../utils/crypto.js';
+import { sendVerificationEmail } from '../utils/email.js';
 
 const router = express.Router();
 
@@ -336,6 +339,7 @@ async function resolveUserFromProfile(provider, profile, role) {
       provider,
       providerId,
       universityId,
+      emailVerifiedAt: new Date(),
     });
     return user;
   }
@@ -360,6 +364,12 @@ async function resolveUserFromProfile(provider, profile, role) {
     user.role = role;
   }
 
+  if (!user.emailVerifiedAt) {
+    user.emailVerifiedAt = new Date();
+    user.verificationTokenHash = undefined;
+    user.verificationExpiresAt = undefined;
+  }
+
   await user.save();
   return user;
 }
@@ -367,12 +377,25 @@ async function resolveUserFromProfile(provider, profile, role) {
 router.post(
   '/register',
   asyncHandler(async (req, res) => {
-    const { email, password, name, role = 'passenger' } = req.body;
+    const {
+      email,
+      password,
+      name,
+      role = 'passenger',
+      termsAcceptedAt,
+      privacyAcceptedAt,
+    } = req.body;
 
     if (!email || !password) {
       return res
         .status(400)
         .json({ message: 'Email e password sono obbligatorie' });
+    }
+
+    if (!termsAcceptedAt || !privacyAcceptedAt) {
+      return res.status(400).json({
+        message: 'È necessario accettare termini e informativa privacy',
+      });
     }
 
     if (!['driver', 'passenger'].includes(role)) {
@@ -385,10 +408,40 @@ router.post(
       return res.status(409).json({ message: 'Utente già registrato' });
     }
 
-    const user = await User.create({ email, password, name, role });
+    const termsDate = new Date(termsAcceptedAt);
+    const privacyDate = new Date(privacyAcceptedAt);
+
+    if (Number.isNaN(termsDate.getTime()) || Number.isNaN(privacyDate.getTime())) {
+      return res
+        .status(400)
+        .json({ message: 'Data di consenso non valida' });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const verificationTokenHash = hashToken(rawToken);
+    const verificationExpiresAt = new Date(
+      Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000
+    );
+
+    const user = await User.create({
+      email,
+      password,
+      name,
+      role,
+      verificationTokenHash,
+      verificationExpiresAt,
+      gdprConsent: {
+        termsAcceptedAt: termsDate,
+        privacyAcceptedAt: privacyDate,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      },
+    });
+
+    await sendVerificationEmail({ to: email, name, token: rawToken });
     const tokens = await issueTokens(user._id);
 
-    return res.status(201).json({ user, ...tokens });
+    return res.status(201).json({ user, ...tokens, verificationRequired: true });
   })
 );
 
@@ -413,6 +466,10 @@ router.post(
 
     if (!isValid) {
       return res.status(401).json({ message: 'Credenziali non valide' });
+    }
+
+    if (user.provider === 'local' && !user.emailVerifiedAt) {
+      return res.status(403).json({ message: 'Account non verificato' });
     }
 
     const tokens = await issueTokens(user._id);
@@ -455,6 +512,11 @@ router.post(
       return res.status(401).json({ message: 'Utente non trovato' });
     }
 
+    if (user.provider === 'local' && !user.emailVerifiedAt) {
+      await Session.deleteOne({ _id: session._id });
+      return res.status(403).json({ message: 'Account non verificato' });
+    }
+
     await Session.deleteOne({ _id: session._id });
 
     const tokens = await issueTokens(user._id);
@@ -466,6 +528,90 @@ router.post(
 router.get('/me', authenticate, (req, res) => {
   return res.json({ user: req.user });
 });
+
+async function verifyEmailToken(token) {
+  if (!token) {
+    return { error: 'Token di verifica mancante' };
+  }
+
+  const tokenHash = hashToken(token);
+  const user = await User.findOne({ verificationTokenHash: tokenHash });
+
+  if (!user) {
+    return { error: 'Token di verifica non valido' };
+  }
+
+  if (user.emailVerifiedAt) {
+    return { error: 'Email già verificata' };
+  }
+
+  if (!user.verificationExpiresAt || user.verificationExpiresAt < new Date()) {
+    return { error: 'Token di verifica scaduto', expired: true };
+  }
+
+  user.emailVerifiedAt = new Date();
+  user.verificationTokenHash = undefined;
+  user.verificationExpiresAt = undefined;
+  await user.save();
+
+  return { user };
+}
+
+router.post(
+  '/verify-email',
+  asyncHandler(async (req, res) => {
+    const { token } = req.body;
+    const { user, error, expired } = await verifyEmailToken(token);
+
+    if (error) {
+      return res
+        .status(expired ? 410 : 400)
+        .json({ message: error });
+    }
+
+    return res.json({ message: 'Email verificata con successo', user });
+  })
+);
+
+router.post(
+  '/resend-verification',
+  asyncHandler(async (req, res) => {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ message: 'Email mancante' });
+    }
+
+    const user = await User.findOne({ email });
+
+    if (!user) {
+      return res.status(200).json({
+        message: 'Se l’account esiste riceverai un’email di verifica',
+      });
+    }
+
+    if (user.emailVerifiedAt) {
+      return res.status(400).json({ message: 'Email già verificata' });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    user.verificationTokenHash = hashToken(rawToken);
+    user.verificationExpiresAt = new Date(
+      Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000
+    );
+    await user.save();
+
+    await sendVerificationEmail({
+      to: user.email,
+      name: user.name,
+      token: rawToken,
+    });
+
+    return res.status(200).json({
+      message: 'Email di verifica inviata',
+    });
+  })
+);
 
 router.post(
   '/logout',
@@ -535,6 +681,7 @@ router.post(
         provider: resolvedProvider,
         providerId: profile.providerId,
         universityId: profile.universityId,
+        emailVerifiedAt: new Date(),
       });
     } else {
       if (!user.provider || user.provider === 'local') {
@@ -551,6 +698,11 @@ router.post(
       }
       if (!user.role) {
         user.role = role;
+      }
+      if (!user.emailVerifiedAt) {
+        user.emailVerifiedAt = new Date();
+        user.verificationTokenHash = undefined;
+        user.verificationExpiresAt = undefined;
       }
       await user.save();
     }
