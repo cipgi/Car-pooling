@@ -3,7 +3,8 @@ const swaggerDocument = {
   info: {
     title: 'Car Pooling API',
     version: '1.0.0',
-    description: 'API per gestione corse e prenotazioni con autenticazione JWT.',
+    description:
+      'API per gestione corse e prenotazioni con autenticazione JWT. I token di verifica identità vengono restituiti una sola volta, salvati solo in forma hash con TTL configurabile e invalidati dopo l\'uso per prevenire replay.',
   },
   servers: [{ url: '/' }],
   components: {
@@ -26,6 +27,44 @@ const swaggerDocument = {
           providerId: { type: 'string' },
           universityId: { type: 'string' },
           emailVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
+          identityStatus: { type: 'string', enum: ['unverified', 'pending', 'verified'] },
+          identityProvider: { type: 'string', enum: ['spid', 'cie', 'unitn'], nullable: true },
+          identityVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      IdentityVerificationRequest: {
+        type: 'object',
+        properties: {
+          metadata: { type: 'object', additionalProperties: true },
+        },
+      },
+      IdentityVerificationCallback: {
+        type: 'object',
+        required: ['token', 'correlationId', 'status'],
+        properties: {
+          token: { type: 'string' },
+          correlationId: { type: 'string' },
+          status: { type: 'string', enum: ['verified', 'failed'] },
+          failureReason: { type: 'string' },
+        },
+      },
+      IdentityVerificationResponse: {
+        type: 'object',
+        properties: {
+          verificationId: { type: 'string' },
+          provider: { type: 'string', enum: ['spid', 'cie', 'unitn'] },
+          correlationId: { type: 'string' },
+          token: { type: 'string' },
+          expiresAt: { type: 'string', format: 'date-time' },
+          message: { type: 'string' },
+        },
+      },
+      IdentityStatus: {
+        type: 'object',
+        properties: {
+          identityStatus: { type: 'string', enum: ['unverified', 'pending', 'verified'] },
+          identityProvider: { type: 'string', enum: ['spid', 'cie', 'unitn'], nullable: true },
+          identityVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
         },
       },
       Ride: {
@@ -333,6 +372,139 @@ const swaggerDocument = {
           400: { description: 'State o provider non validi', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
           409: { description: 'Account già associato ad un altro provider', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
           500: { description: 'Configurazione OAuth non disponibile', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/identity/verify/spid': {
+      post: {
+        summary: 'Avvia la verifica identità SPID',
+        description:
+          'Restituisce un token monouso da consegnare al provider. Il token è salvato solo come hash, ha scadenza breve ed è invalidato dopo il callback.',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationRequest' },
+            },
+          },
+        },
+        responses: {
+          201: {
+            description: 'Verifica avviata',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityVerificationResponse' } } },
+          },
+        },
+      },
+    },
+    '/identity/verify/cie': {
+      post: {
+        summary: 'Avvia la verifica identità CIE',
+        description:
+          'Restituisce un token monouso da consegnare al provider. Il token è salvato solo come hash, ha scadenza breve ed è invalidato dopo il callback.',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationRequest' },
+            },
+          },
+        },
+        responses: {
+          201: {
+            description: 'Verifica avviata',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityVerificationResponse' } } },
+          },
+        },
+      },
+    },
+    '/identity/verify/unitn': {
+      post: {
+        summary: 'Avvia la verifica identità UNITN',
+        description:
+          'Restituisce un token monouso da consegnare al provider. Il token è salvato solo come hash, ha scadenza breve ed è invalidato dopo il callback.',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationRequest' },
+            },
+          },
+        },
+        responses: {
+          201: {
+            description: 'Verifica avviata',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityVerificationResponse' } } },
+          },
+        },
+      },
+    },
+    '/identity/verify/spid/callback': {
+      post: {
+        summary: 'Callback verifica identità SPID',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationCallback' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Identità verificata', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityStatus' } } } },
+          400: { description: 'Verifica fallita', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Token già utilizzato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          410: { description: 'Token scaduto', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/identity/verify/cie/callback': {
+      post: {
+        summary: 'Callback verifica identità CIE',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationCallback' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Identità verificata', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityStatus' } } } },
+          400: { description: 'Verifica fallita', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Token già utilizzato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          410: { description: 'Token scaduto', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/identity/verify/unitn/callback': {
+      post: {
+        summary: 'Callback verifica identità UNITN',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/IdentityVerificationCallback' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Identità verificata', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityStatus' } } } },
+          400: { description: 'Verifica fallita', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Token già utilizzato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          410: { description: 'Token scaduto', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/identity/status': {
+      get: {
+        summary: 'Stato verifica identità utente',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Stato identità', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityStatus' } } } },
+          401: { description: 'Token non valido', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },

@@ -44,6 +44,18 @@ const userSchema = new mongoose.Schema(
     emailVerifiedAt: {
       type: Date,
     },
+    identityStatus: {
+      type: String,
+      enum: ['unverified', 'pending', 'verified'],
+      default: 'unverified',
+    },
+    identityProvider: {
+      type: String,
+      enum: ['spid', 'cie', 'unitn'],
+    },
+    identityVerifiedAt: {
+      type: Date,
+    },
     verificationTokenHash: {
       type: String,
       index: true,

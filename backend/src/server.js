@@ -4,6 +4,7 @@ import swaggerUi from 'swagger-ui-express';
 import { MOCK_MODE, MONGODB_URI, PORT } from './config.js';
 import authRoutes from './routes/auth.js';
 import bookingRoutes from './routes/bookings.js';
+import identityRoutes from './routes/identity.js';
 import mockRoutes from './routes/mock.js';
 import rideRoutes from './routes/rides.js';
 import swaggerDocument from './swagger.js';
@@ -29,6 +30,7 @@ async function start() {
     app.use('/', mockRoutes);
   } else {
     app.use('/auth', authRoutes);
+    app.use('/identity', identityRoutes);
     app.use('/rides', rideRoutes);
     app.use('/bookings', bookingRoutes);
   }
