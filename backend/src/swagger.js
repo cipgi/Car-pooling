@@ -25,6 +25,7 @@ const swaggerDocument = {
           provider: { type: 'string', enum: ['local', 'google', 'unitn'] },
           providerId: { type: 'string' },
           universityId: { type: 'string' },
+          emailVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
         },
       },
       Ride: {
@@ -124,6 +125,33 @@ const swaggerDocument = {
           user: { $ref: '#/components/schemas/User' },
           accessToken: { type: 'string' },
           refreshToken: { type: 'string' },
+          verificationRequired: { type: 'boolean' },
+        },
+      },
+      AuthRegister: {
+        type: 'object',
+        required: ['email', 'password', 'termsAcceptedAt', 'privacyAcceptedAt'],
+        properties: {
+          email: { type: 'string', format: 'email' },
+          password: { type: 'string' },
+          name: { type: 'string' },
+          role: { type: 'string', enum: ['driver', 'passenger'] },
+          termsAcceptedAt: { type: 'string', format: 'date-time' },
+          privacyAcceptedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      VerifyEmailRequest: {
+        type: 'object',
+        required: ['token'],
+        properties: {
+          token: { type: 'string' },
+        },
+      },
+      ResendVerificationRequest: {
+        type: 'object',
+        required: ['email'],
+        properties: {
+          email: { type: 'string', format: 'email' },
         },
       },
       AuthLogin: {
@@ -158,12 +186,14 @@ const swaggerDocument = {
           required: true,
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/AuthLogin' },
+              schema: { $ref: '#/components/schemas/AuthRegister' },
             },
           },
         },
         responses: {
           201: { description: 'Utente registrato', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
+          400: { description: 'Dati di registrazione non validi', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Utente già registrato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
@@ -180,6 +210,45 @@ const swaggerDocument = {
         },
         responses: {
           200: { description: 'Login effettuato', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
+          403: { description: 'Account non verificato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/verify-email': {
+      post: {
+        summary: 'Verifica la email tramite token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/VerifyEmailRequest' },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Email verificata',
+            content: { 'application/json': { schema: { type: 'object', properties: { message: { type: 'string' }, user: { $ref: '#/components/schemas/User' } } } } },
+          },
+          400: { description: 'Token non valido', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          410: { description: 'Token scaduto', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/resend-verification': {
+      post: {
+        summary: 'Invia nuovamente la email di verifica',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ResendVerificationRequest' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Email di verifica inviata', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          400: { description: 'Email già verificata o dati mancanti', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
@@ -201,6 +270,7 @@ const swaggerDocument = {
         responses: {
           200: { description: 'Token rigenerati', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
           401: { description: 'Refresh token non valido o sessione scaduta', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          403: { description: 'Account non verificato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
@@ -211,6 +281,7 @@ const swaggerDocument = {
         responses: {
           200: { description: 'Profilo utente', content: { 'application/json': { schema: { type: 'object', properties: { user: { $ref: '#/components/schemas/User' } } } } } },
           401: { description: 'Sessione non valida o scaduta', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          403: { description: 'Account non verificato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },

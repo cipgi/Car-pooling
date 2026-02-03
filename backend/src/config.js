@@ -26,6 +26,10 @@ export const IDLE_TIMEOUT_MINUTES = Number.parseInt(
   process.env.IDLE_TIMEOUT_MINUTES || '60',
   10
 );
+export const EMAIL_VERIFICATION_TTL_HOURS = Number.parseInt(
+  process.env.EMAIL_VERIFICATION_TTL_HOURS || '24',
+  10
+);
 
 export const OAUTH_GOOGLE_CLIENT_ID = process.env.OAUTH_GOOGLE_CLIENT_ID;
 export const OAUTH_GOOGLE_CLIENT_SECRET = process.env.OAUTH_GOOGLE_CLIENT_SECRET;
