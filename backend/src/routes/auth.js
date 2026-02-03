@@ -295,7 +295,7 @@ async function getOidcMetadata(provider) {
   }
 
   const response = await fetch(
-    `${config.issuer.replace(/\\/$/, '')}/.well-known/openid-configuration`
+    `${config.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`
   );
 
   if (!response.ok) {
