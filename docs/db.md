@@ -11,7 +11,7 @@
 > Tipi indicativi: `uuid`/`bigint` per PK, `varchar`, `text`, `timestamp`, `numeric`, `boolean`. La scelta finale dipende dal DB relazionale adottato.
 
 ### 2.1 `users`
-**Scopo:** profili utenti, autenticazione, verifica identità, preferenze (RF1–RF3, RF8, RF11, RF12).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L105】
+**Scopo:** profili utenti, autenticazione Google OAuth 2.0, gestione account e profilo base (RF1–RF3, RF8, RF11, RF12).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L105】
 
 **Campi essenziali**
 | Campo | Tipo | Vincoli | Note |
@@ -19,10 +19,14 @@
 | `id` | uuid | PK | |
 | `email` | varchar | UNIQUE, NOT NULL | login |
 | `google_subject` | varchar | UNIQUE, NOT NULL | subject OAuth 2.0 Google |
-| `name_enc` | text | NOT NULL | PII cifrata |
+| `first_name_enc` | text | NOT NULL | PII cifrata |
+| `last_name_enc` | text | NOT NULL | PII cifrata |
+| `age` | int | NULL | età dichiarata |
+| `profile_photo_url` | text | NULL | URL immagine profilo |
 | `phone_enc` | text | NULL | PII cifrata |
-| `role` | varchar | NOT NULL | `passenger`/`driver`/`admin` |
-| `verification_status` | varchar | NOT NULL | `pending`/`verified`/`rejected` |
+| `role` | varchar | NOT NULL | `passenger`/`driver`/`admin` (default `passenger`) |
+| `is_driver` | boolean | NOT NULL | default `false` |
+| `verification_status` | varchar | NULL | **da definire** |
 | `verification_provider` | varchar | NULL | `google` (solo OAuth 2.0) |
 | `verification_at` | timestamp | NULL | |
 | `rewards_level` | varchar | NOT NULL | `bronze`/`silver`/`gold` |
@@ -34,11 +38,12 @@
 - 1:N con `bookings` (utente passeggero).
 - 1:N con `reviews` (autore e destinatario).
 - 1:N con `auth_tokens`, `notifications`, `audit_logs`.
+- 1:1 opzionale con `driver_profiles` (diventa autista).
 
 **Esempio riga**
 ```sql
-INSERT INTO users (id, email, google_subject, name_enc, phone_enc, role, verification_status, verification_provider, rewards_level, created_at, updated_at)
-VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes256-gcm>', 'driver', 'verified', 'google', 'silver', NOW(), NOW());
+INSERT INTO users (id, email, google_subject, first_name_enc, last_name_enc, age, profile_photo_url, phone_enc, role, is_driver, verification_provider, rewards_level, created_at, updated_at)
+VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes256-gcm>', 24, 'https://cdn.example/avatar.jpg', '<aes256-gcm>', 'passenger', false, 'google', 'silver', NOW(), NOW());
 ```
 
 ### 2.2 `driver_profiles`
@@ -66,8 +71,10 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `departure_time` | timestamp | NOT NULL | |
 | `available_seats` | int | NOT NULL | |
 | `price` | numeric | NOT NULL | calcolato |
-| `distance_km` | numeric | NOT NULL | |
 | `duration_minutes` | int | NOT NULL | |
+| `luggage_space` | varchar | NULL | es. `none`/`small`/`medium`/`large` |
+| `pets_allowed` | boolean | NOT NULL | default `false` |
+| `travel_conditions` | text | NULL | note/condizioni particolari |
 | `status` | varchar | NOT NULL | `published`/`cancelled`/`completed` |
 | `created_at` | timestamp | NOT NULL | |
 | `updated_at` | timestamp | NOT NULL | |
@@ -100,7 +107,18 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `created_at` | timestamp | NOT NULL |
 | `updated_at` | timestamp | NOT NULL |
 
-### 2.6 `auth_tokens`
+### 2.6 `payments` (mock)
+**Scopo:** placeholder pagamento legato alla prenotazione (RF18).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】
+
+| Campo | Tipo | Vincoli |
+| --- | --- | --- |
+| `id` | uuid | PK |
+| `booking_id` | uuid | FK → `bookings.id` |
+| `amount` | numeric | NOT NULL |
+| `status` | varchar | NOT NULL (`pending`,`mocked`,`failed`) |
+| `created_at` | timestamp | NOT NULL |
+
+### 2.7 `auth_tokens`
 **Scopo:** refresh token/sessioni per login OAuth 2.0 Google (RF1).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L89】
 
 | Campo | Tipo | Vincoli |
@@ -112,7 +130,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `revoked_at` | timestamp | NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.7 `email_verification_tokens`
+### 2.8 `email_verification_tokens`
 **Scopo:** verifica email (RF2).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L88-L89】
 
 | Campo | Tipo | Vincoli |
@@ -123,7 +141,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `expires_at` | timestamp | NOT NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.8 `reviews`
+### 2.9 `reviews`
 **Scopo:** valutazioni viaggio e autista (RF16).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L111-L112】
 
 | Campo | Tipo | Vincoli |
@@ -137,7 +155,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `status` | varchar | NOT NULL (`published`,`flagged`,`removed`) |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.9 `reports`
+### 2.10 `reports`
 **Scopo:** segnalazioni/abusi (RF16).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L111-L112】
 
 | Campo | Tipo | Vincoli |
@@ -150,7 +168,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `status` | varchar | NOT NULL (`open`,`in_review`,`resolved`) |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.10 `rewards`
+### 2.11 `rewards`
 **Scopo:** premi e livelli (RF22).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L120-L121】
 
 | Campo | Tipo | Vincoli |
@@ -164,7 +182,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `created_at` | timestamp | NOT NULL |
 | `updated_at` | timestamp | NOT NULL |
 
-### 2.11 `notifications`
+### 2.12 `notifications`
 **Scopo:** notifiche per prenotazioni/richieste/rewards (RF13, RF15, RF17, RF22).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L104-L121】
 
 | Campo | Tipo | Vincoli |
@@ -176,7 +194,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `read_at` | timestamp | NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.12 `chat_messages`
+### 2.13 `chat_messages`
 **Scopo:** chat tra autista e passeggeri (RF14).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L105-L106】
 
 | Campo | Tipo | Vincoli |
@@ -187,7 +205,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `message` | text | NOT NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.13 `audit_logs`
+### 2.14 `audit_logs`
 **Scopo:** auditing per modifiche account/verifiche identità (RF3, RF11).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L89-L99】
 
 | Campo | Tipo | Vincoli |
@@ -200,7 +218,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `metadata` | json | NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.14 `ride_requests`
+### 2.15 `ride_requests`
 **Scopo:** richieste viaggio per match e analisi (RF17).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L112-L114】
 
 | Campo | Tipo | Vincoli |
@@ -214,9 +232,8 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | `requested_date` | timestamp | NOT NULL |
 | `created_at` | timestamp | NOT NULL |
 
-### 2.15 Tabelle future (placeholder)
+### 2.16 Tabelle future (placeholder)
 - `documents` per archiviazione cifrata documenti autista (RF12).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L103-L105】
-- `payments` per gestione transazioni (RF18).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】
 
 ## 3. Indici (unici e composti) e motivazioni
 - `users.email` **UNIQUE**: login e recupero profilo (RF1/RF2).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L89】
@@ -225,6 +242,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 - `rides (driver_id, departure_time)` **INDEX**: storico corse autista (RF14).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L105-L106】
 - `bookings (passenger_id, created_at)` **INDEX**: prenotazioni utente (endpoint `GET /bookings/mine`).【F:backend/README.md†L41-L55】
 - `bookings (ride_id, status)` **INDEX**: gestione richieste da driver (RF14–RF15).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L105-L111】
+- `payments (booking_id)` **UNIQUE**: relazione 1:1 pagamento ↔ prenotazione (RF18).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】
 - `auth_tokens (user_id, expires_at)` **INDEX**: refresh/logout (RF1).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L89】
 - `email_verification_tokens (user_id, expires_at)` **INDEX**: verifica email (RF2).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L88-L89】
 - `ride_requests (from_name, to_name, requested_date)` **INDEX**: match richieste/nuove tratte (RF17).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L112-L114】
@@ -256,7 +274,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | RF15 Selezione viaggio | `rides`, `bookings`, `notifications` | `GET /rides`, `POST /rides/:id/book`, `GET /bookings/mine`【F:backend/README.md†L41-L55】 |
 | RF16 Valutazioni | `reviews`, `reports` | endpoint da definire【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L111-L112】 |
 | RF17 Richiesta viaggio | `ride_requests`, `notifications` | endpoint da definire【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L112-L114】 |
-| RF18 Pagamenti | `payments`, `bookings` | endpoint da definire【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】 |
+| RF18 Pagamenti | `payments` (mock), `bookings` | endpoint da definire【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】 |
 | RF19 Calcolo costo | `rides` | `POST /rides` (calcolo)【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L117-L119】 |
 | RF22 Rewards | `rewards`, `notifications` | endpoint da definire【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L120-L121】 |
 
