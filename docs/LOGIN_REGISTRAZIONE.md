@@ -1,3 +1,8 @@
-idea di login e registrazione:
-Ripreso dai RF1-2-3 (presenti nel D1) l'idea è di scaricare repsonsabilità(come password e resto) su google API Oauth,dove sostanzialmente avviene tutto il processo di login/registrazione. 
-l'obiettivo quindi è quello di ottenere un sistema di login /registrazione dove l'utente entra in google OAuth, e se l'email usata appartiene all'istituzione  unitrento, allora puo procedere,altrimenti no.
+Obiettivo
+L’utente clicca “Accedi con Google”.
+Google fa autenticazione e ti restituisce un ID token (OpenID Connect).
+Il tuo backend:
+verifica il token (firma, audience, issuer, scadenza)
+controlla che l’email sia verificata
+permette accesso solo se l’email è UniTrento (es. @unitn.it e/o @studenti.unitn.it)
+se è il primo accesso, crea il profilo utente nel tuo DB (“registrazione implicita”).
