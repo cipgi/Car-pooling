@@ -28,8 +28,24 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
    ```bash
    npm install
    ```
+3. (Consigliato) genera una configurazione locale pronta per JWT + MongoDB:
+   ```bash
+   npm run setup:auth --workspace backend
+   ```
+   Questo comando crea/aggiorna `backend/.env` con:
+   - `MOCK_MODE=false`
+   - `MONGODB_URI` locale
+   - `JWT_SECRET` casuale
+   - `PII_ENCRYPTION_KEY` casuale
+   - `OAUTH_REDIRECT_URI` locale
+
+   Dovrai compilare manualmente solo `OAUTH_GOOGLE_CLIENT_ID` e `OAUTH_GOOGLE_CLIENT_SECRET`.
 
 ## Avvio
+- Avvia MongoDB locale (Docker):
+  ```bash
+  docker compose -f backend/docker-compose.yml up -d
+  ```
 - Ambiente di sviluppo con reload automatico:
   ```bash
   npm run dev --workspace backend
