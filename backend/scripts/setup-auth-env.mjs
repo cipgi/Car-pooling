@@ -32,7 +32,7 @@ function setIfMissing(key, nextValue, empties = ['']) {
 }
 
 setIfMissing('MOCK_MODE', 'false');
-setIfMissing('MONGODB_URI', 'mongodb://127.0.0.1:27017/car-pooling');
+setIfMissing('MONGODB_URI', 'mongodb+srv://giorgiopodoleanu_db_user:phTPcOTnsygCelVO@clustercarpooling.dhhla8b.mongodb.net/?appName=ClusterCarPooling');
 setIfMissing('JWT_SECRET', crypto.randomBytes(48).toString('hex'), ['', 'changeme']);
 setIfMissing('PII_ENCRYPTION_KEY', crypto.randomBytes(32).toString('base64'), ['']);
 setIfMissing('OAUTH_REDIRECT_URI', 'http://localhost:4000/auth/oauth/callback');
