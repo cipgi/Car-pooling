@@ -1,6 +1,6 @@
 # Car-Pooling
 
-Monorepo organizzato in `frontend/` (webapp Expo) e `backend/` (placeholder per i servizi server-side).
+Monorepo organizzato in `frontend/` (webapp Expo) e `backend/` (API Express + MongoDB).
 
 ## Requisiti
 - Node.js 18+ (consigliato usare la versione in `.nvmrc` / `.tool-versions`)
@@ -22,7 +22,7 @@ Monorepo organizzato in `frontend/` (webapp Expo) e `backend/` (placeholder per 
   ```bash
   npm run dev:front
   ```
-- Avvia il backend (placeholder, da sostituire con il server reale):
+- Avvia il backend API:
   ```bash
   npm run dev:back
   ```
@@ -36,4 +36,4 @@ Configura l'URL dell'API esponendo `EXPO_PUBLIC_API_URL` (es. in `frontend/.env`
 - `Database/`: schema SQL relazionale di riferimento (`trentingo_schema.sql`) allineato a `docs/db.md`.
 - `.nvmrc`, `.tool-versions`: versioni consigliate di Node.
 
-Per i dettagli specifici del frontend consulta `frontend/README.md`. Quando verrà aggiunto il backend, documenta le istruzioni in `backend/README.md`.
+Per i dettagli specifici del frontend consulta `frontend/README.md` e per l'API consulta `backend/README.md`.
