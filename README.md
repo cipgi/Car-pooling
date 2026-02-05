@@ -33,6 +33,7 @@ Configura l'URL dell'API esponendo `EXPO_PUBLIC_API_URL` (es. in `frontend/.env`
 ## Struttura
 - `frontend/`: progetto Expo per web (configurazioni e app spostate dalla root).
 - `backend/`: cartella pronta per ospitare l'API/server.
+- `Database/`: schema SQL relazionale di riferimento (`trentingo_schema.sql`) allineato a `docs/db.md`.
 - `.nvmrc`, `.tool-versions`: versioni consigliate di Node.
 
 Per i dettagli specifici del frontend consulta `frontend/README.md`. Quando verrà aggiunto il backend, documenta le istruzioni in `backend/README.md`.
