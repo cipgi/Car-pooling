@@ -9,6 +9,7 @@ import swaggerDocument from './swagger.js';
 
 async function start() {
   const app = express();
+  app.set('trust proxy', true);
   app.use(express.json());
 
   await mongoose.connect(MONGODB_URI);
