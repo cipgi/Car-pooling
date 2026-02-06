@@ -45,45 +45,6 @@ async function issueTokens(userId) {
 
 
 router.get(
-  '/oauth/:provider',
-  asyncHandler(async (req, res) => {
-    const { provider } = req.params;
-    const { role = 'passenger', redirectUri: clientRedirectUri } = req.query;
-
-    if (!['driver', 'passenger'].includes(role)) {
-      return res.status(400).json({ message: 'Ruolo non valido' });
-    }
-
-    const providerConfig = OAUTH_PROVIDERS[provider];
-
-    if (!providerConfig) {
-      return res.status(404).json({ message: 'Provider non supportato' });
-    }
-
-    const redirectUri = resolveRedirectUri(req);
-    const metadata = await getOidcMetadata(provider);
-
-    if (!metadata || !metadata.authorization_endpoint) {
-      return res
-        .status(500)
-        .json({ message: 'Configurazione OAuth non disponibile' });
-    }
-
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const state = createOauthState({ provider, role, nonce, redirectUri: clientRedirectUri });
-    const authUrl = new URL(metadata.authorization_endpoint);
-    authUrl.searchParams.set('response_type', 'code');
-    authUrl.searchParams.set('client_id', providerConfig.clientId);
-    authUrl.searchParams.set('redirect_uri', redirectUri);
-    authUrl.searchParams.set('scope', providerConfig.scope);
-    authUrl.searchParams.set('state', state);
-    authUrl.searchParams.set('nonce', nonce);
-
-    return res.redirect(authUrl);
-  })
-);
-
-router.get(
   '/oauth/callback',
   asyncHandler(async (req, res) => {
     const { state } = req.query;
@@ -209,6 +170,45 @@ router.get(
     }
 
     return res.json({ user, ...tokens, provider });
+  })
+);
+
+router.get(
+  '/oauth/:provider',
+  asyncHandler(async (req, res) => {
+    const { provider } = req.params;
+    const { role = 'passenger', redirectUri: clientRedirectUri } = req.query;
+
+    if (!['driver', 'passenger'].includes(role)) {
+      return res.status(400).json({ message: 'Ruolo non valido' });
+    }
+
+    const providerConfig = OAUTH_PROVIDERS[provider];
+
+    if (!providerConfig) {
+      return res.status(404).json({ message: 'Provider non supportato' });
+    }
+
+    const redirectUri = resolveRedirectUri(req);
+    const metadata = await getOidcMetadata(provider);
+
+    if (!metadata || !metadata.authorization_endpoint) {
+      return res
+        .status(500)
+        .json({ message: 'Configurazione OAuth non disponibile' });
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const state = createOauthState({ provider, role, nonce, redirectUri: clientRedirectUri });
+    const authUrl = new URL(metadata.authorization_endpoint);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', providerConfig.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('scope', providerConfig.scope);
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('nonce', nonce);
+
+    return res.redirect(authUrl);
   })
 );
 
