@@ -1147,8 +1147,8 @@ function AuthScreen({ onOAuthLogin, loading, error }) {
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
       <View style={styles.loginCard}>
-        <Text style={styles.loginTitle}>Accedi a TrentinGO</Text>
-        <Text style={styles.loginSubtitle}>Accesso disponibile solo con provider OAuth.</Text>
+        <Text style={styles.loginTitle}>Login/Registrazione</Text>
+        <Text style={styles.loginSubtitle}>Accesso e registrazione disponibili solo con provider OAuth.</Text>
         <View style={styles.socialRow}>
           <TouchableOpacity
             style={[styles.socialButton, styles.googleButton]}
