@@ -8,7 +8,6 @@ import {
   OAUTH_UNITN_CLIENT_ID,
   OAUTH_UNITN_CLIENT_SECRET,
   OAUTH_UNITN_ISSUER,
-  EMAIL_VERIFICATION_TTL_HOURS,
   JWT_SECRET,
 } from '../config.js';
 import Session from '../models/Session.js';
@@ -22,8 +21,6 @@ import {
   refreshExpirationDate,
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { hashToken } from '../utils/crypto.js';
-import { sendVerificationEmail } from '../utils/email.js';
 
 const router = express.Router();
 
@@ -46,63 +43,12 @@ async function issueTokens(userId) {
   return { accessToken, refreshToken };
 }
 
-const MOCK_PROVIDERS = {
-  google: {
-    label: 'Google',
-    defaultProfile: {
-      email: 'utente.google@example.com',
-      name: 'Utente Google',
-      providerId: 'google-mock-123',
-    },
-    validTokens: ['google-demo-token', 'google-preview-token'],
-  },
-  unitn: {
-    label: 'Università',
-    defaultProfile: {
-      email: 'studente@unitn.example.com',
-      name: 'Studente Uni',
-      providerId: 'uni-mock-456',
-      universityId: 'unitn-98765',
-      unitnId: 'unitn-98765',
-      eduPersonPrincipalName: 'studente@unitn.example.com',
-    },
-    validTokens: ['uni-demo-token', 'uni-faculty-token'],
-  },
-};
-
-function buildMockProfile(provider, payload = {}) {
-  const providerKey = provider === 'university' ? 'unitn' : provider;
-  const providerConfig = MOCK_PROVIDERS[providerKey];
-
-  if (!providerConfig) {
-    return { error: 'Provider non supportato' };
-  }
-
-  const { mockToken, email, name, providerId } = payload;
-
-  if (mockToken && !providerConfig.validTokens.includes(mockToken)) {
-    return { error: `Token mock ${providerConfig.label} non valido` };
-  }
-
-  const profile = {
-    email: email || providerConfig.defaultProfile.email,
-    name: name || providerConfig.defaultProfile.name,
-    providerId:
-      providerId || mockToken || providerConfig.defaultProfile.providerId,
-    provider: providerKey,
-    universityId: providerConfig.defaultProfile.universityId,
-    unitnId: providerConfig.defaultProfile.unitnId,
-    eduPersonPrincipalName: providerConfig.defaultProfile.eduPersonPrincipalName,
-  };
-
-  return { profile };
-}
 
 router.get(
   '/oauth/:provider',
   asyncHandler(async (req, res) => {
     const { provider } = req.params;
-    const { role = 'passenger' } = req.query;
+    const { role = 'passenger', redirectUri: clientRedirectUri } = req.query;
 
     if (!['driver', 'passenger'].includes(role)) {
       return res.status(400).json({ message: 'Ruolo non valido' });
@@ -124,7 +70,7 @@ router.get(
     }
 
     const nonce = crypto.randomBytes(16).toString('hex');
-    const state = createOauthState({ provider, role, nonce });
+    const state = createOauthState({ provider, role, nonce, redirectUri: clientRedirectUri });
     const authUrl = new URL(metadata.authorization_endpoint);
     authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('client_id', providerConfig.clientId);
@@ -155,6 +101,7 @@ router.get(
     }
 
     const { provider, role, nonce } = decodedState;
+    const callbackRedirectUri = decodedState.redirectUri;
 
     if (!provider || !OAUTH_PROVIDERS[provider]) {
       return res.status(400).json({ message: 'Provider non valido' });
@@ -172,10 +119,6 @@ router.get(
 
     if (!req.query.code) {
       return res.status(400).json({ message: 'Codice OAuth mancante' });
-    }
-
-    if (req.query.state !== state) {
-      return res.status(400).json({ message: 'State non valida' });
     }
 
     const tokenResponse = await fetch(metadata.token_endpoint, {
@@ -242,9 +185,28 @@ router.get(
           .status(409)
           .json({ message: 'Account già associato ad un provider diverso' });
       }
+      if (error.message === 'email_non_verificata_provider') {
+        return res.status(403).json({ message: 'Email del provider non verificata' });
+      }
+      if (error.message === 'dominio_non_consentito') {
+        return res.status(403).json({ message: 'Accesso consentito solo con email UniTrento' });
+      }
       throw error;
     }
     const tokens = await issueTokens(user._id);
+
+    if (callbackRedirectUri) {
+      const redirectUrl = safeRedirectUri(callbackRedirectUri);
+
+      if (!redirectUrl) {
+        return res.status(400).json({ message: 'redirectUri non valida' });
+      }
+
+      redirectUrl.searchParams.set('accessToken', tokens.accessToken);
+      redirectUrl.searchParams.set('refreshToken', tokens.refreshToken);
+      redirectUrl.searchParams.set('provider', provider);
+      return res.redirect(redirectUrl.toString());
+    }
 
     return res.json({ user, ...tokens, provider });
   })
@@ -277,6 +239,22 @@ function resolveRedirectUri(req) {
 
 function createOauthState(payload) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '10m' });
+}
+
+function safeRedirectUri(value) {
+  if (!value || typeof value !== 'string') {
+    return null;
+  }
+
+  try {
+    const uri = new URL(value);
+    if (!['https:', 'http:', 'exp:'].includes(uri.protocol)) {
+      return null;
+    }
+    return uri;
+  } catch (error) {
+    return null;
+  }
 }
 
 function decodeOauthState(stateToken) {
@@ -327,6 +305,23 @@ async function resolveUserFromProfile(provider, profile, role) {
 
   if (!user && !profile.email) {
     throw new Error('email_mancante');
+  }
+
+  const providerEmailVerified = profile.email_verified;
+  const isVerifiedEmail =
+    providerEmailVerified === true || providerEmailVerified === 'true';
+  if (providerEmailVerified !== undefined && !isVerifiedEmail) {
+    throw new Error('email_non_verificata_provider');
+  }
+
+  const allowedDomains = ['@unitn.it', '@studenti.unitn.it'];
+  const normalizedEmail = profile.email.toLowerCase();
+  const allowedDomain = allowedDomains.some((domain) =>
+    normalizedEmail.endsWith(domain)
+  );
+
+  if (!allowedDomain) {
+    throw new Error('dominio_non_consentito');
   }
 
   const unitnProfile = provider === 'unitn';
@@ -397,110 +392,18 @@ async function resolveUserFromProfile(provider, profile, role) {
 router.post(
   '/register',
   asyncHandler(async (req, res) => {
-    const {
-      email,
-      password,
-      name,
-      role = 'passenger',
-      termsAcceptedAt,
-      privacyAcceptedAt,
-    } = req.body;
-
-    if (!email || !password) {
-      return res
-        .status(400)
-        .json({ message: 'Email e password sono obbligatorie' });
-    }
-
-    if (!termsAcceptedAt || !privacyAcceptedAt) {
-      return res.status(400).json({
-        message: 'È necessario accettare termini e informativa privacy',
-      });
-    }
-
-    if (!['driver', 'passenger'].includes(role)) {
-      return res.status(400).json({ message: 'Ruolo non valido' });
-    }
-
-    const existingUser = await User.findOne({ email });
-
-    if (existingUser) {
-      return res.status(409).json({ message: 'Utente già registrato' });
-    }
-
-    const termsDate = new Date(termsAcceptedAt);
-    const privacyDate = new Date(privacyAcceptedAt);
-
-    if (Number.isNaN(termsDate.getTime()) || Number.isNaN(privacyDate.getTime())) {
-      return res
-        .status(400)
-        .json({ message: 'Data di consenso non valida' });
-    }
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const verificationTokenHash = hashToken(rawToken);
-    const verificationExpiresAt = new Date(
-      Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000
-    );
-
-    const user = await User.create({
-      email,
-      password,
-      name,
-      role,
-      verificationTokenHash,
-      verificationExpiresAt,
-      gdprAudit: {
-        consents: {
-          termsAcceptedAt: termsDate,
-          privacyAcceptedAt: privacyDate,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-        },
-        lifecyclePolicy: {
-          policyName: 'standard',
-          lastReviewedAt: new Date(),
-        },
-      },
+    return res.status(410).json({
+      message: 'Registrazione locale disabilitata: usa il login OAuth',
     });
-
-    await sendVerificationEmail({ to: email, name, token: rawToken });
-    const tokens = await issueTokens(user._id);
-
-    return res.status(201).json({ user, ...tokens, verificationRequired: true });
   })
 );
 
 router.post(
   '/login',
   asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res
-        .status(400)
-        .json({ message: 'Email e password sono obbligatorie' });
-    }
-
-    const user = await User.findOne({ email });
-
-    if (!user) {
-      return res.status(401).json({ message: 'Credenziali non valide' });
-    }
-
-    const isValid = await user.comparePassword(password);
-
-    if (!isValid) {
-      return res.status(401).json({ message: 'Credenziali non valide' });
-    }
-
-    if (user.provider === 'local' && !user.emailVerifiedAt) {
-      return res.status(403).json({ message: 'Account non verificato' });
-    }
-
-    const tokens = await issueTokens(user._id);
-
-    return res.json({ user, ...tokens });
+    return res.status(410).json({
+      message: 'Login email/password disabilitato: usa il login OAuth',
+    });
   })
 );
 
@@ -538,11 +441,6 @@ router.post(
       return res.status(401).json({ message: 'Utente non trovato' });
     }
 
-    if (user.provider === 'local' && !user.emailVerifiedAt) {
-      await Session.deleteOne({ _id: session._id });
-      return res.status(403).json({ message: 'Account non verificato' });
-    }
-
     await Session.deleteOne({ _id: session._id });
 
     const tokens = await issueTokens(user._id);
@@ -555,90 +453,6 @@ router.get('/me', authenticate, (req, res) => {
   const user = req.user.toJSON();
   return res.json({ user, verification: user.verification, gdpr: user.gdpr });
 });
-
-async function verifyEmailToken(token) {
-  if (!token) {
-    return { error: 'Token di verifica mancante' };
-  }
-
-  const tokenHash = hashToken(token);
-  const user = await User.findOne({ verificationTokenHash: tokenHash });
-
-  if (!user) {
-    return { error: 'Token di verifica non valido' };
-  }
-
-  if (user.emailVerifiedAt) {
-    return { error: 'Email già verificata' };
-  }
-
-  if (!user.verificationExpiresAt || user.verificationExpiresAt < new Date()) {
-    return { error: 'Token di verifica scaduto', expired: true };
-  }
-
-  user.emailVerifiedAt = new Date();
-  user.verificationTokenHash = undefined;
-  user.verificationExpiresAt = undefined;
-  await user.save();
-
-  return { user };
-}
-
-router.post(
-  '/verify-email',
-  asyncHandler(async (req, res) => {
-    const { token } = req.body;
-    const { user, error, expired } = await verifyEmailToken(token);
-
-    if (error) {
-      return res
-        .status(expired ? 410 : 400)
-        .json({ message: error });
-    }
-
-    return res.json({ message: 'Email verificata con successo', user });
-  })
-);
-
-router.post(
-  '/resend-verification',
-  asyncHandler(async (req, res) => {
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ message: 'Email mancante' });
-    }
-
-    const user = await User.findOne({ email });
-
-    if (!user) {
-      return res.status(200).json({
-        message: 'Se l’account esiste riceverai un’email di verifica',
-      });
-    }
-
-    if (user.emailVerifiedAt) {
-      return res.status(400).json({ message: 'Email già verificata' });
-    }
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    user.verificationTokenHash = hashToken(rawToken);
-    user.verificationExpiresAt = new Date(
-      Date.now() + EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000
-    );
-    await user.save();
-
-    await sendVerificationEmail({
-      to: user.email,
-      name: user.name,
-      token: rawToken,
-    });
-
-    return res.status(200).json({
-      message: 'Email di verifica inviata',
-    });
-  })
-);
 
 router.post(
   '/logout',
@@ -677,74 +491,6 @@ router.post(
     await Session.deleteOne({ _id: session._id });
 
     return res.status(200).json({ message: 'Logout completato' });
-  })
-);
-
-router.post(
-  '/mock/:provider',
-  asyncHandler(async (req, res) => {
-    const { provider } = req.params;
-    const { role = 'passenger' } = req.body;
-
-    if (!['driver', 'passenger'].includes(role)) {
-      return res.status(400).json({ message: 'Ruolo non valido' });
-    }
-
-    const { profile, error } = buildMockProfile(provider, req.body);
-
-    if (error) {
-      return res.status(400).json({ message: error });
-    }
-
-    const resolvedProvider = profile.provider;
-    let user = await User.findOne({ email: profile.email });
-
-    if (!user) {
-      user = await User.create({
-        email: profile.email,
-        password: `mock-${provider}-${Date.now()}`,
-        name: profile.name,
-        role,
-        provider: resolvedProvider,
-        providerId: profile.providerId,
-        universityId: profile.universityId,
-        unitnId: profile.unitnId,
-        eduPersonPrincipalName: profile.eduPersonPrincipalName,
-        emailVerifiedAt: new Date(),
-      });
-    } else {
-      if (!user.provider || user.provider === 'local') {
-        user.provider = resolvedProvider;
-      }
-      if (!user.providerId) {
-        user.providerId = profile.providerId;
-      }
-      if (!user.universityId && profile.universityId) {
-        user.universityId = profile.universityId;
-      }
-      if (!user.unitnId && profile.unitnId) {
-        user.unitnId = profile.unitnId;
-      }
-      if (!user.eduPersonPrincipalName && profile.eduPersonPrincipalName) {
-        user.eduPersonPrincipalName = profile.eduPersonPrincipalName;
-      }
-      if (!user.name && profile.name) {
-        user.name = profile.name;
-      }
-      if (!user.role) {
-        user.role = role;
-      }
-      if (!user.emailVerifiedAt) {
-        user.emailVerifiedAt = new Date();
-        user.verificationTokenHash = undefined;
-        user.verificationExpiresAt = undefined;
-      }
-      await user.save();
-    }
-
-    const tokens = await issueTokens(user._id);
-
-    return res.json({ user, ...tokens, provider });
   })
 );
 

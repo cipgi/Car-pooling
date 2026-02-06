@@ -31,29 +31,18 @@ function setIfMissing(key, nextValue, empties = ['']) {
   }
 }
 
-setIfMissing('MOCK_MODE', 'false');
 setIfMissing('MONGODB_URI', 'mongodb+srv://giorgiopodoleanu_db_user:phTPcOTnsygCelVO@clustercarpooling.dhhla8b.mongodb.net/?appName=ClusterCarPooling');
 setIfMissing('JWT_SECRET', crypto.randomBytes(48).toString('hex'), ['', 'changeme']);
 setIfMissing('PII_ENCRYPTION_KEY', crypto.randomBytes(32).toString('base64'), ['']);
 setIfMissing('OAUTH_REDIRECT_URI', 'http://localhost:4000/auth/oauth/callback');
 
 const keysOrder = [
-  'MOCK_MODE',
   'MONGODB_URI',
   'JWT_SECRET',
   'PORT',
   'ACCESS_TOKEN_TTL',
   'REFRESH_TOKEN_DAYS',
   'IDLE_TIMEOUT_MINUTES',
-  'EMAIL_VERIFICATION_TTL_HOURS',
-  'IDENTITY_VERIFICATION_TTL_MINUTES',
-  'EMAIL_VERIFICATION_URL',
-  'EMAIL_FROM',
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_USER',
-  'SMTP_PASS',
-  'SMTP_SECURE',
   'PII_ENCRYPTION_KEY',
   'PII_ENCRYPTION_KEY_ID',
   'PII_ENCRYPTION_PREVIOUS_KEYS',
@@ -76,5 +65,5 @@ const out = [
 fs.writeFileSync(envPath, out, 'utf8');
 
 console.log(`File .env aggiornato: ${envPath}`);
-console.log('Valori impostati automaticamente: MOCK_MODE, MONGODB_URI, JWT_SECRET, PII_ENCRYPTION_KEY, OAUTH_REDIRECT_URI.');
-console.log('Da compilare manualmente: OAUTH_GOOGLE_CLIENT_ID e OAUTH_GOOGLE_CLIENT_SECRET.');
+console.log('Valori impostati automaticamente: MONGODB_URI, JWT_SECRET, PII_ENCRYPTION_KEY, OAUTH_REDIRECT_URI.');
+console.log('Da compilare manualmente: credenziali OAuth (Google e, se usato, UniTrento).');
