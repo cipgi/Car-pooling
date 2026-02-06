@@ -16,7 +16,24 @@ import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 import { weeklySummary as mockWeeklySummary, rewards as mockRewards } from './src/data/mockData';
 
-const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
+const DEFAULT_API_PORT = 4000;
+
+const resolveApiBase = () => {
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL;
+  }
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const { hostname, protocol } = window.location;
+    if (hostname && hostname !== 'localhost') {
+      return `${protocol}//${hostname}:${DEFAULT_API_PORT}`;
+    }
+  }
+
+  return `http://localhost:${DEFAULT_API_PORT}`;
+};
+
+const API_BASE = resolveApiBase();
 
 const fallbackUser = {
   _id: null,
