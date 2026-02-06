@@ -97,7 +97,22 @@ router.get(
     });
 
     if (!tokenResponse.ok) {
-      return res.status(401).json({ message: 'Token OAuth non valido' });
+      const errorText = await tokenResponse.text();
+      let errorDetails = errorText;
+      try {
+        errorDetails = JSON.parse(errorText);
+      } catch (error) {
+        // keep raw text
+      }
+      console.warn('OAuth token exchange failed', {
+        provider,
+        status: tokenResponse.status,
+        details: errorDetails,
+      });
+      return res.status(401).json({
+        message: 'Token OAuth non valido',
+        details: errorDetails,
+      });
     }
 
     const tokenSet = await tokenResponse.json();
