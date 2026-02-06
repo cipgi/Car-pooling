@@ -16,6 +16,10 @@ Monorepo organizzato in `frontend/` (webapp Expo) e `backend/` (API Express + Mo
    ```bash
    npm install
    ```
+3. Prepara il file di configurazione del backend:
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
 
 ## Esecuzione
 - Avvia la webapp frontend:
