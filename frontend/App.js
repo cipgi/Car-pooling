@@ -198,6 +198,59 @@ export default function App() {
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
+  // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
+  useEffect(() => {
+    const checkUrlForToken = async () => {
+      let initialUrl = null;
+
+      // 1. Ottieni l'URL iniziale (funziona sia su Web window.location che Native deep link)
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') {
+          initialUrl = window.location.href;
+        }
+      } else {
+        initialUrl = await Linking.getInitialURL();
+      }
+
+      if (initialUrl) {
+        // 2. Estrai i parametri
+        // Gestione semplice per Web e Native
+        const urlParams = new URL(initialUrl, 'http://dummy'); // base dummy per evitare errori su url relativi
+        const searchParams = urlParams.searchParams;
+
+        // Se l'URL contiene # invece di ?, gestiamo anche quello (alcuni flussi oauth usano hash)
+        // Ma il tuo backend Auth.js usa searchParams (?), quindi:
+        
+        const accessToken = searchParams.get('accessToken');
+        const refreshToken = searchParams.get('refreshToken');
+        const provider = searchParams.get('provider');
+        const error = searchParams.get('error');
+
+        if (error) {
+           setAuthError(decodeURIComponent(error));
+           return;
+        }
+
+        if (accessToken) {
+          // 3. Login automatico
+          console.log("Token trovato nell'URL, eseguo login...");
+          await handleAuthSuccess({ 
+            token: accessToken, 
+            refreshToken, 
+            // Opzionale: chiamare /me qui per riempire i dati utente subito
+          });
+          
+          // 4. Pulizia URL (solo Web) per non lasciare il token visibile
+          if (Platform.OS === 'web' && window.history && window.history.replaceState) {
+            const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
+            window.history.replaceState({}, document.title, cleanUrl);
+          }
+        }
+      }
+    };
+
+    checkUrlForToken();
+  }, []); // Esegue solo al mount
   const idleTimerRef = useRef(null);
 
   useEffect(() => {

@@ -24,7 +24,7 @@ export const nextTrips = [
     rating: 4.9,
     seatsLeft: 2,
     price: '€2.50'
-  },
+  },  
   {
     id: '2',
     time: '15:42',
