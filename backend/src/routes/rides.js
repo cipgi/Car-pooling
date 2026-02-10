@@ -60,24 +60,44 @@ async function ensureRideParticipant(rideId, userId) {
   return { ride, allowed: Boolean(booking) };
 }
 
+// Funzione Mock per calcolare prezzo e durata (in futuro userà Google Maps API)
+const calculateTripMetrics = (from, to) => {
+  const f = from.toLowerCase();
+  const t = to.toLowerCase();
+  
+  // Simulazione distanze note
+  if ((f.includes('trento') && t.includes('povo')) || (f.includes('povo') && t.includes('trento'))) {
+    return { price: 1.50, duration: '15 min', distance: 5 };
+  }
+  if ((f.includes('trento') && t.includes('rovereto')) || (f.includes('rovereto') && t.includes('trento'))) {
+    return { price: 4.00, duration: '25 min', distance: 25 };
+  }
+  
+  // Default generico
+  return { price: 2.50, duration: '20 min', distance: 10 };
+};
+
 router.post(
   '/',
   authenticate,
-  requireIdentityVerified,
-  requireRole('driver'),
-  validate(rideCreationSchema),
+  requireIdentityVerified, // Scommenta in produzione
+  requireRole('driver'),   // Scommenta in produzione
   asyncHandler(async (req, res) => {
+    // 1. Calcola automaticamente i dettagli
+    const metrics = calculateTripMetrics(req.body.from, req.body.to);
+
     const ride = await Ride.create({
       driverId: req.user._id,
       from: req.body.from,
       to: req.body.to,
       time: req.body.time,
       seats: req.body.seats,
-      price: req.body.price,
-      status: req.body.status,
+      price: (!req.body.price)? metrics.price:req.body.price,         // <--- CALCOLATO DAL SERVER
+      duration: metrics.duration,   // <--- CALCOLATO DAL SERVER
+      status: 'scheduled',
     });
 
-    return res.status(201).json(ride);
+    return res.status(201).json({ message: 'Corsa creata', ride });
   })
 );
 
@@ -233,6 +253,24 @@ router.post(
     const populated = await message.populate('sender', 'name email');
 
     return res.status(201).json(populated);
+  })
+);
+
+// POST /rides/request-notification
+// Salva una richiesta di notifica se non ci sono corse disponibili
+router.post(
+  '/request-notification',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { from, to, date } = req.body;
+    
+    // QUI ANDREBBE SALVATO NEL DB (Tabella 'RideAlerts')
+    // Per ora simuliamo il successo e stampiamo in console
+    console.log(`[NOTIFICA] L'utente ${req.user.name} vuole notifiche per: ${from} -> ${to} il ${date}`);
+
+    return res.status(201).json({ 
+      message: 'Notifica attivata! Ti avviseremo appena sarà disponibile un passaggio.' 
+    });
   })
 );
 
