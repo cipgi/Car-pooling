@@ -9,7 +9,9 @@ import {
   TextInput,
   ActivityIndicator,
   Linking,
-  Platform
+  Platform,
+  Modal,
+  Alert
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
@@ -198,6 +200,16 @@ export default function App() {
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
+  const [modalVisible, setModalVisible] = useState(false);
+  const [newRide, setNewRide] = useState({
+    from: '',
+    to: '',
+    date: '', // Formato YYYY-MM-DD
+    time: '', // Formato HH:mm
+    seats: '3',
+    price: '5'
+  });
+
   // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
   useEffect(() => {
     const checkUrlForToken = async () => {
@@ -220,26 +232,26 @@ export default function App() {
 
         // Se l'URL contiene # invece di ?, gestiamo anche quello (alcuni flussi oauth usano hash)
         // Ma il tuo backend Auth.js usa searchParams (?), quindi:
-        
+
         const accessToken = searchParams.get('accessToken');
         const refreshToken = searchParams.get('refreshToken');
         const provider = searchParams.get('provider');
         const error = searchParams.get('error');
 
         if (error) {
-           setAuthError(decodeURIComponent(error));
-           return;
+          setAuthError(decodeURIComponent(error));
+          return;
         }
 
         if (accessToken) {
           // 3. Login automatico
           console.log("Token trovato nell'URL, eseguo login...");
-          await handleAuthSuccess({ 
-            token: accessToken, 
-            refreshToken, 
+          await handleAuthSuccess({
+            token: accessToken,
+            refreshToken,
             // Opzionale: chiamare /me qui per riempire i dati utente subito
           });
-          
+
           // 4. Pulizia URL (solo Web) per non lasciare il token visibile
           if (Platform.OS === 'web' && window.history && window.history.replaceState) {
             const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
@@ -485,6 +497,40 @@ export default function App() {
     setUser(fallbackUser);
   }, []);
 
+  // Funzione per diventare autista
+  const handleVerifyProfile = async () => {
+    setActionMessage('Verifica profilo in corso...');
+    try {
+      const response = await apiFetch('/auth/verify-mock', { method: 'POST' });
+      
+      // Aggiorniamo lo stato locale dell'utente con i nuovi dati dal server
+      if (response.user) {
+        setUser(prev => ({ ...prev, ...response.user }));
+        Alert.alert("Successo", "Ora sei un Autista verificato!");
+      }
+      setActionMessage('');
+    } catch (error) {
+      Alert.alert("Errore", error.message);
+      setActionMessage('');
+    }
+  };
+
+  // Funzione per tornare passeggero (Debug)
+  const handleResetProfile = async () => {
+    setActionMessage('Reset profilo in corso...');
+    try {
+      const response = await apiFetch('/auth/reset-mock', { method: 'POST' });
+      
+      if (response.user) {
+        setUser(prev => ({ ...prev, ...response.user }));
+        Alert.alert("Debug", "Profilo resettato a Passeggero.");
+      }
+      setActionMessage('');
+    } catch (error) {
+      Alert.alert("Errore", error.message);
+    }
+  };
+
   const recordActivity = useCallback(() => {
     setLastActiveAt(Date.now());
   }, []);
@@ -511,26 +557,54 @@ export default function App() {
     return () => ACTIVITY_EVENTS.forEach(eventName => window.removeEventListener(eventName, handler));
   }, [recordActivity]);
 
-  const handleProposeRide = async () => {
+  // 1. Apre il form resetta i dati
+  const handleProposeRide = () => {
     if (authToken && !isVerified) {
       setActionMessage('Completa la verifica del profilo per proporre una corsa.');
       return;
     }
-    setActionMessage('Invio proposta di corsa...');
+    // Precompila con data di oggi
+    const now = new Date();
+    setNewRide({
+      from: '',
+      to: '',
+      date: now.toISOString().split('T')[0], // YYYY-MM-DD
+      time: now.toTimeString().slice(0, 5),  // HH:mm
+      seats: '3',
+      price: '5'
+    });
+    setModalVisible(true);
+  };
+
+  // 2. Invia i dati al backend
+  const submitNewRide = async () => {
+    setFormStatus({ loading: true, error: '', success: '' });
+
     try {
+      // Costruiamo la data ISO combinando data e ora
+      const isoDateTime = new Date(`${newRide.date}T${newRide.time}:00`).toISOString();
+
       await apiFetch('/rides', {
         method: 'POST',
         body: JSON.stringify({
-          from: 'Trento Centro',
-          to: 'Povo - Polo Ferrari',
-          seats: 3,
-          time: new Date().toISOString()
+          from: newRide.from,
+          to: newRide.to,
+          time: isoDateTime,
+          seats: parseInt(newRide.seats),
+          price: parseFloat(newRide.price),
+          status: 'scheduled'
         })
       });
-      setActionMessage('Corsa proposta con successo.');
-      loadData();
+
+      setModalVisible(false);
+      setActionMessage('Corsa pubblicata con successo!');
+      loadData(); // Ricarica la lista viaggi
     } catch (error) {
-      setActionMessage(`Errore: ${error.message}`);
+      console.error("Errore creazione corsa:", error);
+      setFormStatus({ loading: false, error: error.message, success: '' });
+      Alert.alert("Errore", error.message);
+    } finally {
+      setFormStatus(prev => ({ ...prev, loading: false }));
     }
   };
 
@@ -723,6 +797,8 @@ export default function App() {
           <ProfileScreen
             user={user}
             onLogout={handleLogout}
+            onVerify={handleVerifyProfile}
+            onReset={handleResetProfile}
             limitedAccess={limitedAccess}
           />
         );
@@ -792,6 +868,94 @@ export default function App() {
           );
         })}
       </View>
+      <Modal
+        animationType="slide"
+        transparent={true}
+        visible={modalVisible}
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Nuova Corsa</Text>
+
+            <Text style={styles.label}>Da</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="Partenza (es. Trento)"
+              value={newRide.from}
+              onChangeText={(t) => setNewRide({ ...newRide, from: t })}
+            />
+
+            <Text style={styles.label}>A</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="Destinazione (es. Povo)"
+              value={newRide.to}
+              onChangeText={(t) => setNewRide({ ...newRide, to: t })}
+            />
+
+            <View style={styles.row}>
+              <View style={styles.col}>
+                <Text style={styles.label}>Data (YYYY-MM-DD)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  value={newRide.date}
+                  onChangeText={(t) => setNewRide({ ...newRide, date: t })}
+                />
+              </View>
+              <View style={styles.col}>
+                <Text style={styles.label}>Ora (HH:mm)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  value={newRide.time}
+                  onChangeText={(t) => setNewRide({ ...newRide, time: t })}
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={styles.col}>
+                <Text style={styles.label}>Posti</Text>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.seats}
+                  onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
+                />
+              </View>
+              <View style={styles.col}>
+                <Text style={styles.label}>Prezzo (€)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.price}
+                  onChangeText={(t) => setNewRide({ ...newRide, price: t })}
+                />
+              </View>
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.btn, styles.btnOutline]}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={styles.btnTextOutline}>Annulla</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btn, styles.btnPrimary]}
+                onPress={submitNewRide}
+                disabled={formStatus.loading}
+              >
+                {formStatus.loading ?
+                  <ActivityIndicator color="#fff" /> :
+                  <Text style={styles.btnTextPrimary}>Pubblica</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1161,40 +1325,91 @@ function ChatScreen({
 function ProfileScreen({
   user,
   onLogout,
+  onVerify,
+  onReset,
   limitedAccess,
 }) {
+  // Stile condizionale per il badge
+  const isDriver = user.role === 'driver';
+  const roleLabel = isDriver ? 'Driver' : 'Passeggero';
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
         <Text style={styles.sectionTitle}>{user.name}</Text>
-        <Text style={styles.subtleText}>{user.role} · {user.location}</Text>
+        
+        <Text style={styles.subtleText}>
+          <Text style={{ fontWeight: 'bold', color: '#0f172a' }}>
+            {roleLabel} {user.isVerified ? '✓' : ''}
+          </Text> 
+          {' '}· {user.location || 'Trento'}
+        </Text>
+        
         <View style={styles.profileStats}>
-          <Stat label="Viaggi" value={user.stats.trips} />
-          <Stat label="Rating" value={user.stats.rating} />
-          <Stat label="Livello" value={user.stats.level} />
+          <Stat label="Viaggi" value={user.stats?.trips || 0} />
+          <Stat label="Rating" value={user.stats?.rating || '-'} />
+          <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
         </View>
-        {limitedAccess ? (
-          <Text style={styles.warningText}>Profilo non verificato: alcune funzionalità sono limitate.</Text>
-        ) : null}
+
+        {/* --- ZONA DEBUG --- */}
+        <View style={{ marginTop: 20, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.3)', paddingTop: 10 }}>
+            <Text style={{color:'#e5f5ec', fontSize: 10, marginBottom: 5, fontWeight:'bold'}}>ZONA DEBUG</Text>
+            
+            {/* Se NON sei driver, mostra bottone per diventarlo */}
+            {!isDriver && (
+            <TouchableOpacity 
+                style={[styles.ctaButton, { backgroundColor: '#fff', marginBottom: 10 }]} 
+                onPress={onVerify}
+            >
+                <Text style={{ color: '#0a8f4b', fontWeight: 'bold', textAlign: 'center' }}>
+                Diventa Driver (Verifica)
+                </Text>
+            </TouchableOpacity>
+            )}
+
+            {/* Se SEI driver, mostra bottone rosso per tornare passeggero */}
+            {isDriver && (
+            <TouchableOpacity 
+                style={[styles.ctaButton, { backgroundColor: '#fee2e2' }]} 
+                onPress={onReset}
+            >
+                <Text style={{ color: '#b91c1c', fontWeight: 'bold', textAlign: 'center' }}>
+                Torna Passeggero (Reset)
+                </Text>
+            </TouchableOpacity>
+            )}
+        </View>
       </View>
+
       {limitedAccess ? (
         <VerificationBanner />
       ) : null}
+
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
         <View style={styles.filterRow}>
-          {user.preferences.map(pref => (
+          {user.preferences && user.preferences.map(pref => (
             <View key={pref} style={styles.chip}>
               <Text style={styles.chipText}>{pref}</Text>
             </View>
           ))}
+          {(!user.preferences || user.preferences.length === 0) && (
+            <Text style={styles.subtleText}>Nessuna preferenza impostata.</Text>
+          )}
         </View>
       </View>
+
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Impostazioni account</Text>
 
-        <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Indirizzi salvati</Text><Text style={styles.subtleText}>3 preferiti</Text></View>
-        <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Impostazioni</Text><Text style={styles.subtleText}>Notifiche, sicurezza</Text></View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Indirizzi salvati</Text>
+          <Text style={styles.subtleText}>3 preferiti</Text>
+        </View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Impostazioni</Text>
+          <Text style={styles.subtleText}>Notifiche, sicurezza</Text>
+        </View>
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -1567,5 +1782,73 @@ const styles = StyleSheet.create({
     borderColor: '#cbd5f5',
     backgroundColor: '#fff'
   },
-  checkboxChecked: { backgroundColor: '#0a8f4b', borderColor: '#0a8f4b' }
+  checkboxChecked: { backgroundColor: '#0a8f4b', borderColor: '#0a8f4b' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 20,
+    textAlign: 'center',
+    color: '#0f172a'
+  },
+  label: {
+    fontWeight: '600',
+    marginBottom: 5,
+    marginTop: 10,
+    color: '#334155'
+  },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  col: {
+    flex: 1
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 30,
+    gap: 10
+  },
+  btn: {
+    flex: 1,
+    padding: 15,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  btnPrimary: {
+    backgroundColor: '#0a8f4b',
+  },
+  btnOutline: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1'
+  },
+  btnTextPrimary: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16
+  },
+  btnTextOutline: {
+    color: '#64748b',
+    fontWeight: 'bold',
+    fontSize: 16
+  }
 });

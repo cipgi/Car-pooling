@@ -6,11 +6,13 @@ import authRoutes from './routes/auth.js';
 import bookingRoutes from './routes/bookings.js';
 import rideRoutes from './routes/rides.js';
 import swaggerDocument from './swagger.js';
+import cors from 'cors';
 
 async function start() {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json());
+  app.use(cors());
 
   await mongoose.connect(MONGODB_URI);
   console.log('Connessione a MongoDB riuscita');
