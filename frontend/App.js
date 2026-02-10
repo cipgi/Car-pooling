@@ -26,6 +26,7 @@ import {
 } from './src/data/mockData';
 
 const DEFAULT_API_PORT = 4000;
+const REWARDS_AUTO_SYNC_MS = 15000;
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -219,6 +220,56 @@ const tabs = [
   { id: 'chat', label: 'Chat', icon: '💬' },
   { id: 'profile', label: 'Profilo', icon: '👤' }
 ];
+const menuItems = [{ id: 'report', label: 'Report', icon: '🚩' }];
+const REPORT_TYPE_OPTIONS = [
+  { value: 'report bug', label: 'Report bug' },
+  { value: 'report profilo', label: 'Report profilo' },
+  { value: 'report viaggio', label: 'Report viaggio' },
+  { value: 'report pagamento', label: 'Report pagamento' },
+  { value: 'altro', label: 'Altro' },
+];
+const DEFAULT_REPORT_FORM = {
+  reportType: REPORT_TYPE_OPTIONS[0].value,
+  subject: '',
+  description: '',
+};
+const buildDemoTicketCode = () => `TKT-DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
+
+const getReportStatusProps = status => {
+  if (status === 'chiusa' || status === 'chiuso') {
+    return { label: 'Chiuso', style: [styles.badge, styles.reportBadgeClosed] };
+  }
+
+  if (status === 'letta') {
+    return { label: 'Letta', style: [styles.badge, styles.reportBadgeReview] };
+  }
+
+  return { label: 'Inviata', style: [styles.badge, styles.reportBadgeOpen] };
+};
+
+const getReportTypeLabel = value => {
+  const found = REPORT_TYPE_OPTIONS.find(option => option.value === value);
+  return found?.label || 'Altro';
+};
+
+const normalizeReportItem = report => {
+  const createdAt = report?.createdAt || new Date().toISOString();
+  const resolvedDate = typeof report?.date === 'string' ? report.date : createdAt.slice(0, 10);
+
+  return {
+    id: report?._id || report?.id || `report-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    ticketCode: report?.ticketId || report?.ticketCode || 'TKT-ND',
+    sender: report?.sender || null,
+    subject: report?.subject || '',
+    reportType: report?.reportType || 'altro',
+    description: report?.description || '',
+    status: report?.status || 'inviata',
+    date: resolvedDate,
+    createdAt,
+    updatedAt: report?.updatedAt || createdAt,
+    statusHistory: Array.isArray(report?.statusHistory) ? report.statusHistory : [],
+  };
+};
 
 const formatTime = value => {
   if (!value) return '—';
@@ -236,6 +287,30 @@ const formatDate = value => {
     return value;
   }
   return date.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const formatDateTime = value => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString('it-IT', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const formatReportDate = value => {
+  if (!value) return '—';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return formatDate(value);
 };
 
 const normalizeRide = ride => {
@@ -335,6 +410,27 @@ const normalizeRewardItems = items => {
   return items.map((item, index) => normalizeRewardItem(item, index));
 };
 
+const getDefaultRewardsState = () => ({
+  balance: Number(mockRewards?.balance || 0),
+  status: mockRewards?.status || 'Bronze',
+  historyLink: mockRewards?.historyLink || 'Vedi Storico',
+  items: normalizeRewardItems(mockRewards?.items),
+});
+
+const mergeRewardsState = (baseState, payload) => {
+  const remoteItems = normalizeRewardItems(payload?.items);
+
+  return {
+    ...baseState,
+    balance: Number.isFinite(Number(payload?.balance))
+      ? Number(payload.balance)
+      : baseState.balance,
+    status: payload?.status || baseState.status || 'Bronze',
+    historyLink: payload?.historyLink || baseState.historyLink || 'Vedi Storico',
+    items: remoteItems.length ? remoteItems : baseState.items,
+  };
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [authToken, setAuthToken] = useState(null);
@@ -361,6 +457,12 @@ export default function App() {
   const [profileHistory, setProfileHistory] = useState([]);
   const [activeRewardRedemptions, setActiveRewardRedemptions] = useState([]);
   const [rewardExpiredNotice, setRewardExpiredNotice] = useState(false);
+  const [isBurgerMenuOpen, setIsBurgerMenuOpen] = useState(false);
+  const [reportForm, setReportForm] = useState(DEFAULT_REPORT_FORM);
+  const [reportFormStatus, setReportFormStatus] = useState({ loading: false, error: '', success: '' });
+  const [reports, setReports] = useState([]);
+  const [reportNotifications, setReportNotifications] = useState([]);
+  const reportStatusCacheRef = useRef({});
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
   // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
   useEffect(() => {
@@ -515,6 +617,15 @@ export default function App() {
     [authToken, refreshToken]
   );
 
+  const syncRewards = useCallback(async () => {
+    try {
+      const rewardsPayload = await apiFetch('/rewards', {}, { skipAuth: true });
+      setRewards(prev => mergeRewardsState(prev, rewardsPayload));
+    } catch (_error) {
+      // Keep current rewards when sync fails.
+    }
+  }, [apiFetch]);
+
   const loadData = useCallback(async () => {
     setDataLoading(true);
     setDataError('');
@@ -547,20 +658,11 @@ export default function App() {
       }));
       setRides(normalizedRides);
       setBookings(normalizedBookings);
-      const defaultMockRewards = {
-        balance: Number(mockRewards?.balance || 0),
-        status: mockRewards?.status || 'Bronze',
-        historyLink: mockRewards?.historyLink || 'Vedi Storico',
-        items: normalizeRewardItems(mockRewards?.items),
-      };
+      const defaultMockRewards = getDefaultRewardsState();
 
       try {
         const rewardsPayload = await apiFetch('/rewards', {}, { skipAuth: true });
-        const remoteItems = normalizeRewardItems(rewardsPayload?.items);
-        setRewards({
-          ...defaultMockRewards,
-          items: remoteItems.length ? remoteItems : defaultMockRewards.items,
-        });
+        setRewards(mergeRewardsState(defaultMockRewards, rewardsPayload));
       } catch (_error) {
         setRewards(defaultMockRewards);
       }
@@ -623,16 +725,7 @@ export default function App() {
     }
 
     if (rewardsResult.status === 'fulfilled') {
-      const remoteItems = normalizeRewardItems(rewardsResult.value?.items);
-      setRewards(prev => ({
-        ...prev,
-        balance: Number.isFinite(Number(rewardsResult.value?.balance))
-          ? Number(rewardsResult.value.balance)
-          : prev.balance,
-        status: rewardsResult.value?.status || prev.status || 'Bronze',
-        historyLink: rewardsResult.value?.historyLink || prev.historyLink || 'Vedi Storico',
-        items: remoteItems,
-      }));
+      setRewards(prev => mergeRewardsState(prev, rewardsResult.value));
     } else {
       setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
     }
@@ -652,6 +745,16 @@ export default function App() {
       loadData();
     }
   }, [authToken, loadData]);
+
+  useEffect(() => {
+    if (!authToken) {
+      return undefined;
+    }
+
+    syncRewards();
+    const interval = setInterval(syncRewards, REWARDS_AUTO_SYNC_MS);
+    return () => clearInterval(interval);
+  }, [authToken, syncRewards]);
 
   useEffect(() => {
     if (!chatTarget && (bookings[0] || rides[0])) {
@@ -723,6 +826,11 @@ export default function App() {
         preferences: buildPreferenceChips(activeProfileSettings),
       }));
     }
+    setReportForm(DEFAULT_REPORT_FORM);
+    setReportFormStatus({ loading: false, error: '', success: '' });
+    setReports([]);
+    setReportNotifications([]);
+    reportStatusCacheRef.current = {};
     setLastActiveAt(Date.now());
     setActiveTab('home');
   };
@@ -815,6 +923,11 @@ export default function App() {
       rideId: mockNextTrips[0]?.id || null,
       bookingId: mockRideRequests[0]?.id || null,
     });
+    setReportForm(DEFAULT_REPORT_FORM);
+    setReportFormStatus({ loading: false, error: '', success: '' });
+    setReports([]);
+    setReportNotifications([]);
+    reportStatusCacheRef.current = {};
     await storage.setItem('authToken', 'demo-mock-token');
     await storage.setItem(AUTH_MODE_KEY, 'demo');
     await storage.removeItem('refreshToken');
@@ -840,6 +953,12 @@ export default function App() {
     setProfileHistory([]);
     setActiveRewardRedemptions([]);
     setRewardExpiredNotice(false);
+    setIsBurgerMenuOpen(false);
+    setReportForm(DEFAULT_REPORT_FORM);
+    setReportFormStatus({ loading: false, error: '', success: '' });
+    setReports([]);
+    setReportNotifications([]);
+    reportStatusCacheRef.current = {};
     setUser(fallbackUser);
   }, []);
 
@@ -868,6 +987,10 @@ export default function App() {
     ACTIVITY_EVENTS.forEach(eventName => window.addEventListener(eventName, handler));
     return () => ACTIVITY_EVENTS.forEach(eventName => window.removeEventListener(eventName, handler));
   }, [recordActivity]);
+
+  useEffect(() => {
+    setIsBurgerMenuOpen(false);
+  }, [activeTab]);
 
   const handleProposeRide = async () => {
     if (useMockData) {
@@ -996,6 +1119,148 @@ export default function App() {
       setFormStatus({ loading: false, error: error.message || 'Errore durante l’invio', success: '' });
     }
   };
+
+  const pushReportNotification = useCallback((ticketCode, message) => {
+    const notification = {
+      id: `report-notification-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ticketCode,
+      message,
+      createdAt: new Date().toISOString(),
+    };
+
+    setReportNotifications(prev => [notification, ...prev].slice(0, 20));
+  }, []);
+
+  const fetchUserReports = useCallback(async (config = {}) => {
+    const { silent = false } = config;
+
+    if (!authToken || useMockData) {
+      return;
+    }
+
+    try {
+      const payload = await apiFetch('/reports/mine');
+      const source = Array.isArray(payload?.reports) ? payload.reports : [];
+      const normalizedReports = source.map(normalizeReportItem);
+      const previousStatuses = reportStatusCacheRef.current || {};
+      const hasBaseline = Object.keys(previousStatuses).length > 0;
+
+      if (hasBaseline) {
+        normalizedReports.forEach((item) => {
+          const previousStatus = previousStatuses[item.id];
+          if (previousStatus && previousStatus !== item.status) {
+            const statusProps = getReportStatusProps(item.status);
+            pushReportNotification(item.ticketCode, `Stato ticket aggiornato: ${statusProps.label}.`);
+          }
+        });
+      }
+
+      reportStatusCacheRef.current = normalizedReports.reduce((acc, item) => {
+        acc[item.id] = item.status;
+        return acc;
+      }, {});
+      setReports(normalizedReports);
+
+      if (!silent) {
+        setReportFormStatus(prev => ({ ...prev, error: '' }));
+      }
+    } catch (error) {
+      if (!silent) {
+        setReportFormStatus(prev => ({
+          ...prev,
+          loading: false,
+          error: error.message || 'Impossibile caricare i report.',
+        }));
+      }
+    }
+  }, [apiFetch, authToken, pushReportNotification, useMockData]);
+
+  const handleSubmitReport = async () => {
+    const normalizedType = (reportForm.reportType || '').trim().toLowerCase();
+    const normalizedSubject = (reportForm.subject || '').trim();
+    const normalizedDescription = (reportForm.description || '').trim();
+    const isValidType = REPORT_TYPE_OPTIONS.some(option => option.value === normalizedType);
+
+    if (!isValidType || !normalizedSubject || !normalizedDescription) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Compila tipo report, oggetto e descrizione prima di inviare.',
+        success: '',
+      });
+      return;
+    }
+
+    setReportFormStatus({ loading: true, error: '', success: '' });
+    if (useMockData) {
+      const nowIso = new Date().toISOString();
+      const demoTicketCode = buildDemoTicketCode();
+      const demoItem = normalizeReportItem({
+        id: `report-demo-${Date.now()}`,
+        ticketCode: demoTicketCode,
+        reportType: normalizedType,
+        subject: normalizedSubject,
+        description: normalizedDescription,
+        status: 'inviata',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      setReports(prev => [demoItem, ...prev]);
+      reportStatusCacheRef.current = {
+        ...reportStatusCacheRef.current,
+        [demoItem.id]: demoItem.status,
+      };
+      pushReportNotification(demoTicketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      setReportForm(DEFAULT_REPORT_FORM);
+      setReportFormStatus({
+        loading: false,
+        error: '',
+        success: `Report inviato con successo. Ticket ${demoTicketCode} creato.`,
+      });
+      return;
+    }
+
+    try {
+      const payload = await apiFetch('/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportType: normalizedType,
+          subject: normalizedSubject,
+          description: normalizedDescription,
+        }),
+      });
+      const createdReport = normalizeReportItem(payload?.report || payload);
+
+      setReports(prev => [createdReport, ...prev.filter(item => item.id !== createdReport.id)]);
+      reportStatusCacheRef.current = {
+        ...reportStatusCacheRef.current,
+        [createdReport.id]: createdReport.status,
+      };
+      pushReportNotification(createdReport.ticketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      setReportForm(DEFAULT_REPORT_FORM);
+      setReportFormStatus({
+        loading: false,
+        error: '',
+        success: `Report inviato con successo. Ticket ${createdReport.ticketCode} creato.`,
+      });
+    } catch (error) {
+      setReportFormStatus({
+        loading: false,
+        error: error.message || 'Impossibile inviare il report.',
+        success: '',
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!authToken || useMockData || activeTab !== 'report') {
+      return undefined;
+    }
+
+    fetchUserReports({ silent: true });
+    const interval = setInterval(() => fetchUserReports({ silent: true }), 15000);
+    return () => clearInterval(interval);
+  }, [activeTab, authToken, fetchUserReports, useMockData]);
 
   const handleSendChatMessage = async () => {
     if (!chatTarget?.rideId || !chatInput.trim()) {
@@ -1201,6 +1466,12 @@ export default function App() {
   }
 
   const restrictedTabs = ['search', 'rewards', 'chat'];
+  const handleNavigateFromMenu = targetTab => {
+    const isRestricted = limitedAccess && restrictedTabs.includes(targetTab);
+    setActiveTab(isRestricted ? 'profile' : targetTab);
+    setIsBurgerMenuOpen(false);
+  };
+
   const renderScreen = () => {
     if (limitedAccess && restrictedTabs.includes(activeTab)) {
       return (
@@ -1253,6 +1524,24 @@ export default function App() {
             user={user}
           />
         );
+      case 'report':
+        return (
+          <ReportScreen
+            reportForm={reportForm}
+            onChangeField={(field, value) => {
+              setReportForm(prev => ({ ...prev, [field]: value }));
+              setReportFormStatus(prev => ({
+                ...prev,
+                error: '',
+                success: '',
+              }));
+            }}
+            onSubmitReport={handleSubmitReport}
+            reportFormStatus={reportFormStatus}
+            reports={reports}
+            reportNotifications={reportNotifications}
+          />
+        );
       case 'profile':
         return (
           <ProfileScreen
@@ -1290,10 +1579,35 @@ export default function App() {
           <Text style={styles.appName}>TrentinGO</Text>
           <Text style={styles.subtleText}>Condividi il viaggio, libera la città.</Text>
         </View>
-        <TouchableOpacity style={styles.menuButton}>
+        <TouchableOpacity style={styles.menuButton} onPress={() => setIsBurgerMenuOpen(true)}>
           <Text style={styles.menuIcon}>☰</Text>
         </TouchableOpacity>
       </View>
+
+      <Modal visible={isBurgerMenuOpen} transparent animationType="fade" onRequestClose={() => setIsBurgerMenuOpen(false)}>
+        <TouchableOpacity style={styles.menuOverlay} activeOpacity={1} onPress={() => setIsBurgerMenuOpen(false)}>
+          <TouchableOpacity style={styles.menuCard} activeOpacity={1} onPress={() => {}}>
+            <Text style={styles.menuTitle}>Menu rapido</Text>
+            {menuItems.map(item => {
+              const isActive = activeTab === item.id;
+              const isRestricted = limitedAccess && restrictedTabs.includes(item.id);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.menuItem, isActive && styles.menuItemActive, isRestricted && styles.menuItemDisabled]}
+                  onPress={() => handleNavigateFromMenu(item.id)}
+                  disabled={isRestricted}
+                >
+                  <Text style={styles.menuItemIcon}>{item.icon}</Text>
+                  <Text style={[styles.menuItemText, isActive && styles.menuItemTextActive]}>
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
 
       {renderScreen()}
 
@@ -1304,7 +1618,14 @@ export default function App() {
             <TouchableOpacity
               key={tab.id}
               style={styles.tab}
-              onPress={() => (isRestricted ? setActiveTab('profile') : setActiveTab(tab.id))}
+              onPress={() => {
+                setIsBurgerMenuOpen(false);
+                if (isRestricted) {
+                  setActiveTab('profile');
+                  return;
+                }
+                setActiveTab(tab.id);
+              }}
               disabled={isRestricted}
             >
               <Text
@@ -1766,6 +2087,124 @@ function ChatScreen({
   );
 }
 
+function ReportScreen({
+  reportForm,
+  onChangeField,
+  onSubmitReport,
+  reportFormStatus,
+  reports,
+  reportNotifications,
+}) {
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.cardPrimary}>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>Invia una segnalazione</Text>
+        <Text style={styles.subtleLight}>
+          Segnala comportamenti scorretti, problemi tecnici o incongruenze di viaggio.
+        </Text>
+
+        <Text style={styles.reportSystemDateText}>
+          Data acquisita automaticamente dal sistema al momento dell’invio.
+        </Text>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Tipo report</Text>
+          <View style={styles.reportTypeRow}>
+            {REPORT_TYPE_OPTIONS.map(option => {
+              const isSelected = reportForm.reportType === option.value;
+              return (
+                <TouchableOpacity
+                  key={option.value}
+                  style={[styles.reportTypeChip, isSelected && styles.reportTypeChipSelected]}
+                  onPress={() => onChangeField('reportType', option.value)}
+                >
+                  <Text style={[styles.reportTypeChipText, isSelected && styles.reportTypeChipTextSelected]}>
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Oggetto</Text>
+          <TextInput
+            value={reportForm.subject}
+            onChangeText={text => onChangeField('subject', text)}
+            placeholder="Oggetto della segnalazione"
+            placeholderTextColor="#0f172a"
+            style={styles.inputField}
+          />
+        </View>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Descrizione</Text>
+          <TextInput
+            value={reportForm.description}
+            onChangeText={text => onChangeField('description', text)}
+            placeholder="Descrivi il problema riscontrato"
+            placeholderTextColor="#0f172a"
+            multiline
+            numberOfLines={4}
+            style={[styles.inputField, styles.reportDescriptionInput]}
+          />
+        </View>
+
+        <TouchableOpacity
+          style={[styles.ctaButton, styles.fullWidthButton]}
+          onPress={onSubmitReport}
+          disabled={reportFormStatus.loading}
+        >
+          {reportFormStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Invia report</Text>}
+        </TouchableOpacity>
+
+        {reportFormStatus.error ? <Text style={styles.reportFeedbackError}>{reportFormStatus.error}</Text> : null}
+        {reportFormStatus.success ? <Text style={styles.reportFeedbackSuccess}>{reportFormStatus.success}</Text> : null}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Notifiche ticket</Text>
+        {reportNotifications.length === 0 ? (
+          <Text style={styles.subtleText}>Nessun aggiornamento disponibile.</Text>
+        ) : null}
+        {reportNotifications.map(item => (
+          <View key={item.id} style={styles.historyItem}>
+            <Text style={styles.summaryLabel}>{item.ticketCode}</Text>
+            <Text style={styles.subtleText}>{item.message}</Text>
+            <Text style={styles.subtleText}>{formatDateTime(item.createdAt)}</Text>
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Storico segnalazioni</Text>
+        {reports.length === 0 ? (
+          <Text style={styles.subtleText}>Non hai ancora inviato segnalazioni.</Text>
+        ) : null}
+
+        {reports.map(ticket => {
+          const statusProps = getReportStatusProps(ticket.status);
+          return (
+            <View key={ticket.id} style={styles.reportTicketCard}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.summaryLabel}>{ticket.ticketCode}</Text>
+                <Text style={statusProps.style}>{statusProps.label}</Text>
+              </View>
+
+              <Text style={styles.subtleText}>Data segnalazione: {formatReportDate(ticket.date)}</Text>
+              <Text style={styles.subtleText}>Tipo: {getReportTypeLabel(ticket.reportType)}</Text>
+              <Text style={styles.reportSubjectText}>Oggetto: {ticket.subject || '—'}</Text>
+              <Text style={styles.reportDescriptionText}>{ticket.description}</Text>
+              <Text style={styles.subtleText}>Ultimo aggiornamento: {formatDateTime(ticket.updatedAt || ticket.createdAt)}</Text>
+            </View>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+}
+
 function ProfileScreen({
   user,
   onLogout,
@@ -2058,6 +2497,58 @@ const styles = StyleSheet.create({
   warningText: { color: '#fef9c3', marginTop: 8, fontWeight: '700' },
   menuButton: { padding: 8 },
   menuIcon: { fontSize: 20 },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.22)',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    paddingTop: 78,
+    paddingRight: 20,
+  },
+  menuCard: {
+    width: 210,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
+  },
+  menuTitle: {
+    fontSize: 12,
+    color: '#64748b',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    marginBottom: 6,
+    marginLeft: 8,
+  },
+  menuItem: {
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  menuItemActive: {
+    backgroundColor: '#ecfdf3',
+  },
+  menuItemDisabled: {
+    opacity: 0.5,
+  },
+  menuItemIcon: {
+    fontSize: 16,
+  },
+  menuItemText: {
+    color: '#0f172a',
+    fontWeight: '700',
+  },
+  menuItemTextActive: {
+    color: '#166534',
+  },
   container: { flex: 1 },
   scrollContent: { padding: 20, paddingBottom: 100 },
   cardPrimary: {
@@ -2084,6 +2575,7 @@ const styles = StyleSheet.create({
   stat: { alignItems: 'flex-start', flex: 1 },
   statValue: { fontWeight: '700', fontSize: 16, color: '#0f172a' },
   sectionTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 10 },
+  sectionTitleLight: { color: '#f8fafc' },
   summaryItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2125,6 +2617,9 @@ const styles = StyleSheet.create({
   badgePending: { backgroundColor: '#fff7ed', color: '#c2410c' },
   badgeSuccess: { backgroundColor: '#ecfdf3', color: '#15803d' },
   badgeDanger: { backgroundColor: '#fef2f2', color: '#b91c1c' },
+  reportBadgeOpen: { backgroundColor: '#e0f2fe', color: '#0c4a6e' },
+  reportBadgeReview: { backgroundColor: '#fef9c3', color: '#854d0e' },
+  reportBadgeClosed: { backgroundColor: '#ecfdf3', color: '#166534' },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: '#e5e7eb', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { color: '#111827', fontWeight: '600' },
@@ -2289,6 +2784,81 @@ const styles = StyleSheet.create({
     gap: 12
   },
   requestMeta: { alignItems: 'flex-end', minWidth: 130 },
+  reportTicketCard: {
+    borderTopWidth: 1,
+    borderTopColor: '#e5e7eb',
+    paddingTop: 12,
+    marginTop: 8,
+  },
+  reportDescriptionInput: {
+    minHeight: 96,
+    textAlignVertical: 'top',
+  },
+  reportTypeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  reportTypeChip: {
+    backgroundColor: '#ecfdf3',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  reportTypeChipSelected: {
+    backgroundColor: '#ffffff',
+    borderColor: '#ffffff',
+  },
+  reportTypeChipText: {
+    color: '#166534',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  reportTypeChipTextSelected: {
+    color: '#0f172a',
+  },
+  reportSubjectText: {
+    color: '#0f172a',
+    marginTop: 4,
+    fontWeight: '700',
+  },
+  reportDescriptionText: {
+    color: '#111827',
+    fontWeight: '600',
+    marginTop: 6,
+    marginBottom: 6,
+  },
+  reportSystemDateText: {
+    color: '#e5f5ec',
+    marginTop: 8,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  reportFeedbackSuccess: {
+    marginTop: 10,
+    backgroundColor: '#ecfdf3',
+    color: '#166534',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontWeight: '700',
+  },
+  reportFeedbackError: {
+    marginTop: 10,
+    backgroundColor: '#fef2f2',
+    color: '#991b1b',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontWeight: '700',
+  },
   formGroup: { marginTop: 10 },
   formLabel: { color: '#e5f5ec', fontWeight: '700', marginBottom: 4 },
   formLabelDark: { color: '#0f172a', fontWeight: '700', marginBottom: 4 },
