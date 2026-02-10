@@ -45,17 +45,46 @@ export const rewards = {
   items: [
     {
       id: 'reward-1',
-      title: 'Free Espresso',
-      description: 'Redeem a free coffee at the University Bar.',
-      cost: '500 pt',
+      title: 'Caffe espresso al bar universita',
+      description: 'Un caffe espresso presso il bar dell universita.',
+      cost: '250 pt',
+      pointsRequired: 250,
       category: 'Food',
       tier: 'Bronze'
     },
     {
       id: 'reward-2',
-      title: 'Bike Sharing Pass',
-      description: 'One week of free bike sharing around the city.',
-      cost: '900 pt',
+      title: 'Colazione bar universita',
+      description: 'Colazione con caffe e brioche al bar dell universita.',
+      cost: '500 pt',
+      pointsRequired: 500,
+      category: 'Food',
+      tier: 'Bronze'
+    },
+    {
+      id: 'reward-3',
+      title: 'Menu ridotto mensa universita',
+      description: 'Un menu ridotto alla mensa dell universita.',
+      cost: '800 pt',
+      pointsRequired: 800,
+      category: 'Food',
+      tier: 'Silver'
+    },
+    {
+      id: 'reward-4',
+      title: 'Menu intero bar universita',
+      description: 'Un menu intero al bar dell universita.',
+      cost: '1400 pt',
+      pointsRequired: 1400,
+      category: 'Food',
+      tier: 'Gold'
+    },
+    {
+      id: 'reward-5',
+      title: 'Carta fotocopiatrice',
+      description: 'Carta per macchina fotocopiatrice. Rivolgiti al FrontOffice di Bup o Buc',
+      cost: '2800 pt',
+      pointsRequired: 2800,
       category: 'Mobility',
       tier: 'Silver'
     }

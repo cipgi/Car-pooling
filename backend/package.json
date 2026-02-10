@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "setup:auth": "node scripts/setup-auth-env.mjs"
+    "setup:auth": "node scripts/setup-auth-env.mjs",
+    "seed:rewards": "node scripts/seed-rewards.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

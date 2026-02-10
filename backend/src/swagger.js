@@ -122,6 +122,20 @@ const swaggerDocument = {
           status: { type: 'string', enum: ['confirmed', 'cancelled'] },
         },
       },
+      Reward: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          idPremio: { type: 'string' },
+          nomePremio: { type: 'string' },
+          descrizione: { type: 'string' },
+          crediti: { type: 'integer' },
+          title: { type: 'string' },
+          description: { type: 'string' },
+          pointsRequired: { type: 'integer' },
+          cost: { type: 'string' },
+        },
+      },
       Message: {
         type: 'object',
         properties: {
@@ -346,6 +360,29 @@ const swaggerDocument = {
         },
         responses: {
           200: { description: 'Prenotazione aggiornata', content: { 'application/json': { schema: { $ref: '#/components/schemas/Booking' } } } },
+        },
+      },
+    },
+    '/rewards': {
+      get: {
+        summary: 'Restituisce la lista premi dal database',
+        responses: {
+          200: {
+            description: 'Premi trovati',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    items: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/Reward' },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },

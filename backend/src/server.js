@@ -4,6 +4,7 @@ import swaggerUi from 'swagger-ui-express';
 import { MONGODB_URI, PORT } from './config.js';
 import authRoutes from './routes/auth.js';
 import bookingRoutes from './routes/bookings.js';
+import rewardsRoutes from './routes/rewards.js';
 import rideRoutes from './routes/rides.js';
 import swaggerDocument from './swagger.js';
 
@@ -24,6 +25,7 @@ async function start() {
   app.use('/auth', authRoutes);
   app.use('/rides', rideRoutes);
   app.use('/bookings', bookingRoutes);
+  app.use('/rewards', rewardsRoutes);
 
   app.use((req, res) => {
     res.status(404).json({ message: 'Risorsa non trovata' });

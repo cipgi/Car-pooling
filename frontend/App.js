@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
+  Alert,
+  Modal,
   Linking,
   Platform
 } from 'react-native';
@@ -45,13 +47,22 @@ const AUTH_MODE_KEY = 'authMode';
 const PROFILE_SETTINGS_KEY = 'profileSettings';
 const PROFILE_HISTORY_KEY = 'profileHistory';
 
-const MUSIC_GENRE_OPTIONS = ['Rock/Indie', 'Pop', 'Hip-Hop', 'Elettronica', 'Classica', 'Podcast'];
-const TALKATIVENESS_OPTIONS = ['Loquace', 'Tranquillo'];
+const MUSIC_GENRE_OPTIONS = [
+  'Rock/Indie',
+  'Pop',
+  'Hip-Hop',
+  'Elettronica',
+  'Classica',
+  'Jazz',
+  'Podcast',
+  'Nessuna musica'
+];
+const TALKATIVENESS_OPTIONS = ['Socievole', 'Tranquillo'];
 
 const DEFAULT_PROFILE_SETTINGS = {
   bio: '',
   musicGenres: ['Rock/Indie'],
-  talkativeness: 'Loquace',
+  talkativeness: 'Socievole',
   petsAllowed: true,
 };
 
@@ -71,8 +82,9 @@ const normalizeProfileSettings = value => {
   const musicGenres = Array.isArray(source.musicGenres)
     ? source.musicGenres.filter(genre => MUSIC_GENRE_OPTIONS.includes(genre))
     : [];
-  const talkativeness = TALKATIVENESS_OPTIONS.includes(source.talkativeness)
-    ? source.talkativeness
+  const normalizedTalkativeness = source.talkativeness === 'Loquace' ? 'Socievole' : source.talkativeness;
+  const talkativeness = TALKATIVENESS_OPTIONS.includes(normalizedTalkativeness)
+    ? normalizedTalkativeness
     : DEFAULT_PROFILE_SETTINGS.talkativeness;
 
   return {
@@ -90,7 +102,7 @@ const profileSettingsFromLegacyPreferences = preferences => {
 
   const legacy = preferences.join(' | ').toLowerCase();
   const talkativeness = legacy.includes('chiacchier')
-    ? 'Loquace'
+    ? 'Socievole'
     : legacy.includes('silenz')
       ? 'Tranquillo'
       : DEFAULT_PROFILE_SETTINGS.talkativeness;
@@ -119,7 +131,7 @@ const profileSettingsFromLegacyPreferences = preferences => {
 
 const buildPreferenceChips = settings => {
   const musicLabel = `Musica: ${(settings.musicGenres || []).join(', ') || 'Nessuna preferenza'}`;
-  const talkLabel = settings.talkativeness === 'Loquace' ? 'Chiacchierone' : 'Viaggio tranquillo';
+  const talkLabel = settings.talkativeness === 'Tranquillo' ? 'Viaggio tranquillo' : 'Socievole';
   const petsLabel = settings.petsAllowed ? 'Animali ammessi' : 'No animali';
   return [musicLabel, talkLabel, petsLabel];
 };
@@ -275,6 +287,54 @@ const getStatusProps = status => {
   return { label: 'In attesa', style: [styles.badge, styles.badgePending] };
 };
 
+const getRewardPoints = reward => {
+  if (typeof reward?.crediti === 'number') {
+    return reward.crediti;
+  }
+
+  if (typeof reward?.pointsRequired === 'number') {
+    return reward.pointsRequired;
+  }
+
+  if (typeof reward?.cost === 'string') {
+    const parsed = Number.parseInt(reward.cost.replace(/[^0-9]/g, ''), 10);
+    if (!Number.isNaN(parsed)) {
+      return parsed;
+    }
+  }
+
+  return Number.POSITIVE_INFINITY;
+};
+
+const normalizeRewardItem = (reward, index = 0) => {
+  const fallbackId = `reward-${index + 1}`;
+  const title =
+    (typeof reward?.title === 'string' && reward.title.trim()) ||
+    (typeof reward?.nomePremio === 'string' && reward.nomePremio.trim()) ||
+    `Premio ${index + 1}`;
+  const description =
+    (typeof reward?.description === 'string' && reward.description.trim()) ||
+    (typeof reward?.descrizione === 'string' && reward.descrizione.trim()) ||
+    '';
+  const pointsRequired = getRewardPoints(reward);
+
+  return {
+    id: reward?._id || reward?.id || fallbackId,
+    title,
+    description,
+    pointsRequired,
+    cost: Number.isFinite(pointsRequired) ? `${pointsRequired} pt` : (reward?.cost || 'n/d'),
+  };
+};
+
+const normalizeRewardItems = items => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.map((item, index) => normalizeRewardItem(item, index));
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [authToken, setAuthToken] = useState(null);
@@ -299,6 +359,8 @@ export default function App() {
   const [chatInput, setChatInput] = useState('');
   const [profileSettings, setProfileSettings] = useState(DEFAULT_PROFILE_SETTINGS);
   const [profileHistory, setProfileHistory] = useState([]);
+  const [activeRewardRedemptions, setActiveRewardRedemptions] = useState([]);
+  const [rewardExpiredNotice, setRewardExpiredNotice] = useState(false);
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
   // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
   useEffect(() => {
@@ -485,7 +547,23 @@ export default function App() {
       }));
       setRides(normalizedRides);
       setBookings(normalizedBookings);
-      setRewards(mockRewards);
+      const defaultMockRewards = {
+        balance: Number(mockRewards?.balance || 0),
+        status: mockRewards?.status || 'Bronze',
+        historyLink: mockRewards?.historyLink || 'Vedi Storico',
+        items: normalizeRewardItems(mockRewards?.items),
+      };
+
+      try {
+        const rewardsPayload = await apiFetch('/rewards', {}, { skipAuth: true });
+        const remoteItems = normalizeRewardItems(rewardsPayload?.items);
+        setRewards({
+          ...defaultMockRewards,
+          items: remoteItems.length ? remoteItems : defaultMockRewards.items,
+        });
+      } catch (_error) {
+        setRewards(defaultMockRewards);
+      }
       setChatMessages(mockChatMessages);
 
       if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
@@ -499,10 +577,11 @@ export default function App() {
       return;
     }
 
-    const [ridesResult, bookingsResult, profileResult] = await Promise.allSettled([
+    const [ridesResult, bookingsResult, profileResult, rewardsResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
-      apiFetch('/auth/me')
+      apiFetch('/auth/me'),
+      apiFetch('/rewards', {}, { skipAuth: true }),
     ]);
 
     let normalizedRides = [];
@@ -541,6 +620,21 @@ export default function App() {
         bio: activeProfileSettings.bio,
         preferences: buildPreferenceChips(activeProfileSettings),
       }));
+    }
+
+    if (rewardsResult.status === 'fulfilled') {
+      const remoteItems = normalizeRewardItems(rewardsResult.value?.items);
+      setRewards(prev => ({
+        ...prev,
+        balance: Number.isFinite(Number(rewardsResult.value?.balance))
+          ? Number(rewardsResult.value.balance)
+          : prev.balance,
+        status: rewardsResult.value?.status || prev.status || 'Bronze',
+        historyLink: rewardsResult.value?.historyLink || prev.historyLink || 'Vedi Storico',
+        items: remoteItems,
+      }));
+    } else {
+      setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
     }
 
     const firstBooking = normalizedBookings[0];
@@ -710,7 +804,12 @@ export default function App() {
         };
       })
     );
-    setRewards(mockRewards);
+    setRewards({
+      balance: Number(mockRewards?.balance || 0),
+      status: mockRewards?.status || 'Bronze',
+      historyLink: mockRewards?.historyLink || 'Vedi Storico',
+      items: normalizeRewardItems(mockRewards?.items),
+    });
     setChatMessages(mockChatMessages);
     setChatTarget({
       rideId: mockNextTrips[0]?.id || null,
@@ -739,6 +838,8 @@ export default function App() {
     setChatTarget(null);
     setProfileSettings(DEFAULT_PROFILE_SETTINGS);
     setProfileHistory([]);
+    setActiveRewardRedemptions([]);
+    setRewardExpiredNotice(false);
     setUser(fallbackUser);
   }, []);
 
@@ -963,6 +1064,80 @@ export default function App() {
     await storage.setItem(PROFILE_HISTORY_KEY, JSON.stringify(nextHistory));
   }, [profileHistory]);
 
+  const handleRedeemReward = useCallback(async reward => {
+    const pointsRequired = getRewardPoints(reward);
+    const currentBalance = Number(rewards?.balance || 0);
+
+    if (!Number.isFinite(pointsRequired) || pointsRequired > currentBalance) {
+      return;
+    }
+
+    const warningText = 'sei sicuro? il premio è valido solo 3 minuti dal momento del riscatto';
+
+    const confirmed = await (async () => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm(warningText);
+      }
+
+      return new Promise(resolve => {
+        Alert.alert(
+          'Conferma riscatto',
+          warningText,
+          [
+            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Conferma', onPress: () => resolve(true) },
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => resolve(false),
+          }
+        );
+      });
+    })();
+
+    if (!confirmed) {
+      return;
+    }
+
+    setRewards(prev => {
+      const prevBalance = Number(prev?.balance || 0);
+      return {
+        ...prev,
+        balance: Math.max(prevBalance - pointsRequired, 0),
+      };
+    });
+    setActiveRewardRedemptions(prev => [
+      ...prev,
+      {
+        id: `redeem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        rewardId: reward.id,
+        title: reward.title,
+        code: String(Math.floor(Math.random() * 90) + 10),
+        expiresAt: Date.now() + 3 * 60 * 1000,
+      },
+    ]);
+    setRewardExpiredNotice(false);
+  }, [rewards]);
+
+  useEffect(() => {
+    if (!activeRewardRedemptions.length) {
+      return undefined;
+    }
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setActiveRewardRedemptions(prev => {
+        const remaining = prev.filter(item => item.expiresAt > now);
+        if (remaining.length < prev.length) {
+          setRewardExpiredNotice(true);
+        }
+        return remaining;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [activeRewardRedemptions.length]);
+
   const isVerified = true;
 
   const limitedAccess = false;
@@ -1051,7 +1226,14 @@ export default function App() {
           />
         );
       case 'rewards':
-        return <RewardsScreen rewards={rewards} />;
+        return (
+          <RewardsScreen
+            rewards={rewards}
+            onRedeemReward={handleRedeemReward}
+            activeRewardRedemptions={activeRewardRedemptions}
+            rewardExpiredNotice={rewardExpiredNotice}
+          />
+        );
       case 'chat':
         return (
           <ChatScreen
@@ -1078,7 +1260,6 @@ export default function App() {
             onLogout={handleLogout}
             limitedAccess={limitedAccess}
             profileSettings={profileSettings}
-            profileHistory={profileHistory}
             onSaveProfileSettings={handleSaveProfileSettings}
           />
         );
@@ -1398,29 +1579,100 @@ function SearchScreen({
   );
 }
 
-function RewardsScreen({ rewards }) {
+function RewardsScreen({
+  rewards,
+  onRedeemReward,
+  activeRewardRedemptions,
+  rewardExpiredNotice,
+}) {
+  const balance = Number(rewards?.balance || 0);
+  const allRewards = Array.isArray(rewards?.items) ? rewards.items : [];
+  const redeemableRewards = allRewards.filter(item => getRewardPoints(item) <= balance);
+  const nonRedeemableRewards = allRewards.filter(item => getRewardPoints(item) > balance);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    if (!activeRewardRedemptions.length) {
+      return undefined;
+    }
+
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [activeRewardRedemptions.length]);
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
         <Text style={styles.sectionTitle}>Il tuo saldo</Text>
-        <Text style={styles.rewardBalance}>{rewards.balance} pt</Text>
-        <Text style={styles.badge}>Livello {rewards.status}</Text>
-        <Text style={styles.link}>{rewards.historyLink}</Text>
+        <Text style={styles.rewardBalance}>{balance} pt</Text>
+        <Text style={styles.badge}>Livello {rewards?.status || 'Bronze'}</Text>
+        <Text style={styles.link}>{rewards?.historyLink || 'Vedi Storico'}</Text>
       </View>
+      {activeRewardRedemptions.length ? (
+        <View style={[styles.card, styles.activeRewardCard]}>
+          <Text style={styles.sectionTitle}>Premi attivi</Text>
+          {activeRewardRedemptions.map((item, index) => {
+            const remainingMs = Math.max(item.expiresAt - now, 0);
+            const totalSeconds = Math.ceil(remainingMs / 1000);
+            const countdownMinutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+            const countdownSeconds = String(totalSeconds % 60).padStart(2, '0');
+            const countdownLabel = `${countdownMinutes}:${countdownSeconds}`;
+
+            return (
+              <View key={item.id} style={index > 0 ? styles.activeRewardItem : null}>
+                <View style={styles.activeRewardRow}>
+                  <Text style={styles.activeRewardTitle}>{item.title}</Text>
+                  <Text style={styles.activeRewardCode}>Codice: {item.code}</Text>
+                  <Text style={styles.activeRewardCountdown}>{countdownLabel}</Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+      {!activeRewardRedemptions.length && rewardExpiredNotice ? (
+        <View style={styles.card}>
+          <Text style={styles.errorText}>Premio scaduto</Text>
+        </View>
+      ) : null}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Premi Disponibili</Text>
-        {rewards.items.map(item => (
+        <Text style={styles.sectionTitle}>Premi riscattabili</Text>
+        {redeemableRewards.length === 0 ? (
+          <Text style={styles.subtleText}>Nessun premio riscattabile con il saldo attuale.</Text>
+        ) : null}
+        {redeemableRewards.map(item => (
           <View key={item.id} style={styles.rewardCard}>
             <View style={{ flex: 1 }}>
               <Text style={styles.rewardTitle}>{item.title}</Text>
               <Text style={styles.subtleText}>{item.description}</Text>
-              <Text style={styles.badge}>{item.category} · {item.tier}</Text>
             </View>
-            <TouchableOpacity style={styles.ctaButton}>
+            <TouchableOpacity style={styles.ctaButton} onPress={() => onRedeemReward(item)}>
               <Text style={styles.ctaText}>Riscatta ({item.cost})</Text>
             </TouchableOpacity>
           </View>
         ))}
+      </View>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Tutti i premi disponibili</Text>
+        {nonRedeemableRewards.length === 0 ? (
+          <Text style={styles.subtleText}>Nessun altro premio disponibile oltre ai riscattabili.</Text>
+        ) : null}
+        {nonRedeemableRewards.map(item => {
+          return (
+            <View key={`all-${item.id}`} style={styles.rewardCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rewardTitle}>{item.title}</Text>
+                <Text style={styles.subtleText}>{item.description}</Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <TouchableOpacity style={[styles.ctaButton, styles.disabledButton]} disabled>
+                  <Text style={styles.ctaText}>Riscatta ({item.cost})</Text>
+                </TouchableOpacity>
+                <Text style={styles.subtleText}>Punti insufficienti</Text>
+              </View>
+            </View>
+          );
+        })}
       </View>
     </ScrollView>
   );
@@ -1519,7 +1771,6 @@ function ProfileScreen({
   onLogout,
   limitedAccess,
   profileSettings,
-  profileHistory,
   onSaveProfileSettings,
 }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -1547,6 +1798,17 @@ function ProfileScreen({
     setEditSuccess('Profilo aggiornato con successo.');
   };
 
+  const openEditor = () => {
+    setDraft(profileSettings);
+    setEditSuccess('');
+    setIsEditing(true);
+  };
+
+  const closeEditor = () => {
+    setDraft(profileSettings);
+    setIsEditing(false);
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
@@ -1569,17 +1831,15 @@ function ProfileScreen({
           <Text style={styles.sectionTitle}>Bio profilo</Text>
           <TouchableOpacity
             style={[styles.ctaButton, styles.smallButton]}
-            onPress={() => {
-              setEditSuccess('');
-              setIsEditing(prev => !prev);
-            }}
+            onPress={openEditor}
           >
-            <Text style={styles.ctaText}>{isEditing ? 'Chiudi' : 'Modifica profilo'}</Text>
+            <Text style={styles.ctaText}>Modifica profilo</Text>
           </TouchableOpacity>
         </View>
         <Text style={styles.subtleText}>
           {profileSettings.bio?.trim() || 'Nessuna biografia inserita.'}
         </Text>
+        {editSuccess ? <Text style={styles.successText}>{editSuccess}</Text> : null}
       </View>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
@@ -1591,104 +1851,6 @@ function ProfileScreen({
           ))}
         </View>
       </View>
-      {isEditing ? (
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Modifica profilo</Text>
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabelDark}>Biografia</Text>
-            <TextInput
-              value={draft.bio}
-              onChangeText={text => setDraft(prev => ({ ...prev, bio: text }))}
-              placeholder="Scrivi qualcosa su di te..."
-              placeholderTextColor="#6b7280"
-              multiline
-              numberOfLines={4}
-              style={[styles.inputField, styles.bioInput]}
-            />
-          </View>
-
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabelDark}>Generi musicali preferiti</Text>
-            <View style={styles.filterRow}>
-              {MUSIC_GENRE_OPTIONS.map(option => (
-                <TouchableOpacity
-                  key={option}
-                  style={[styles.chip, draft.musicGenres.includes(option) && styles.chipSelected]}
-                  onPress={() => toggleMusicGenre(option)}
-                >
-                  <Text style={[styles.chipText, draft.musicGenres.includes(option) && styles.chipTextSelected]}>
-                    {option}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabelDark}>Stile di viaggio</Text>
-            <View style={styles.inlineInputs}>
-              {TALKATIVENESS_OPTIONS.map(option => (
-                <TouchableOpacity
-                  key={option}
-                  style={[styles.choiceButton, draft.talkativeness === option && styles.choiceButtonActive]}
-                  onPress={() => setDraft(prev => ({ ...prev, talkativeness: option }))}
-                >
-                  <Text style={[styles.choiceButtonText, draft.talkativeness === option && styles.choiceButtonTextActive]}>
-                    {option}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.formGroup}>
-            <Text style={styles.formLabelDark}>Animali in auto</Text>
-            <View style={styles.inlineInputs}>
-              <TouchableOpacity
-                style={[styles.choiceButton, draft.petsAllowed && styles.choiceButtonActive]}
-                onPress={() => setDraft(prev => ({ ...prev, petsAllowed: true }))}
-              >
-                <Text style={[styles.choiceButtonText, draft.petsAllowed && styles.choiceButtonTextActive]}>Ammessi</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.choiceButton, !draft.petsAllowed && styles.choiceButtonActive]}
-                onPress={() => setDraft(prev => ({ ...prev, petsAllowed: false }))}
-              >
-                <Text style={[styles.choiceButtonText, !draft.petsAllowed && styles.choiceButtonTextActive]}>Non ammessi</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={styles.inlineInputs}>
-            <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={() => setDraft(profileSettings)}>
-              <Text style={[styles.ctaText, styles.ctaTextDark]}>Ripristina</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.ctaButton} onPress={handleSave}>
-              <Text style={styles.ctaText}>Salva modifiche</Text>
-            </TouchableOpacity>
-          </View>
-          {editSuccess ? <Text style={styles.successText}>{editSuccess}</Text> : null}
-        </View>
-      ) : null}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>Storico modifiche</Text>
-          <Text style={styles.subtleText}>{profileHistory.length} aggiornamenti</Text>
-        </View>
-        {profileHistory.length === 0 ? (
-          <Text style={styles.subtleText}>Nessuna modifica salvata.</Text>
-        ) : (
-          profileHistory.map(entry => (
-            <View key={entry.id} style={styles.historyItem}>
-              <Text style={styles.summaryLabel}>{formatDate(entry.updatedAt)} {formatTime(entry.updatedAt)}</Text>
-              <Text style={styles.subtleText}>Bio: {(entry.bio || 'Nessuna').slice(0, 80)}</Text>
-              <Text style={styles.subtleText}>
-                Musica: {(entry.musicGenres || []).join(', ')} · {entry.talkativeness} · {entry.petsAllowed ? 'Animali ammessi' : 'No animali'}
-              </Text>
-            </View>
-          ))
-        )}
-      </View>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Impostazioni account</Text>
 
@@ -1698,6 +1860,98 @@ function ProfileScreen({
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
       </View>
+
+      <Modal visible={isEditing} transparent animationType="fade" onRequestClose={closeEditor}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.sectionTitle}>Modifica profilo</Text>
+              <TouchableOpacity style={styles.modalCloseButton} onPress={closeEditor}>
+                <Text style={styles.modalCloseText}>Chiudi</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Biografia</Text>
+                <TextInput
+                  value={draft.bio}
+                  onChangeText={text => setDraft(prev => ({ ...prev, bio: text }))}
+                  placeholder="Scrivi qualcosa su di te..."
+                  placeholderTextColor="#6b7280"
+                  multiline
+                  numberOfLines={4}
+                  style={[styles.inputField, styles.bioInput]}
+                />
+              </View>
+
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Generi musicali preferiti</Text>
+                <View style={styles.filterRow}>
+                  {MUSIC_GENRE_OPTIONS.map(option => (
+                    <TouchableOpacity
+                      key={option}
+                      style={[styles.chip, draft.musicGenres.includes(option) && styles.chipSelected]}
+                      onPress={() => toggleMusicGenre(option)}
+                    >
+                      <Text style={[styles.chipText, draft.musicGenres.includes(option) && styles.chipTextSelected]}>
+                        {option}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Stile di viaggio</Text>
+                <View style={styles.choiceWrap}>
+                  {TALKATIVENESS_OPTIONS.map(option => (
+                    <TouchableOpacity
+                      key={option}
+                      style={[styles.choiceButton, draft.talkativeness === option && styles.choiceButtonActive]}
+                      onPress={() => setDraft(prev => ({ ...prev, talkativeness: option }))}
+                    >
+                      <Text style={[styles.choiceButtonText, draft.talkativeness === option && styles.choiceButtonTextActive]}>
+                        {option}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Animali in auto</Text>
+                <View style={styles.choiceWrap}>
+                  <TouchableOpacity
+                    style={[styles.choiceButton, draft.petsAllowed && styles.choiceButtonActive]}
+                    onPress={() => setDraft(prev => ({ ...prev, petsAllowed: true }))}
+                  >
+                    <Text style={[styles.choiceButtonText, draft.petsAllowed && styles.choiceButtonTextActive]}>Ammessi</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.choiceButton, !draft.petsAllowed && styles.choiceButtonActive]}
+                    onPress={() => setDraft(prev => ({ ...prev, petsAllowed: false }))}
+                  >
+                    <Text style={[styles.choiceButtonText, !draft.petsAllowed && styles.choiceButtonTextActive]}>Non ammessi</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={[styles.ctaButton, styles.ctaSecondary]}
+                onPress={() => setDraft(profileSettings)}
+              >
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>Ripristina</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.ctaButton} onPress={handleSave}>
+                <Text style={styles.ctaText}>Salva modifiche</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -1889,6 +2143,49 @@ const styles = StyleSheet.create({
     borderBottomColor: '#edf2f7',
     gap: 12
   },
+  activeRewardCard: {
+    borderWidth: 2,
+    borderColor: '#ef4444',
+    backgroundColor: '#fff1f2',
+    paddingVertical: 22,
+  },
+  activeRewardItem: {
+    borderTopWidth: 1,
+    borderTopColor: '#fecdd3',
+    paddingTop: 12,
+    marginTop: 10,
+  },
+  activeRewardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  activeRewardTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#991b1b',
+    flexGrow: 1,
+  },
+  activeRewardCode: {
+    backgroundColor: '#fee2e2',
+    color: '#991b1b',
+    fontWeight: '800',
+    fontSize: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  activeRewardCountdown: {
+    backgroundColor: '#fecaca',
+    color: '#7f1d1d',
+    fontWeight: '800',
+    fontSize: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
   rewardTitle: { fontSize: 16, fontWeight: '700', color: '#111827' },
   bookingPill: {
     backgroundColor: '#f9fafb',
@@ -2010,13 +2307,16 @@ const styles = StyleSheet.create({
     fontWeight: '600'
   },
   inlineInputs: { flexDirection: 'row', gap: 10 },
+  preferenceSection: { marginTop: 14 },
+  choiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },
   choiceButton: {
-    flex: 1,
+    minWidth: 130,
     backgroundColor: '#f8fafc',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#dbe2ea',
     paddingVertical: 10,
+    paddingHorizontal: 12,
     alignItems: 'center',
   },
   choiceButtonActive: {
@@ -2042,6 +2342,42 @@ const styles = StyleSheet.create({
   },
   routeMeta: { alignItems: 'flex-end' },
   centered: { justifyContent: 'center', alignItems: 'center' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 760,
+    maxHeight: '90%',
+    backgroundColor: '#fff',
+    borderRadius: 18,
+    padding: 16,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  modalCloseButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: '#f3f4f6',
+  },
+  modalCloseText: { color: '#334155', fontWeight: '700' },
+  modalScroll: { flex: 1 },
+  modalScrollContent: { paddingBottom: 12 },
+  modalFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 12,
+  },
   loginCard: {
     margin: 20,
     backgroundColor: '#fff',
