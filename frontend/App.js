@@ -14,7 +14,14 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
-import { weeklySummary as mockWeeklySummary, rewards as mockRewards } from './src/data/mockData';
+import {
+  user as mockUser,
+  rewards as mockRewards,
+  weeklySummary as mockWeeklySummary,
+  nextTrips as mockNextTrips,
+  rideRequests as mockRideRequests,
+  messages as mockChatMessages,
+} from './src/data/mockData';
 
 const DEFAULT_API_PORT = 4000;
 
@@ -34,6 +41,98 @@ const resolveApiBase = () => {
 };
 
 const API_BASE = resolveApiBase();
+const AUTH_MODE_KEY = 'authMode';
+const PROFILE_SETTINGS_KEY = 'profileSettings';
+const PROFILE_HISTORY_KEY = 'profileHistory';
+
+const MUSIC_GENRE_OPTIONS = ['Rock/Indie', 'Pop', 'Hip-Hop', 'Elettronica', 'Classica', 'Podcast'];
+const TALKATIVENESS_OPTIONS = ['Loquace', 'Tranquillo'];
+
+const DEFAULT_PROFILE_SETTINGS = {
+  bio: '',
+  musicGenres: ['Rock/Indie'],
+  talkativeness: 'Loquace',
+  petsAllowed: true,
+};
+
+const parseJson = value => {
+  if (!value) {
+    return null;
+  }
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return null;
+  }
+};
+
+const normalizeProfileSettings = value => {
+  const source = value || {};
+  const musicGenres = Array.isArray(source.musicGenres)
+    ? source.musicGenres.filter(genre => MUSIC_GENRE_OPTIONS.includes(genre))
+    : [];
+  const talkativeness = TALKATIVENESS_OPTIONS.includes(source.talkativeness)
+    ? source.talkativeness
+    : DEFAULT_PROFILE_SETTINGS.talkativeness;
+
+  return {
+    bio: typeof source.bio === 'string' ? source.bio : DEFAULT_PROFILE_SETTINGS.bio,
+    musicGenres: musicGenres.length ? musicGenres : DEFAULT_PROFILE_SETTINGS.musicGenres,
+    talkativeness,
+    petsAllowed: typeof source.petsAllowed === 'boolean' ? source.petsAllowed : DEFAULT_PROFILE_SETTINGS.petsAllowed,
+  };
+};
+
+const profileSettingsFromLegacyPreferences = preferences => {
+  if (!Array.isArray(preferences) || preferences.length === 0) {
+    return DEFAULT_PROFILE_SETTINGS;
+  }
+
+  const legacy = preferences.join(' | ').toLowerCase();
+  const talkativeness = legacy.includes('chiacchier')
+    ? 'Loquace'
+    : legacy.includes('silenz')
+      ? 'Tranquillo'
+      : DEFAULT_PROFILE_SETTINGS.talkativeness;
+  const petsAllowed = !legacy.includes('no animali') && legacy.includes('animali')
+    ? true
+    : DEFAULT_PROFILE_SETTINGS.petsAllowed;
+
+  const musicPreference = preferences.find(pref => pref.toLowerCase().startsWith('musica:'));
+  const parsedGenres = musicPreference
+    ? musicPreference
+        .split(':')
+        .slice(1)
+        .join(':')
+        .split('/')
+        .map(item => item.trim())
+        .filter(item => MUSIC_GENRE_OPTIONS.includes(item))
+    : [];
+
+  return normalizeProfileSettings({
+    ...DEFAULT_PROFILE_SETTINGS,
+    musicGenres: parsedGenres.length ? parsedGenres : DEFAULT_PROFILE_SETTINGS.musicGenres,
+    talkativeness,
+    petsAllowed,
+  });
+};
+
+const buildPreferenceChips = settings => {
+  const musicLabel = `Musica: ${(settings.musicGenres || []).join(', ') || 'Nessuna preferenza'}`;
+  const talkLabel = settings.talkativeness === 'Loquace' ? 'Chiacchierone' : 'Viaggio tranquillo';
+  const petsLabel = settings.petsAllowed ? 'Animali ammessi' : 'No animali';
+  return [musicLabel, talkLabel, petsLabel];
+};
+
+const hasCustomProfileSettings = settings => {
+  const normalized = normalizeProfileSettings(settings);
+  return (
+    Boolean(normalized.bio?.trim()) ||
+    normalized.musicGenres.join('|') !== DEFAULT_PROFILE_SETTINGS.musicGenres.join('|') ||
+    normalized.talkativeness !== DEFAULT_PROFILE_SETTINGS.talkativeness ||
+    normalized.petsAllowed !== DEFAULT_PROFILE_SETTINGS.petsAllowed
+  );
+};
 
 const fallbackUser = {
   _id: null,
@@ -183,6 +282,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [useMockData, setUseMockData] = useState(false);
   const [user, setUser] = useState(fallbackUser);
   const [rides, setRides] = useState([]);
   const [bookings, setBookings] = useState([]);
@@ -197,6 +297,8 @@ export default function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [profileSettings, setProfileSettings] = useState(DEFAULT_PROFILE_SETTINGS);
+  const [profileHistory, setProfileHistory] = useState([]);
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
   // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
   useEffect(() => {
@@ -255,16 +357,40 @@ export default function App() {
 
   useEffect(() => {
     const restoreToken = async () => {
-      const [savedToken, savedRefreshToken] = await Promise.all([
+      const [
+        savedToken,
+        savedRefreshToken,
+        savedAuthMode,
+        savedProfileSettings,
+        savedProfileHistory,
+      ] = await Promise.all([
         storage.getItem('authToken'),
-        storage.getItem('refreshToken')
+        storage.getItem('refreshToken'),
+        storage.getItem(AUTH_MODE_KEY),
+        storage.getItem(PROFILE_SETTINGS_KEY),
+        storage.getItem(PROFILE_HISTORY_KEY),
       ]);
+
+      const isDemoSession =
+        savedAuthMode === 'demo' ||
+        (savedAuthMode === null && savedToken === 'demo-mock-token');
+
+      if (isDemoSession) {
+        setUseMockData(true);
+      }
+
       if (savedToken) {
         setAuthToken(savedToken);
       }
       if (savedRefreshToken) {
         setRefreshToken(savedRefreshToken);
       }
+      const parsedProfileSettings = normalizeProfileSettings(
+        parseJson(savedProfileSettings) || DEFAULT_PROFILE_SETTINGS
+      );
+      const parsedProfileHistory = parseJson(savedProfileHistory);
+      setProfileSettings(parsedProfileSettings);
+      setProfileHistory(Array.isArray(parsedProfileHistory) ? parsedProfileHistory : []);
       setAuthReady(true);
     };
     restoreToken();
@@ -331,6 +457,48 @@ export default function App() {
     setDataLoading(true);
     setDataError('');
 
+    if (useMockData) {
+      const normalizedRides = mockNextTrips.map(normalizeRide);
+      const effectiveProfileSettings = hasCustomProfileSettings(profileSettings)
+        ? profileSettings
+        : profileSettingsFromLegacyPreferences(mockUser.preferences);
+      const normalizedBookings = mockRideRequests.map((request, index) => {
+        const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
+        const fallbackRide = normalizedRides[index % normalizedRides.length] || normalizedRides[0];
+        return {
+          ...request,
+          id: request.id || `mock-booking-${index + 1}`,
+          rideId: request.rideId || fallbackRide?.id || null,
+          from: request.from || labelFrom || fallbackRide?.from || 'Trento',
+          to: request.to || labelTo || fallbackRide?.to || 'Povo',
+          date: request.date || 'Oggi',
+          time: request.time || '14:00',
+        };
+      });
+
+      setUser(prev => ({
+        ...fallbackUser,
+        ...mockUser,
+        ...prev,
+        bio: effectiveProfileSettings.bio,
+        preferences: buildPreferenceChips(effectiveProfileSettings),
+      }));
+      setRides(normalizedRides);
+      setBookings(normalizedBookings);
+      setRewards(mockRewards);
+      setChatMessages(mockChatMessages);
+
+      if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
+        setChatTarget({
+          rideId: normalizedBookings[0]?.rideId || normalizedRides[0]?.id,
+          bookingId: normalizedBookings[0]?.id || null,
+        });
+      }
+
+      setDataLoading(false);
+      return;
+    }
+
     const [ridesResult, bookingsResult, profileResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
@@ -359,7 +527,20 @@ export default function App() {
     }
 
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
-      setUser(prev => ({ ...fallbackUser, ...prev, ...profileResult.value.user }));
+      const inferredProfileSettings = profileSettingsFromLegacyPreferences(profileResult.value.user.preferences);
+      const activeProfileSettings = hasCustomProfileSettings(profileSettings)
+        ? profileSettings
+        : inferredProfileSettings;
+      if (!hasCustomProfileSettings(profileSettings)) {
+        setProfileSettings(activeProfileSettings);
+      }
+      setUser(prev => ({
+        ...fallbackUser,
+        ...prev,
+        ...profileResult.value.user,
+        bio: activeProfileSettings.bio,
+        preferences: buildPreferenceChips(activeProfileSettings),
+      }));
     }
 
     const firstBooking = normalizedBookings[0];
@@ -370,7 +551,7 @@ export default function App() {
     }
 
     setDataLoading(false);
-  }, [apiFetch, chatTarget]);
+  }, [apiFetch, chatTarget, profileSettings, useMockData]);
 
   useEffect(() => {
     if (authToken) {
@@ -389,6 +570,11 @@ export default function App() {
       return;
     }
 
+    if (useMockData) {
+      setChatMessages(mockChatMessages);
+      return;
+    }
+
     setChatError('');
     setChatLoading(true);
     try {
@@ -400,9 +586,13 @@ export default function App() {
     } finally {
       setChatLoading(false);
     }
-  }, [apiFetch, chatTarget]);
+  }, [apiFetch, chatTarget, useMockData]);
 
   useEffect(() => {
+    if (useMockData) {
+      return undefined;
+    }
+
     if (activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
       return undefined;
     }
@@ -410,21 +600,34 @@ export default function App() {
     fetchChatMessages();
     const interval = setInterval(fetchChatMessages, 10000);
     return () => clearInterval(interval);
-  }, [activeTab, authToken, chatTarget, fetchChatMessages]);
+  }, [activeTab, authToken, chatTarget, fetchChatMessages, useMockData]);
 
   const handleAuthSuccess = async payload => {
     const token = payload?.token || payload?.accessToken;
     if (!token) {
       throw new Error('Token non ricevuto dal server.');
     }
+    setUseMockData(false);
     await storage.setItem('authToken', token);
+    await storage.setItem(AUTH_MODE_KEY, 'live');
     setAuthToken(token);
     if (payload?.refreshToken) {
       await storage.setItem('refreshToken', payload.refreshToken);
       setRefreshToken(payload.refreshToken);
     }
     if (payload?.user) {
-      setUser(prev => ({ ...fallbackUser, ...prev, ...payload.user }));
+      const inferredProfileSettings = profileSettingsFromLegacyPreferences(payload.user.preferences);
+      const activeProfileSettings = hasCustomProfileSettings(profileSettings)
+        ? profileSettings
+        : inferredProfileSettings;
+      setProfileSettings(activeProfileSettings);
+      setUser(prev => ({
+        ...fallbackUser,
+        ...prev,
+        ...payload.user,
+        bio: activeProfileSettings.bio,
+        preferences: buildPreferenceChips(activeProfileSettings),
+      }));
     }
     setLastActiveAt(Date.now());
     setActiveTab('home');
@@ -446,6 +649,7 @@ export default function App() {
   const handleOAuthLogin = async provider => {
     setAuthError('');
     setAuthLoading(true);
+    setUseMockData(false);
     const resolvedProvider = provider === 'unitrento' ? 'unitn' : provider;
 
     try {
@@ -472,16 +676,69 @@ export default function App() {
     }
   };
 
+  const handleDemoLogin = async () => {
+    const demoProfileSettings = profileSettingsFromLegacyPreferences(mockUser.preferences);
+    const activeProfileSettings = hasCustomProfileSettings(profileSettings)
+      ? profileSettings
+      : demoProfileSettings;
+
+    setUseMockData(true);
+    setAuthError('');
+    setAuthToken('demo-mock-token');
+    setRefreshToken(null);
+    setProfileSettings(activeProfileSettings);
+    setUser(prev => ({
+      ...fallbackUser,
+      ...mockUser,
+      ...prev,
+      bio: activeProfileSettings.bio,
+      preferences: buildPreferenceChips(activeProfileSettings),
+    }));
+    setRides(mockNextTrips.map(normalizeRide));
+    setBookings(
+      mockRideRequests.map((request, index) => {
+        const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
+        const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
+        return {
+          ...request,
+          id: request.id || `mock-booking-${index + 1}`,
+          rideId: request.rideId || fallbackRide?.id || null,
+          from: request.from || labelFrom || fallbackRide?.from || 'Trento',
+          to: request.to || labelTo || fallbackRide?.to || 'Povo',
+          date: request.date || 'Oggi',
+          time: request.time || '14:00',
+        };
+      })
+    );
+    setRewards(mockRewards);
+    setChatMessages(mockChatMessages);
+    setChatTarget({
+      rideId: mockNextTrips[0]?.id || null,
+      bookingId: mockRideRequests[0]?.id || null,
+    });
+    await storage.setItem('authToken', 'demo-mock-token');
+    await storage.setItem(AUTH_MODE_KEY, 'demo');
+    await storage.removeItem('refreshToken');
+    setLastActiveAt(Date.now());
+    setActiveTab('home');
+  };
+
   const handleLogout = useCallback(async () => {
     await storage.removeItem('authToken');
     await storage.removeItem('refreshToken');
+    await storage.removeItem(AUTH_MODE_KEY);
+    await storage.removeItem(PROFILE_SETTINGS_KEY);
+    await storage.removeItem(PROFILE_HISTORY_KEY);
     setAuthToken(null);
     setRefreshToken(null);
+    setUseMockData(false);
     setBookings([]);
     setRides([]);
     setRewards({ balance: 0, status: 'Bronze', historyLink: 'Vedi Storico', items: [] });
     setChatMessages([]);
     setChatTarget(null);
+    setProfileSettings(DEFAULT_PROFILE_SETTINGS);
+    setProfileHistory([]);
     setUser(fallbackUser);
   }, []);
 
@@ -512,6 +769,23 @@ export default function App() {
   }, [recordActivity]);
 
   const handleProposeRide = async () => {
+    if (useMockData) {
+      const demoRide = normalizeRide({
+        id: `mock-ride-${Date.now()}`,
+        from: 'Trento Centro',
+        to: 'Povo - Polo Ferrari',
+        time: new Date().toISOString(),
+        duration: '30m',
+        driver: user.name || 'Autista demo',
+        rating: 4.8,
+        seats: 3,
+        price: 2.5,
+      });
+      setRides(prev => [demoRide, ...prev]);
+      setActionMessage('Corsa proposta (modalita demo).');
+      return;
+    }
+
     if (authToken && !isVerified) {
       setActionMessage('Completa la verifica del profilo per proporre una corsa.');
       return;
@@ -535,6 +809,31 @@ export default function App() {
   };
 
   const handleBookRide = async rideId => {
+    if (useMockData) {
+      const ride = rides.find(item => item.id === rideId) || rides[0];
+      if (!ride) {
+        setActionMessage('Nessun viaggio disponibile da prenotare.');
+        return;
+      }
+
+      const entry = {
+        id: `req-demo-${Date.now()}`,
+        label: `${ride.from} → ${ride.to}`,
+        from: ride.from,
+        to: ride.to,
+        date: 'Oggi',
+        time: ride.time || '14:00',
+        pickup: 'Punto di incontro da definire',
+        status: 'In attesa di conferma',
+        driver: ride.driver || 'Autista demo',
+        price: ride.price || '€2.50',
+        rideId: ride.id,
+      };
+      setBookings(prev => [entry, ...prev]);
+      setActionMessage('Richiesta di prenotazione inviata (demo).');
+      return;
+    }
+
     if (authToken && !isVerified) {
       setActionMessage('Completa la verifica del profilo per prenotare un passaggio.');
       return;
@@ -558,6 +857,11 @@ export default function App() {
   };
 
   const handleSubmitRequest = async () => {
+    if (useMockData) {
+      setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
+      return;
+    }
+
     if (authToken && !isVerified) {
       setFormStatus({ loading: false, error: 'Completa la verifica del profilo per inviare richieste.', success: '' });
       return;
@@ -597,6 +901,20 @@ export default function App() {
       return;
     }
 
+    if (useMockData) {
+      setChatMessages(prev => [
+        ...prev,
+        {
+          id: `mock-message-${Date.now()}`,
+          author: user.name || 'Utente demo',
+          message: chatInput.trim(),
+          time: new Date().toISOString(),
+        },
+      ]);
+      setChatInput('');
+      return;
+    }
+
     if (authToken && !isVerified) {
       setChatError('Completa la verifica del profilo per usare la chat.');
       return;
@@ -621,11 +939,39 @@ export default function App() {
     }
   };
 
+  const handleSaveProfileSettings = useCallback(async nextSettings => {
+    const normalized = normalizeProfileSettings(nextSettings);
+    const historyEntry = {
+      id: `profile-${Date.now()}`,
+      updatedAt: new Date().toISOString(),
+      bio: normalized.bio,
+      musicGenres: normalized.musicGenres,
+      talkativeness: normalized.talkativeness,
+      petsAllowed: normalized.petsAllowed,
+    };
+    const nextHistory = [historyEntry, ...profileHistory];
+
+    setProfileSettings(normalized);
+    setProfileHistory(nextHistory);
+    setUser(prev => ({
+      ...prev,
+      bio: normalized.bio,
+      preferences: buildPreferenceChips(normalized),
+    }));
+
+    await storage.setItem(PROFILE_SETTINGS_KEY, JSON.stringify(normalized));
+    await storage.setItem(PROFILE_HISTORY_KEY, JSON.stringify(nextHistory));
+  }, [profileHistory]);
+
   const isVerified = true;
 
   const limitedAccess = false;
 
   const weeklySummary = useMemo(() => {
+    if (useMockData) {
+      return mockWeeklySummary;
+    }
+
     const confirmedTrips = bookings.filter(booking => (booking.status || '').toLowerCase() === 'confirmed').length;
     return [
       {
@@ -641,7 +987,7 @@ export default function App() {
         trend: 'aggiornate da /rides'
       }
     ];
-  }, [bookings, rides]);
+  }, [bookings, rides, useMockData]);
 
   const activeChatRide = useMemo(
     () => rides.find(ride => ride.id === chatTarget?.rideId),
@@ -652,6 +998,12 @@ export default function App() {
     () => bookings.find(booking => booking.id === chatTarget?.bookingId),
     [bookings, chatTarget]
   );
+
+  const profileUser = useMemo(() => ({
+    ...user,
+    bio: profileSettings.bio,
+    preferences: buildPreferenceChips(profileSettings),
+  }), [profileSettings, user]);
 
   if (!authReady) {
     return (
@@ -666,6 +1018,7 @@ export default function App() {
     return (
       <AuthScreen
         onOAuthLogin={handleOAuthLogin}
+        onDemoLogin={handleDemoLogin}
         loading={authLoading}
         error={authError}
       />
@@ -721,9 +1074,12 @@ export default function App() {
       case 'profile':
         return (
           <ProfileScreen
-            user={user}
+            user={profileUser}
             onLogout={handleLogout}
             limitedAccess={limitedAccess}
+            profileSettings={profileSettings}
+            profileHistory={profileHistory}
+            onSaveProfileSettings={handleSaveProfileSettings}
           />
         );
       default:
@@ -1162,7 +1518,35 @@ function ProfileScreen({
   user,
   onLogout,
   limitedAccess,
+  profileSettings,
+  profileHistory,
+  onSaveProfileSettings,
 }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(profileSettings);
+  const [editSuccess, setEditSuccess] = useState('');
+
+  useEffect(() => {
+    if (!isEditing) {
+      setDraft(profileSettings);
+    }
+  }, [isEditing, profileSettings]);
+
+  const toggleMusicGenre = genre => {
+    setDraft(prev => {
+      const genres = prev.musicGenres.includes(genre)
+        ? prev.musicGenres.filter(item => item !== genre)
+        : [...prev.musicGenres, genre];
+      return { ...prev, musicGenres: genres.length ? genres : [genre] };
+    });
+  };
+
+  const handleSave = async () => {
+    await onSaveProfileSettings(draft);
+    setIsEditing(false);
+    setEditSuccess('Profilo aggiornato con successo.');
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
@@ -1181,6 +1565,23 @@ function ProfileScreen({
         <VerificationBanner />
       ) : null}
       <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>Bio profilo</Text>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.smallButton]}
+            onPress={() => {
+              setEditSuccess('');
+              setIsEditing(prev => !prev);
+            }}
+          >
+            <Text style={styles.ctaText}>{isEditing ? 'Chiudi' : 'Modifica profilo'}</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.subtleText}>
+          {profileSettings.bio?.trim() || 'Nessuna biografia inserita.'}
+        </Text>
+      </View>
+      <View style={styles.card}>
         <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
         <View style={styles.filterRow}>
           {user.preferences.map(pref => (
@@ -1189,6 +1590,104 @@ function ProfileScreen({
             </View>
           ))}
         </View>
+      </View>
+      {isEditing ? (
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Modifica profilo</Text>
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabelDark}>Biografia</Text>
+            <TextInput
+              value={draft.bio}
+              onChangeText={text => setDraft(prev => ({ ...prev, bio: text }))}
+              placeholder="Scrivi qualcosa su di te..."
+              placeholderTextColor="#6b7280"
+              multiline
+              numberOfLines={4}
+              style={[styles.inputField, styles.bioInput]}
+            />
+          </View>
+
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabelDark}>Generi musicali preferiti</Text>
+            <View style={styles.filterRow}>
+              {MUSIC_GENRE_OPTIONS.map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.chip, draft.musicGenres.includes(option) && styles.chipSelected]}
+                  onPress={() => toggleMusicGenre(option)}
+                >
+                  <Text style={[styles.chipText, draft.musicGenres.includes(option) && styles.chipTextSelected]}>
+                    {option}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabelDark}>Stile di viaggio</Text>
+            <View style={styles.inlineInputs}>
+              {TALKATIVENESS_OPTIONS.map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.choiceButton, draft.talkativeness === option && styles.choiceButtonActive]}
+                  onPress={() => setDraft(prev => ({ ...prev, talkativeness: option }))}
+                >
+                  <Text style={[styles.choiceButtonText, draft.talkativeness === option && styles.choiceButtonTextActive]}>
+                    {option}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabelDark}>Animali in auto</Text>
+            <View style={styles.inlineInputs}>
+              <TouchableOpacity
+                style={[styles.choiceButton, draft.petsAllowed && styles.choiceButtonActive]}
+                onPress={() => setDraft(prev => ({ ...prev, petsAllowed: true }))}
+              >
+                <Text style={[styles.choiceButtonText, draft.petsAllowed && styles.choiceButtonTextActive]}>Ammessi</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.choiceButton, !draft.petsAllowed && styles.choiceButtonActive]}
+                onPress={() => setDraft(prev => ({ ...prev, petsAllowed: false }))}
+              >
+                <Text style={[styles.choiceButtonText, !draft.petsAllowed && styles.choiceButtonTextActive]}>Non ammessi</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.inlineInputs}>
+            <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={() => setDraft(profileSettings)}>
+              <Text style={[styles.ctaText, styles.ctaTextDark]}>Ripristina</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.ctaButton} onPress={handleSave}>
+              <Text style={styles.ctaText}>Salva modifiche</Text>
+            </TouchableOpacity>
+          </View>
+          {editSuccess ? <Text style={styles.successText}>{editSuccess}</Text> : null}
+        </View>
+      ) : null}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>Storico modifiche</Text>
+          <Text style={styles.subtleText}>{profileHistory.length} aggiornamenti</Text>
+        </View>
+        {profileHistory.length === 0 ? (
+          <Text style={styles.subtleText}>Nessuna modifica salvata.</Text>
+        ) : (
+          profileHistory.map(entry => (
+            <View key={entry.id} style={styles.historyItem}>
+              <Text style={styles.summaryLabel}>{formatDate(entry.updatedAt)} {formatTime(entry.updatedAt)}</Text>
+              <Text style={styles.subtleText}>Bio: {(entry.bio || 'Nessuna').slice(0, 80)}</Text>
+              <Text style={styles.subtleText}>
+                Musica: {(entry.musicGenres || []).join(', ')} · {entry.talkativeness} · {entry.petsAllowed ? 'Animali ammessi' : 'No animali'}
+              </Text>
+            </View>
+          ))
+        )}
       </View>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Impostazioni account</Text>
@@ -1212,7 +1711,7 @@ function Stat({ label, value }) {
   );
 }
 
-function AuthScreen({ onOAuthLogin, loading, error }) {
+function AuthScreen({ onOAuthLogin, onDemoLogin, loading, error }) {
   return (
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
@@ -1237,6 +1736,14 @@ function AuthScreen({ onOAuthLogin, loading, error }) {
             <Text style={styles.socialText}>UniTrento</Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={[styles.socialButton, styles.demoButton]}
+          onPress={onDemoLogin}
+          disabled={loading}
+        >
+          <Text style={styles.socialIcon}>🧪</Text>
+          <Text style={styles.socialText}>Prova app in demo (mock)</Text>
+        </TouchableOpacity>
         <Text style={styles.helperText}>Verrai reindirizzato al provider scelto per completare l'accesso.</Text>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
       </View>
@@ -1367,6 +1874,12 @@ const styles = StyleSheet.create({
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: '#e5e7eb', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { color: '#111827', fontWeight: '600' },
+  chipSelected: {
+    backgroundColor: '#dcfce7',
+    borderWidth: 1,
+    borderColor: '#16a34a',
+  },
+  chipTextSelected: { color: '#166534' },
   rewardBalance: { fontSize: 36, fontWeight: '800', color: '#fff', marginBottom: 8 },
   rewardCard: {
     flexDirection: 'row',
@@ -1482,6 +1995,10 @@ const styles = StyleSheet.create({
   formGroup: { marginTop: 10 },
   formLabel: { color: '#e5f5ec', fontWeight: '700', marginBottom: 4 },
   formLabelDark: { color: '#0f172a', fontWeight: '700', marginBottom: 4 },
+  bioInput: {
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
   inputField: {
     backgroundColor: '#f7f9fb',
     borderRadius: 12,
@@ -1493,6 +2010,27 @@ const styles = StyleSheet.create({
     fontWeight: '600'
   },
   inlineInputs: { flexDirection: 'row', gap: 10 },
+  choiceButton: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  choiceButtonActive: {
+    backgroundColor: '#dcfce7',
+    borderColor: '#16a34a',
+  },
+  choiceButtonText: { color: '#0f172a', fontWeight: '700' },
+  choiceButtonTextActive: { color: '#166534' },
+  historyItem: {
+    borderTopWidth: 1,
+    borderTopColor: '#e5e7eb',
+    paddingTop: 10,
+    marginTop: 8,
+  },
   quickRoute: {
     backgroundColor: '#f8fafc',
     borderRadius: 12,
