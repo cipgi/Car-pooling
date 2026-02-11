@@ -140,56 +140,101 @@ router.get(
   })
 );
 
-router.post(
-  '/:rideId/book',
-  authenticate,
-  requireIdentityVerified,
-  requireRole('passenger'),
-  validate(bookingSchema),
-  asyncHandler(async (req, res) => {
-    const ride = await Ride.findById(req.params.rideId);
+// POST /rides/:id/book - Prenota un passaggio (COMPATIBILE CON IL TUO NUOVO SCHEMA)
+router.post('/:id/book', authenticate, asyncHandler(async (req, res) => {
+  const rideId = req.params.id;
+  const userId = req.user._id;
+  const seatsRequested = req.body.seats || 1;
 
-    if (!ride) {
-      return res.status(404).json({ message: 'Corsa non trovata' });
-    }
+  // 1. Recuperiamo la corsa per copiare i dati
+  const ride = await Ride.findById(rideId);
+  if (!ride) {
+    res.status(404);
+    throw new Error('Corsa non trovata');
+  }
 
-    if (ride.status !== 'scheduled') {
-      return res.status(400).json({ message: 'La corsa non è disponibile per prenotazioni' });
-    }
+  // 2. Controlli di sicurezza standard
+  if (ride.driverId.toString() === userId.toString()) {
+    res.status(400);
+    throw new Error('Non puoi prenotare il tuo stesso viaggio!');
+  }
+  if (ride.seats < seatsRequested) {
+    res.status(400);
+    throw new Error('Non ci sono abbastanza posti disponibili.');
+  }
 
-    if (ride.driverId.toString() === req.user._id.toString()) {
-      return res.status(400).json({ message: 'Il conducente non può prenotare la propria corsa' });
-    }
+  // 3. Controlliamo se esiste già una prenotazione
+  // Nota: usiamo 'ride' invece di 'rideId' perché nel tuo schema il campo si chiama 'ride'
+  const existingBooking = await Booking.findOne({ ride: rideId, passengerId: userId });
+  if (existingBooking) {
+    res.status(400);
+    throw new Error('Hai già prenotato questo viaggio.');
+  }
 
-    const existingBooking = await Booking.findOne({
-      ride: ride._id,
-      passengerId: req.user._id,
-      status: { $ne: 'cancelled' },
-    });
+  // 4. CREAZIONE PRENOTAZIONE (Qui sta la modifica importante!)
+  // Dobbiamo copiare i dati dalla 'ride' trovata al nuovo 'booking'
+  const booking = await Booking.create({
+    ride: rideId,            // Riferimento alla corsa
+    passengerId: userId,     // Chi prenota (dal token)
+    driverId: ride.driverId, // <--- COPIATO DALLA CORSA
+    
+    // --- SNAPSHOT DEI DATI (Richiesti dal tuo schema) ---
+    from: ride.from,         // <--- COPIATO
+    to: ride.to,             // <--- COPIATO
+    time: ride.time,         // <--- COPIATO
+    price: ride.price,       // <--- COPIATO
+    
+    seats: seatsRequested,
+    status: 'confirmed'      // O 'pending' se vuoi approvazione manuale
+  });
 
-    if (existingBooking) {
-      return res.status(409).json({ message: 'Prenotazione già esistente per questa corsa' });
-    }
+  // 5. Aggiorna i posti nella Corsa
+  ride.seats = ride.seats - seatsRequested;
+  // Se usi l'array passengers dentro Ride, aggiungilo qui, altrimenti basta scalare i posti
+  await ride.save();
 
-    if (req.body.seats > ride.availableSeats()) {
-      return res.status(400).json({ message: 'Posti insufficienti' });
-    }
+  res.status(201).json({ message: 'Prenotazione confermata!', booking });
+}));
 
-    const booking = await Booking.create({
-      ride: ride._id,
-      passengerId: req.user._id,
-      driverId: ride.driverId,
-      from: ride.from,
-      to: ride.to,
-      time: ride.time,
-      seats: req.body.seats,
-      price: ride.price * req.body.seats,
-      status: 'pending',
-    });
+// GET /rides - Ottieni tutte le corse (filtrate per data futura)
+router.get('/', authenticate, asyncHandler(async (req, res) => {
+  const { from, to, date } = req.query;
+  
+  let query = { 
+    status: 'scheduled',
+    // Mostriamo solo corse future (o di oggi)
+    time: { $gte: new Date(new Date().setHours(0,0,0,0)) } 
+  };
 
-    return res.status(201).json(booking);
-  })
-);
+  if (from) query.from = new RegExp(from, 'i');
+  if (to) query.to = new RegExp(to, 'i');
+  if (date) {
+    const searchDate = new Date(date);
+    const nextDay = new Date(searchDate);
+    nextDay.setDate(searchDate.getDate() + 1);
+    query.time = { $gte: searchDate, $lt: nextDay };
+  }
+
+  // 1. Cerchiamo le corse
+  // 2. .populate('driverId', 'name') -> MAGIA: Sostituisce l'ID con l'oggetto { _id, name }
+  const rides = await Ride.find(query)
+    .populate('driverId', 'name') 
+    .sort({ time: 1 });
+
+  // 3. Sistemiamo i dati per il frontend
+  const formattedRides = rides.map(ride => {
+    // Se ride.driver (stringa statica) è vuota, usiamo il nome preso dal populate
+    const driverName = ride.driverId ? ride.driverId.name : (ride.driver || 'Autista sconosciuto');
+    
+    return {
+      ...ride.toObject(),
+      driver: driverName, // Ora il frontend riceverà sempre un nome
+      driverId: ride.driverId?._id || ride.driverId // Assicuriamoci che l'ID rimanga
+    };
+  });
+
+  res.json({ rides: formattedRides });
+}));
 
 router.get(
   '/:rideId/messages',

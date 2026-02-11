@@ -142,6 +142,9 @@ const normalizeRide = ride => {
   // Gestione Data sicura
   const dateObj = new Date(ride.time);
   const isValidDate = !Number.isNaN(dateObj.getTime());
+  const driverName = (typeof ride.driver === 'object' && ride.driver !== null) 
+      ? ride.driver.name 
+      : (ride.driver || 'Autista');
   
   return {
     id: ride._id || ride.id,
@@ -151,7 +154,7 @@ const normalizeRide = ride => {
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
     rawDate: isValidDate ? dateObj : new Date(0), // <--- FONDAMENTALE PER L'ORDINAMENTO
     duration: ride.duration,
-    driver: ride.driver || 'Autista',
+    driver: driverName,
     driverId: ride.driverId,
     rating: ride.rating,
     seatsLeft,
