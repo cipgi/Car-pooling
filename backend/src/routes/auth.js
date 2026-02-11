@@ -12,6 +12,7 @@ import {
 } from '../config.js';
 import Session from '../models/Session.js';
 import User from '../models/User.js';
+import RewardTransaction from '../models/RewardTransaction.js';
 import { authenticate } from '../middleware/auth.js';
 import {
   createAccessToken,
@@ -21,6 +22,10 @@ import {
   refreshExpirationDate,
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import {
+  sendProfileThanksEmail,
+  sendWelcomeEmail,
+} from '../services/notifications.js';
 
 const router = express.Router();
 
@@ -146,11 +151,44 @@ router.get(
     }
 
     let user;
+    let isNewUser = false;
 
     try {
-      user = await resolveUserFromProfile(provider, profile, role);
+      const result = await resolveUserFromProfile(provider, profile, role);
+      user = result.user;
+      isNewUser = result.isNewUser;
     } catch (error) {
-      if (error.message === 'provider_id_mancante') {
+      if (error?.code === 11000) {
+        console.warn('Duplicate key during OAuth user resolution', {
+          provider,
+          keyPattern: error?.keyPattern,
+          keyValue: error?.keyValue,
+        });
+
+        const duplicateProviderId = profile.sub || profile.providerId;
+        const duplicateEmail =
+          typeof profile.email === 'string' ? profile.email.toLowerCase() : null;
+
+        const duplicateSelectors = [];
+        if (provider && duplicateProviderId) {
+          duplicateSelectors.push({ provider, providerId: duplicateProviderId });
+        }
+        if (duplicateEmail) {
+          duplicateSelectors.push({ email: duplicateEmail });
+        }
+
+        if (duplicateSelectors.length > 0) {
+          const recoveredUser = await User.findOne({ $or: duplicateSelectors });
+          if (recoveredUser) {
+            user = recoveredUser;
+            isNewUser = false;
+          } else {
+            return res.status(409).json({ message: 'Account già registrato, riprova il login' });
+          }
+        } else {
+          return res.status(409).json({ message: 'Account già registrato, riprova il login' });
+        }
+      } else if (error.message === 'provider_id_mancante') {
         return res.status(400).json({ message: 'Provider ID mancante' });
       }
       if (error.message === 'email_mancante') {
@@ -169,6 +207,16 @@ router.get(
       }
       throw error;
     }
+
+    if (isNewUser) {
+      void sendWelcomeEmail({ to: user.email, name: user.name }).catch((error) => {
+        console.error('Invio mail di benvenuto fallito', {
+          userId: user._id.toString(),
+          error: error.message,
+        });
+      });
+    }
+
     const tokens = await issueTokens(user._id);
 
     if (callbackRedirectUri) {
@@ -322,6 +370,14 @@ async function resolveUserFromProfile(provider, profile, role) {
     throw new Error('email_mancante');
   }
 
+  const profileEmail = typeof profile.email === 'string' ? profile.email.trim() : '';
+  const fallbackEmail = typeof user?.email === 'string' ? user.email.trim() : '';
+  const effectiveEmail = profileEmail || fallbackEmail;
+
+  if (!effectiveEmail) {
+    throw new Error('email_mancante');
+  }
+
   const providerEmailVerified = profile.email_verified;
   const isVerifiedEmail =
     providerEmailVerified === true || providerEmailVerified === 'true';
@@ -330,7 +386,7 @@ async function resolveUserFromProfile(provider, profile, role) {
   }
 
   const allowedDomains = ['@unitn.it', '@studenti.unitn.it'];
-  const normalizedEmail = profile.email.toLowerCase();
+  const normalizedEmail = effectiveEmail.toLowerCase();
   const allowedDomain = allowedDomains.some((domain) =>
     normalizedEmail.endsWith(domain)
   );
@@ -351,19 +407,28 @@ async function resolveUserFromProfile(provider, profile, role) {
     : null;
 
   if (!user) {
-    user = await User.create({
-      email: profile.email,
+    const createPayload = {
+      email: effectiveEmail.toLowerCase(),
       password: `oauth-${provider}-${Date.now()}`,
       name: profile.name,
       role,
       provider,
       providerId,
-      universityId,
-      unitnId,
-      eduPersonPrincipalName,
       emailVerifiedAt: new Date(),
-    });
-    return user;
+    };
+
+    if (universityId) {
+      createPayload.universityId = universityId;
+    }
+    if (unitnId) {
+      createPayload.unitnId = unitnId;
+    }
+    if (eduPersonPrincipalName) {
+      createPayload.eduPersonPrincipalName = eduPersonPrincipalName;
+    }
+
+    user = await User.create(createPayload);
+    return { user, isNewUser: true };
   }
 
   if (user.provider === 'local' || !user.provider) {
@@ -401,7 +466,7 @@ async function resolveUserFromProfile(provider, profile, role) {
   }
 
   await user.save();
-  return user;
+  return { user, isNewUser: false };
 }
 
 router.post(
@@ -468,6 +533,45 @@ router.get('/me', authenticate, (req, res) => {
   const user = req.user.toJSON();
   return res.json({ user, verification: user.verification, gdpr: user.gdpr });
 });
+
+router.post(
+  '/thanks-email',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const recipient = req.user?.email;
+
+    if (!recipient) {
+      return res.status(400).json({ message: 'Email utente non disponibile' });
+    }
+
+    await sendProfileThanksEmail({ to: recipient });
+    return res.status(200).json({ message: 'Email inviata con successo' });
+  })
+);
+
+router.delete(
+  '/account',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const userId = req.user?._id;
+
+    if (!userId) {
+      return res.status(400).json({ message: 'Utente non valido' });
+    }
+
+    const [{ deletedCount }] = await Promise.all([
+      User.deleteOne({ _id: userId }),
+      Session.deleteMany({ user: userId }),
+      RewardTransaction.deleteMany({ user: userId }),
+    ]);
+
+    if (!deletedCount) {
+      return res.status(404).json({ message: 'Utente non trovato' });
+    }
+
+    return res.status(200).json({ message: 'Account eliminato con successo' });
+  })
+);
 
 router.post(
   '/logout',

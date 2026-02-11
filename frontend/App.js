@@ -59,12 +59,134 @@ const MUSIC_GENRE_OPTIONS = [
   'Nessuna musica'
 ];
 const TALKATIVENESS_OPTIONS = ['Socievole', 'Tranquillo'];
+const COURSE_TYPE_OPTIONS = [
+  { value: 'laurea_triennale', label: 'Laurea triennale' },
+  { value: 'laurea_magistrale', label: 'Laurea magistrale' },
+  { value: 'dottorato', label: 'Dottorato' },
+  { value: 'master', label: 'Master' },
+];
+const COURSE_TYPE_VALUES = COURSE_TYPE_OPTIONS.map(option => option.value);
+const COURSE_OPTIONS_BY_TYPE = {
+  laurea_triennale: [
+    'Amministrazione aziendale e diritto',
+    'Beni culturali',
+    'Comparative, European and International Legal Studies',
+    'Economia e management',
+    'Educazione professionale (abilitante alla professione sanitaria di Educatore professionale)',
+    'Filosofia',
+    'Fisica',
+    'Gestione aziendale',
+    'Giurisprudenza',
+    'Informatica',
+    'Ingegneria civile',
+    'Ingegneria dei sistemi medicali per la persona',
+    'Ingegneria Edile | Architettura',
+    'Ingegneria industriale',
+    'Ingegneria informatica, delle comunicazioni ed elettronica',
+    "Ingegneria per l'ambiente e il territorio",
+    'Interfacce e Tecnologie della Comunicazione',
+    'Lettere e Storia',
+    'Lingue moderne',
+    'Matematica',
+    'Medicina e Chirurgia',
+    'Scienze e Tecniche di Psicologia Cognitiva',
+    'Scienze e tecnologie biomolecolari',
+    'Scienze Motorie, Sport e Benessere',
+    'Servizio sociale',
+    'Sociologia',
+    'Studi internazionali',
+    "Tecniche della prevenzione nell'ambiente e nei luoghi di lavoro",
+    'Tecniche di laboratorio biomedico',
+    'Tecniche di radiologia medica, per immagini e radioterapia',
+    'Viticoltura ed enologia',
+  ],
+  laurea_magistrale: [
+    'Agrifood Innovation Management',
+    'Artificial Intelligence Systems',
+    'Behavioural and Applied Economics',
+    'Bioengineering for Personalized Medicine',
+    "Bioingegneria per l'Innovazione in Medicina",
+    'Cellular and Molecular Biotechnology',
+    'Cognitive Science',
+    'Computer Science',
+    'Culture e beni musicali',
+    'Data Science',
+    "Economia e legislazione d'impresa",
+    'Environmental meteorology and climate physics',
+    'European and International Studies',
+    'Filologia e critica letteraria',
+    'Filosofia e linguaggi della modernità',
+    'Finanza',
+    'Global Affairs: Geopolitics and Sustainability',
+    'Global Law Making',
+    'Human-Computer Interaction',
+    'Information Engineering',
+    'Ingegneria civile',
+    'Ingegneria energetica',
+    "Ingegneria per l'ambiente e il territorio",
+    'Innovation Management',
+    'International Management',
+    'International Security Studies',
+    'Letterature euroamericane, traduzione e critica letteraria',
+    'Lingue moderne nel turismo e nella cooperazione internazionale',
+    'Management',
+    'Management - EMBS',
+    'Management and Industrial Systems Engineering',
+    'Management della sostenibilità e del turismo',
+    'Materials Engineering',
+    'Mathematics',
+    'Mechatronics Engineering',
+    'Metodologia, organizzazione e valutazione dei servizi sociali',
+    'Organizzazione, società e tecnologia',
+    'Physics',
+    'Psicologia',
+    'Quantitative and Computational Biology',
+    'Quaternario, preistoria e archeologia',
+    'Scienze dello sport e della prestazione fisica',
+    'Scienze storiche',
+    'Security, Intelligence and Strategic Studies',
+    'Sociology and Social Research',
+    "Storia dell'arte e studi museali",
+  ],
+  dottorato: [
+    'Cognitive and Brain Sciences',
+    "Culture d'Europa. Ambiente, spazi, storie, arti, idee",
+    'Economia e Finanza',
+    'Fisica',
+    'Forme del testo e dello scambio culturale',
+    'Ingegneria civile, ambientale e meccanica',
+    "Ingegneria e Scienza dell'Informazione",
+    'Innovazione Industriale',
+    'Matematica',
+    'Materiali, meccatronica e ingegneria dei sistemi',
+    'Psicologia e Scienze Cognitive',
+    'Scienze Agroalimentari e Ambientali',
+    'Scienze Biomolecolari',
+    'Sociologia e Ricerca Sociale',
+    'Dottorato di interesse Nazionale in Space Science and Technology - SST',
+    'Studi giuridici comparati ed europei',
+    'Studi internazionali',
+    'Sustainability: Economics, Environment, Management and Society',
+  ],
+  master: [
+    'Communication of Science and Innovation - SCICOMM',
+    'Diritto e Politiche delle Migrazioni (DIRPOM)',
+    'Disturbi del neurosviluppo e neurodivergenze',
+    'Executive Master of Business Administration - EMBA',
+    'Gestione di imprese sociali (G.I.S.)',
+    'Multifunctional, Metamaterials and Metastructures - M3',
+    'Previsione Sociale',
+    'Specializzazione in metodi e pratiche di rafforzamento dei percorsi di presa in carico e accompagnamento sociale',
+  ],
+};
 
 const DEFAULT_PROFILE_SETTINGS = {
   bio: '',
   musicGenres: ['Rock/Indie'],
   talkativeness: 'Socievole',
   petsAllowed: true,
+  studyPathType: '',
+  studyCourseName: '',
 };
 
 const parseJson = value => {
@@ -87,12 +209,22 @@ const normalizeProfileSettings = value => {
   const talkativeness = TALKATIVENESS_OPTIONS.includes(normalizedTalkativeness)
     ? normalizedTalkativeness
     : DEFAULT_PROFILE_SETTINGS.talkativeness;
+  const studyPathType = COURSE_TYPE_VALUES.includes(source.studyPathType)
+    ? source.studyPathType
+    : DEFAULT_PROFILE_SETTINGS.studyPathType;
+  const availableCourses = COURSE_OPTIONS_BY_TYPE[studyPathType] || [];
+  const studyCourseName = typeof source.studyCourseName === 'string' &&
+    availableCourses.includes(source.studyCourseName)
+    ? source.studyCourseName
+    : DEFAULT_PROFILE_SETTINGS.studyCourseName;
 
   return {
     bio: typeof source.bio === 'string' ? source.bio : DEFAULT_PROFILE_SETTINGS.bio,
     musicGenres: musicGenres.length ? musicGenres : DEFAULT_PROFILE_SETTINGS.musicGenres,
     talkativeness,
     petsAllowed: typeof source.petsAllowed === 'boolean' ? source.petsAllowed : DEFAULT_PROFILE_SETTINGS.petsAllowed,
+    studyPathType,
+    studyCourseName,
   };
 };
 
@@ -143,7 +275,8 @@ const hasCustomProfileSettings = settings => {
     Boolean(normalized.bio?.trim()) ||
     normalized.musicGenres.join('|') !== DEFAULT_PROFILE_SETTINGS.musicGenres.join('|') ||
     normalized.talkativeness !== DEFAULT_PROFILE_SETTINGS.talkativeness ||
-    normalized.petsAllowed !== DEFAULT_PROFILE_SETTINGS.petsAllowed
+    normalized.petsAllowed !== DEFAULT_PROFILE_SETTINGS.petsAllowed ||
+    Boolean(normalized.studyCourseName)
   );
 };
 
@@ -220,7 +353,11 @@ const tabs = [
   { id: 'chat', label: 'Chat', icon: '💬' },
   { id: 'profile', label: 'Profilo', icon: '👤' }
 ];
-const menuItems = [{ id: 'report', label: 'Report', icon: '🚩' }];
+const menuItems = [
+  { id: 'report', label: 'Report', icon: '🚩' },
+  { id: 'rewards-history', label: 'Storico rewards', icon: '📜' },
+  { id: 'delete-account', label: 'Elimina account', icon: '🗑️' },
+];
 const REPORT_TYPE_OPTIONS = [
   { value: 'report bug', label: 'Report bug' },
   { value: 'report profilo', label: 'Report profilo' },
@@ -233,6 +370,12 @@ const DEFAULT_REPORT_FORM = {
   subject: '',
   description: '',
 };
+
+const DEFAULT_TIER_LEVELS = [
+  { key: 'bronze', name: 'Bronzo', threshold: 700, bonusPoints: 50 },
+  { key: 'silver', name: 'Argento', threshold: 2000, bonusPoints: 200 },
+  { key: 'gold', name: 'Oro', threshold: 4500, bonusPoints: 500 },
+];
 const buildDemoTicketCode = () => `TKT-DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
 
 const getReportStatusProps = status => {
@@ -410,24 +553,143 @@ const normalizeRewardItems = items => {
   return items.map((item, index) => normalizeRewardItem(item, index));
 };
 
+const normalizeRewardHistoryItem = (item, index = 0) => {
+  const user = item?.user || {};
+  const reward = item?.reward || {};
+  const pointsSpent = Number(item?.pointsSpent || 0);
+  const balanceAfter = Number(item?.balanceAfter || 0);
+
+  return {
+    id: item?._id || item?.id || `reward-history-${index + 1}`,
+    transactionId: item?.transactionId || `RTX-${index + 1}`,
+    userName: user?.name || item?.userName || 'Utente',
+    userEmail: user?.email || item?.userEmail || 'Email non disponibile',
+    rewardName: reward?.name || item?.rewardName || 'Premio',
+    pointsSpent: Number.isFinite(pointsSpent) ? pointsSpent : 0,
+    balanceAfter: Number.isFinite(balanceAfter) ? balanceAfter : 0,
+    createdAt: item?.createdAt || new Date().toISOString(),
+  };
+};
+
+const normalizeRewardHistoryItems = items => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.map((item, index) => normalizeRewardHistoryItem(item, index));
+};
+
+const deriveTierProgress = source => {
+  const totalAccumulatedPoints = Number(source?.totalAccumulatedPoints || 0);
+  const safeTotal = Number.isFinite(totalAccumulatedPoints) && totalAccumulatedPoints > 0
+    ? totalAccumulatedPoints
+    : 0;
+  const sourceTiers = Array.isArray(source?.tiers) && source.tiers.length
+    ? source.tiers
+    : DEFAULT_TIER_LEVELS;
+  const tiers = sourceTiers.map(raw => {
+    const threshold = Number(raw?.threshold || 0);
+    const safeThreshold = Number.isFinite(threshold) && threshold > 0 ? threshold : 0;
+    const achieved = typeof raw?.achieved === 'boolean' ? raw.achieved : safeTotal >= safeThreshold;
+    const claimed = Boolean(raw?.claimed);
+    const claimable = typeof raw?.claimable === 'boolean' ? raw.claimable : (achieved && !claimed);
+
+    return {
+      key: raw?.key || `tier-${safeThreshold}`,
+      name: raw?.name || 'Tier',
+      threshold: safeThreshold,
+      bonusPoints: Number(raw?.bonusPoints || 0),
+      achieved,
+      claimed,
+      claimable,
+      remainingPoints: Number.isFinite(Number(raw?.remainingPoints))
+        ? Number(raw.remainingPoints)
+        : Math.max(safeThreshold - safeTotal, 0),
+    };
+  });
+
+  const sortedTiers = [...tiers].sort((a, b) => a.threshold - b.threshold);
+  const currentTier = source?.currentTier
+    || [...sortedTiers].reverse().find(tier => tier.achieved)?.name
+    || 'Base';
+  const currentTierKey = source?.currentTierKey
+    || [...sortedTiers].reverse().find(tier => tier.achieved)?.key
+    || 'base';
+  const nextTierFromPayload = source?.nextTier;
+  const nextTier = nextTierFromPayload
+    ? {
+        key: nextTierFromPayload.key,
+        name: nextTierFromPayload.name,
+        threshold: Number(nextTierFromPayload.threshold || 0),
+        bonusPoints: Number(nextTierFromPayload.bonusPoints || 0),
+        remainingPoints: Number(nextTierFromPayload.remainingPoints || 0),
+      }
+    : sortedTiers.find(tier => !tier.achieved) || null;
+  const claimableTiers = Array.isArray(source?.claimableTiers) && source.claimableTiers.length
+    ? source.claimableTiers.map(tier => ({
+        key: tier.key,
+        name: tier.name,
+        threshold: Number(tier.threshold || 0),
+        bonusPoints: Number(tier.bonusPoints || 0),
+      }))
+    : sortedTiers
+        .filter(tier => tier.claimable)
+        .map(tier => ({
+          key: tier.key,
+          name: tier.name,
+          threshold: tier.threshold,
+          bonusPoints: tier.bonusPoints,
+        }));
+
+  const maxThreshold = Number(sortedTiers[sortedTiers.length - 1]?.threshold || 1);
+  const rawPercent = Number(source?.pathPercent);
+  const pathPercent = Number.isFinite(rawPercent)
+    ? Math.min(Math.max(rawPercent, 0), 100)
+    : Math.min((safeTotal / maxThreshold) * 100, 100);
+
+  return {
+    totalAccumulatedPoints: safeTotal,
+    currentTier,
+    currentTierKey,
+    nextTier,
+    pathPercent,
+    tiers: sortedTiers,
+    claimableTiers,
+  };
+};
+
 const getDefaultRewardsState = () => ({
   balance: Number(mockRewards?.balance || 0),
   status: mockRewards?.status || 'Bronze',
   historyLink: mockRewards?.historyLink || 'Vedi Storico',
   items: normalizeRewardItems(mockRewards?.items),
+  history: normalizeRewardHistoryItems(mockRewards?.history),
+  tierProgress: deriveTierProgress({
+    totalAccumulatedPoints: Number(mockRewards?.balance || 0),
+    currentTier: mockRewards?.status || 'Bronzo',
+  }),
 });
 
 const mergeRewardsState = (baseState, payload) => {
+  const hasItems = Array.isArray(payload?.items);
+  const hasHistory = Array.isArray(payload?.history);
   const remoteItems = normalizeRewardItems(payload?.items);
+  const remoteHistory = normalizeRewardHistoryItems(payload?.history);
+  const mergedTierProgress = deriveTierProgress({
+    ...(baseState?.tierProgress || {}),
+    ...(payload?.tierProgress || {}),
+  });
 
   return {
     ...baseState,
     balance: Number.isFinite(Number(payload?.balance))
       ? Number(payload.balance)
       : baseState.balance,
-    status: payload?.status || baseState.status || 'Bronze',
+    status: payload?.status || mergedTierProgress.currentTier || baseState.status || 'Bronze',
     historyLink: payload?.historyLink || baseState.historyLink || 'Vedi Storico',
-    items: remoteItems.length ? remoteItems : baseState.items,
+    items: hasItems ? remoteItems : baseState.items,
+    history: hasHistory ? remoteHistory : (baseState.history || []),
+    tierProgress: mergedTierProgress,
   };
 };
 
@@ -442,7 +704,14 @@ export default function App() {
   const [user, setUser] = useState(fallbackUser);
   const [rides, setRides] = useState([]);
   const [bookings, setBookings] = useState([]);
-  const [rewards, setRewards] = useState({ balance: 0, status: 'Bronze', historyLink: 'Vedi Storico', items: [] });
+  const [rewards, setRewards] = useState({
+    balance: 0,
+    status: 'Bronze',
+    historyLink: 'Vedi Storico',
+    items: [],
+    history: [],
+    tierProgress: deriveTierProgress({ totalAccumulatedPoints: 0 }),
+  });
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
@@ -458,6 +727,7 @@ export default function App() {
   const [activeRewardRedemptions, setActiveRewardRedemptions] = useState([]);
   const [rewardExpiredNotice, setRewardExpiredNotice] = useState(false);
   const [isBurgerMenuOpen, setIsBurgerMenuOpen] = useState(false);
+  const [accountDeleteLoading, setAccountDeleteLoading] = useState(false);
   const [reportForm, setReportForm] = useState(DEFAULT_REPORT_FORM);
   const [reportFormStatus, setReportFormStatus] = useState({ loading: false, error: '', success: '' });
   const [reports, setReports] = useState([]);
@@ -619,7 +889,7 @@ export default function App() {
 
   const syncRewards = useCallback(async () => {
     try {
-      const rewardsPayload = await apiFetch('/rewards', {}, { skipAuth: true });
+      const rewardsPayload = await apiFetch('/rewards');
       setRewards(prev => mergeRewardsState(prev, rewardsPayload));
     } catch (_error) {
       // Keep current rewards when sync fails.
@@ -658,14 +928,7 @@ export default function App() {
       }));
       setRides(normalizedRides);
       setBookings(normalizedBookings);
-      const defaultMockRewards = getDefaultRewardsState();
-
-      try {
-        const rewardsPayload = await apiFetch('/rewards', {}, { skipAuth: true });
-        setRewards(mergeRewardsState(defaultMockRewards, rewardsPayload));
-      } catch (_error) {
-        setRewards(defaultMockRewards);
-      }
+      setRewards(getDefaultRewardsState());
       setChatMessages(mockChatMessages);
 
       if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
@@ -683,7 +946,7 @@ export default function App() {
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
       apiFetch('/auth/me'),
-      apiFetch('/rewards', {}, { skipAuth: true }),
+      apiFetch('/rewards'),
     ]);
 
     let normalizedRides = [];
@@ -755,6 +1018,30 @@ export default function App() {
     const interval = setInterval(syncRewards, REWARDS_AUTO_SYNC_MS);
     return () => clearInterval(interval);
   }, [authToken, syncRewards]);
+
+  useEffect(() => {
+    const nextBalance = Number(rewards?.balance || 0);
+    const nextLevel = rewards?.status || 'Bronze';
+
+    setUser(prev => {
+      const currentStats = prev?.stats || fallbackUser.stats;
+      const currentBalance = Number(currentStats.travelPoints || 0);
+      const currentLevel = currentStats.level || 'Bronze';
+
+      if (currentBalance === nextBalance && currentLevel === nextLevel) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        stats: {
+          ...currentStats,
+          travelPoints: nextBalance,
+          level: nextLevel,
+        },
+      };
+    });
+  }, [rewards?.balance, rewards?.status]);
 
   useEffect(() => {
     if (!chatTarget && (bookings[0] || rides[0])) {
@@ -917,6 +1204,11 @@ export default function App() {
       status: mockRewards?.status || 'Bronze',
       historyLink: mockRewards?.historyLink || 'Vedi Storico',
       items: normalizeRewardItems(mockRewards?.items),
+      history: normalizeRewardHistoryItems(mockRewards?.history),
+      tierProgress: deriveTierProgress({
+        totalAccumulatedPoints: Number(mockRewards?.balance || 0),
+        currentTier: mockRewards?.status || 'Bronzo',
+      }),
     });
     setChatMessages(mockChatMessages);
     setChatTarget({
@@ -946,7 +1238,14 @@ export default function App() {
     setUseMockData(false);
     setBookings([]);
     setRides([]);
-    setRewards({ balance: 0, status: 'Bronze', historyLink: 'Vedi Storico', items: [] });
+    setRewards({
+      balance: 0,
+      status: 'Bronze',
+      historyLink: 'Vedi Storico',
+      items: [],
+      history: [],
+      tierProgress: deriveTierProgress({ totalAccumulatedPoints: 0 }),
+    });
     setChatMessages([]);
     setChatTarget(null);
     setProfileSettings(DEFAULT_PROFILE_SETTINGS);
@@ -961,6 +1260,59 @@ export default function App() {
     reportStatusCacheRef.current = {};
     setUser(fallbackUser);
   }, []);
+
+  const handleDeleteAccount = useCallback(async () => {
+    if (accountDeleteLoading) {
+      return;
+    }
+
+    setIsBurgerMenuOpen(false);
+
+    const warningText = 'Sei sicuro di voler eliminare il tuo account? Tutti i dati e i punti saranno persi per sempre.';
+
+    const confirmed = await (async () => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm(warningText);
+      }
+
+      return new Promise(resolve => {
+        Alert.alert(
+          'Conferma eliminazione account',
+          warningText,
+          [
+            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Elimina account', style: 'destructive', onPress: () => resolve(true) },
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => resolve(false),
+          }
+        );
+      });
+    })();
+
+    if (!confirmed) {
+      return;
+    }
+
+    if (useMockData) {
+      setAuthError('Eliminazione account non disponibile in modalità demo.');
+      return;
+    }
+
+    setAccountDeleteLoading(true);
+    setAuthError('');
+
+    try {
+      await apiFetch('/auth/account', { method: 'DELETE' });
+      await handleLogout();
+      setAuthError('Account eliminato con successo.');
+    } catch (error) {
+      setAuthError(error.message || 'Impossibile eliminare account.');
+    } finally {
+      setAccountDeleteLoading(false);
+    }
+  }, [accountDeleteLoading, apiFetch, handleLogout, useMockData]);
 
   const recordActivity = useCallback(() => {
     setLastActiveAt(Date.now());
@@ -1364,25 +1716,116 @@ export default function App() {
       return;
     }
 
-    setRewards(prev => {
-      const prevBalance = Number(prev?.balance || 0);
-      return {
+    if (useMockData) {
+      setRewards(prev => {
+        const prevBalance = Number(prev?.balance || 0);
+        return {
+          ...prev,
+          balance: Math.max(prevBalance - pointsRequired, 0),
+        };
+      });
+      setActiveRewardRedemptions(prev => [
         ...prev,
-        balance: Math.max(prevBalance - pointsRequired, 0),
-      };
+        {
+          id: `redeem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          rewardId: reward.id,
+          title: reward.title,
+          code: String(Math.floor(Math.random() * 90) + 10),
+          expiresAt: Date.now() + 3 * 60 * 1000,
+        },
+      ]);
+      setRewardExpiredNotice(false);
+      setActionMessage('Premio riscattato (modalita demo).');
+      return;
+    }
+
+    try {
+      const payload = await apiFetch('/rewards/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ rewardId: reward.id || reward.idPremio }),
+      });
+
+      setRewards(prev => {
+        const merged = mergeRewardsState(prev, payload);
+        const nextHistory = payload?.transaction
+          ? [normalizeRewardHistoryItem(payload.transaction), ...(merged?.history || [])]
+          : (merged?.history || []);
+
+        return {
+          ...merged,
+          history: nextHistory.slice(0, 200),
+        };
+      });
+
+      setActiveRewardRedemptions(prev => [
+        ...prev,
+        {
+          id: `redeem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          rewardId: reward.id,
+          title: reward.title,
+          code: String(Math.floor(Math.random() * 90) + 10),
+          expiresAt: Date.now() + 3 * 60 * 1000,
+        },
+      ]);
+      setRewardExpiredNotice(false);
+      setActionMessage(payload?.message || 'Premio riscattato con successo.');
+    } catch (error) {
+      setActionMessage(`Errore riscatto: ${error.message || 'operazione non riuscita'}`);
+    }
+  }, [apiFetch, rewards, useMockData]);
+
+  const handleClaimTierBonus = useCallback(async tierKey => {
+    if (!tierKey) {
+      throw new Error('Tier non valido');
+    }
+
+    if (useMockData) {
+      const tier = deriveTierProgress(rewards?.tierProgress || {}).tiers.find(item => item.key === tierKey);
+      const claimedBonus = Number(tier?.bonusPoints || 0);
+
+      setRewards(prev => {
+        const currentProgress = deriveTierProgress(prev?.tierProgress || {});
+        const updatedTiers = currentProgress.tiers.map(tier => {
+          if (tier.key !== tierKey) {
+            return tier;
+          }
+
+          return {
+            ...tier,
+            achieved: true,
+            claimed: true,
+            claimable: false,
+            remainingPoints: 0,
+          };
+        });
+
+        const nextProgress = deriveTierProgress({
+          ...currentProgress,
+          totalAccumulatedPoints: currentProgress.totalAccumulatedPoints + claimedBonus,
+          tiers: updatedTiers,
+        });
+
+        return {
+          ...prev,
+          balance: Number(prev?.balance || 0) + claimedBonus,
+          status: nextProgress.currentTier,
+          tierProgress: nextProgress,
+        };
+      });
+
+      setActionMessage(`Bonus tier riscattato (+${claimedBonus} pt, modalita demo).`);
+      return { message: 'Bonus tier riscattato' };
+    }
+
+    const payload = await apiFetch('/rewards/tier-bonus/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ tier: tierKey }),
     });
-    setActiveRewardRedemptions(prev => [
-      ...prev,
-      {
-        id: `redeem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        rewardId: reward.id,
-        title: reward.title,
-        code: String(Math.floor(Math.random() * 90) + 10),
-        expiresAt: Date.now() + 3 * 60 * 1000,
-      },
-    ]);
-    setRewardExpiredNotice(false);
-  }, [rewards]);
+
+    setRewards(prev => mergeRewardsState(prev, payload));
+    setActionMessage(payload?.message || 'Bonus tier riscattato con successo.');
+    return payload;
+  }, [apiFetch, rewards, useMockData]);
 
   useEffect(() => {
     if (!activeRewardRedemptions.length) {
@@ -1501,6 +1944,7 @@ export default function App() {
           <RewardsScreen
             rewards={rewards}
             onRedeemReward={handleRedeemReward}
+            onClaimTierBonus={handleClaimTierBonus}
             activeRewardRedemptions={activeRewardRedemptions}
             rewardExpiredNotice={rewardExpiredNotice}
           />
@@ -1541,6 +1985,10 @@ export default function App() {
             reports={reports}
             reportNotifications={reportNotifications}
           />
+        );
+      case 'rewards-history':
+        return (
+          <RewardsHistoryScreen rewards={rewards} />
         );
       case 'profile':
         return (
@@ -1591,16 +2039,35 @@ export default function App() {
             {menuItems.map(item => {
               const isActive = activeTab === item.id;
               const isRestricted = limitedAccess && restrictedTabs.includes(item.id);
+              const isDeleteAction = item.id === 'delete-account';
               return (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.menuItem, isActive && styles.menuItemActive, isRestricted && styles.menuItemDisabled]}
-                  onPress={() => handleNavigateFromMenu(item.id)}
-                  disabled={isRestricted}
+                  style={[
+                    styles.menuItem,
+                    isActive && styles.menuItemActive,
+                    isRestricted && styles.menuItemDisabled,
+                    isDeleteAction && styles.menuItemDanger,
+                    isDeleteAction && accountDeleteLoading && styles.menuItemDisabled,
+                  ]}
+                  onPress={() => {
+                    if (isDeleteAction) {
+                      handleDeleteAccount();
+                      return;
+                    }
+                    handleNavigateFromMenu(item.id);
+                  }}
+                  disabled={isRestricted || (isDeleteAction && accountDeleteLoading)}
                 >
                   <Text style={styles.menuItemIcon}>{item.icon}</Text>
-                  <Text style={[styles.menuItemText, isActive && styles.menuItemTextActive]}>
-                    {item.label}
+                  <Text
+                    style={[
+                      styles.menuItemText,
+                      isActive && styles.menuItemTextActive,
+                      isDeleteAction && styles.menuItemTextDanger,
+                    ]}
+                  >
+                    {isDeleteAction && accountDeleteLoading ? 'Eliminazione...' : item.label}
                   </Text>
                 </TouchableOpacity>
               );
@@ -1903,6 +2370,7 @@ function SearchScreen({
 function RewardsScreen({
   rewards,
   onRedeemReward,
+  onClaimTierBonus,
   activeRewardRedemptions,
   rewardExpiredNotice,
 }) {
@@ -1910,7 +2378,18 @@ function RewardsScreen({
   const allRewards = Array.isArray(rewards?.items) ? rewards.items : [];
   const redeemableRewards = allRewards.filter(item => getRewardPoints(item) <= balance);
   const nonRedeemableRewards = allRewards.filter(item => getRewardPoints(item) > balance);
+  const tierProgress = deriveTierProgress(rewards?.tierProgress || {});
+  const tierLevels = Array.isArray(tierProgress?.tiers) ? tierProgress.tiers : [];
+  const totalAccumulatedPoints = Number(tierProgress?.totalAccumulatedPoints || 0);
+  const nextTier = tierProgress?.nextTier || null;
+  const progressPercent = Number(tierProgress?.pathPercent || 0);
+  const maxTierThreshold = Number(tierLevels[tierLevels.length - 1]?.threshold || 1);
+  const claimableTiers = Array.isArray(tierProgress?.claimableTiers)
+    ? tierProgress.claimableTiers
+    : [];
   const [now, setNow] = useState(Date.now());
+  const [activeTierPopup, setActiveTierPopup] = useState(null);
+  const [tierClaimingKey, setTierClaimingKey] = useState('');
 
   useEffect(() => {
     if (!activeRewardRedemptions.length) {
@@ -1921,14 +2400,119 @@ function RewardsScreen({
     return () => clearInterval(interval);
   }, [activeRewardRedemptions.length]);
 
+  useEffect(() => {
+    if (!claimableTiers.length) {
+      setActiveTierPopup(null);
+      return;
+    }
+
+    if (!activeTierPopup?.key || !claimableTiers.some(tier => tier.key === activeTierPopup.key)) {
+      setActiveTierPopup(claimableTiers[0]);
+    }
+  }, [activeTierPopup?.key, claimableTiers]);
+
+  const claimTierPopupBonus = async () => {
+    if (!activeTierPopup?.key || tierClaimingKey) {
+      return;
+    }
+
+    setTierClaimingKey(activeTierPopup.key);
+    try {
+      await onClaimTierBonus(activeTierPopup.key);
+      setActiveTierPopup(null);
+    } catch (error) {
+      const message = error?.message || 'Impossibile riscattare il bonus tier.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(message);
+      } else {
+        Alert.alert('Errore', message);
+      }
+    } finally {
+      setTierClaimingKey('');
+    }
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <Modal
+        visible={Boolean(activeTierPopup)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {}}
+      >
+        <View style={styles.tierPopupOverlay}>
+          <View style={styles.tierPopupCard}>
+            <Text style={styles.tierPopupEyebrow}>Nuovo livello raggiunto</Text>
+            <Text style={styles.tierPopupTitle}>
+              Complimenti! Hai sbloccato il tier {activeTierPopup?.name}
+            </Text>
+            <Text style={styles.tierPopupSubtitle}>
+              Hai raggiunto {activeTierPopup?.threshold} punti accumulati.
+            </Text>
+            <Text style={styles.tierPopupBonus}>
+              Premio disponibile: +{activeTierPopup?.bonusPoints} punti gratis
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.ctaButton, styles.fullWidthButton]}
+              onPress={claimTierPopupBonus}
+              disabled={Boolean(tierClaimingKey)}
+            >
+              {tierClaimingKey ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.ctaText}>Riscatta bonus tier</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.cardPrimary}>
         <Text style={styles.sectionTitle}>Il tuo saldo</Text>
         <Text style={styles.rewardBalance}>{balance} pt</Text>
         <Text style={styles.badge}>Livello {rewards?.status || 'Bronze'}</Text>
-        <Text style={styles.link}>{rewards?.historyLink || 'Vedi Storico'}</Text>
+        <Text style={styles.subtleLight}>Punti accumulati totali: {totalAccumulatedPoints} pt</Text>
       </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Percorso tiers</Text>
+        {nextTier ? (
+          <Text style={styles.subtleText}>
+            Ti mancano {Math.max(Number(nextTier.remainingPoints || 0), 0)} pt per arrivare a {nextTier.name}
+            {' '}e ottenere +{Number(nextTier.bonusPoints || 0)} pt.
+          </Text>
+        ) : (
+          <Text style={styles.successText}>Hai raggiunto il tier massimo Oro.</Text>
+        )}
+
+        <View style={styles.tierTrackContainer}>
+          <View style={styles.tierTrackBase} />
+          <View
+            style={[
+              styles.tierTrackFill,
+              { width: `${Math.max(Math.min(progressPercent, 100), 0)}%` },
+            ]}
+          />
+          {tierLevels.map(level => {
+            const left = maxTierThreshold > 0 ? `${(level.threshold / maxTierThreshold) * 100}%` : '0%';
+            const markerStyle = level.achieved ? styles.tierTrackMarkerReached : styles.tierTrackMarkerPending;
+            const tierColorStyle = level.key === 'bronze'
+              ? styles.tierTrackToneBronze
+              : level.key === 'silver'
+                ? styles.tierTrackToneSilver
+                : styles.tierTrackToneGold;
+            return (
+              <View key={level.key} style={[styles.tierTrackMarkerWrap, { left }]}>
+                <View style={[styles.tierTrackMarker, markerStyle]} />
+                <Text style={[styles.tierTrackLabel, tierColorStyle]}>{level.name}</Text>
+                <Text style={[styles.tierTrackThreshold, tierColorStyle]}>{level.threshold} pt</Text>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+
       {activeRewardRedemptions.length ? (
         <View style={[styles.card, styles.activeRewardCard]}>
           <Text style={styles.sectionTitle}>Premi attivi</Text>
@@ -1994,6 +2578,76 @@ function RewardsScreen({
             </View>
           );
         })}
+      </View>
+    </ScrollView>
+  );
+}
+
+function RewardsHistoryScreen({ rewards }) {
+  const rewardHistory = Array.isArray(rewards?.history) ? rewards.history : [];
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.cardPrimary}>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>Storico rewards</Text>
+        <Text style={styles.subtleLight}>Elenco riscatti con dettaglio transazioni.</Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Storico transazioni rewards</Text>
+        {rewardHistory.length === 0 ? (
+          <Text style={styles.subtleText}>Nessuna transazione registrata.</Text>
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator>
+            <View style={styles.rewardHistoryTable}>
+              <View style={[styles.rewardHistoryRow, styles.rewardHistoryHeaderRow]}>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColId]}>
+                  ID transazione
+                </Text>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColUser]}>
+                  Utente
+                </Text>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColReward]}>
+                  Premio
+                </Text>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColPoints]}>
+                  Punti
+                </Text>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColBalance]}>
+                  Nuovo saldo
+                </Text>
+                <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColDate]}>
+                  Data
+                </Text>
+              </View>
+
+              {rewardHistory.map(item => (
+                <View key={item.id} style={styles.rewardHistoryRow}>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColId]}>
+                    {item.transactionId}
+                  </Text>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColUser]}>
+                    {item.userName}
+                    {'\n'}
+                    <Text style={styles.rewardHistorySecondaryText}>{item.userEmail}</Text>
+                  </Text>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColReward]}>
+                    {item.rewardName}
+                  </Text>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColPoints]}>
+                    -{item.pointsSpent} pt
+                  </Text>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColBalance]}>
+                    {item.balanceAfter} pt
+                  </Text>
+                  <Text style={[styles.rewardHistoryCell, styles.rewardHistoryColDate]}>
+                    {formatDateTime(item.createdAt)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        )}
       </View>
     </ScrollView>
   );
@@ -2215,10 +2869,16 @@ function ProfileScreen({
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(profileSettings);
   const [editSuccess, setEditSuccess] = useState('');
+  const [activeDropdown, setActiveDropdown] = useState('');
+  const selectedCourseTypeLabel = COURSE_TYPE_OPTIONS.find(
+    option => option.value === draft.studyPathType
+  )?.label;
+  const availableStudyCourses = COURSE_OPTIONS_BY_TYPE[draft.studyPathType] || [];
 
   useEffect(() => {
     if (!isEditing) {
       setDraft(profileSettings);
+      setActiveDropdown('');
     }
   }, [isEditing, profileSettings]);
 
@@ -2234,29 +2894,32 @@ function ProfileScreen({
   const handleSave = async () => {
     await onSaveProfileSettings(draft);
     setIsEditing(false);
+    setActiveDropdown('');
     setEditSuccess('Profilo aggiornato con successo.');
   };
 
   const openEditor = () => {
     setDraft(profileSettings);
+    setActiveDropdown('');
     setEditSuccess('');
     setIsEditing(true);
   };
 
   const closeEditor = () => {
     setDraft(profileSettings);
+    setActiveDropdown('');
     setIsEditing(false);
   };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={styles.sectionTitle}>{user.name}</Text>
-        <Text style={styles.subtleText}>{user.role} · {user.location}</Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>{user.name}</Text>
+        <Text style={styles.subtleLight}>{user.role}</Text>
         <View style={styles.profileStats}>
-          <Stat label="Viaggi" value={user.stats.trips} />
-          <Stat label="Rating" value={user.stats.rating} />
-          <Stat label="Livello" value={user.stats.level} />
+          <Stat label="Viaggi" value={user.stats.trips} light />
+          <Stat label="Rating" value={user.stats.rating} light />
+          <Stat label="Livello" value={user.stats.level} light />
         </View>
         {limitedAccess ? (
           <Text style={styles.warningText}>Profilo non verificato: alcune funzionalità sono limitate.</Text>
@@ -2291,10 +2954,12 @@ function ProfileScreen({
         </View>
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Impostazioni account</Text>
-
-        <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Indirizzi salvati</Text><Text style={styles.subtleText}>3 preferiti</Text></View>
-        <View style={styles.summaryItem}><Text style={styles.summaryLabel}>Impostazioni</Text><Text style={styles.subtleText}>Notifiche, sicurezza</Text></View>
+        <Text style={styles.sectionTitle}>Corso frequentato</Text>
+        <Text style={styles.summaryLabel}>
+          {profileSettings.studyCourseName || 'Nessun corso selezionato'}
+        </Text>
+      </View>
+      <View style={styles.card}>
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -2375,6 +3040,108 @@ function ProfileScreen({
                   </TouchableOpacity>
                 </View>
               </View>
+
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Tipo di percorso</Text>
+                <TouchableOpacity
+                  style={[
+                    styles.dropdownTrigger,
+                    activeDropdown === 'pathType' && styles.dropdownTriggerActive,
+                  ]}
+                  onPress={() => setActiveDropdown(prev => (prev === 'pathType' ? '' : 'pathType'))}
+                >
+                  <Text
+                    style={[
+                      styles.dropdownTriggerText,
+                      !selectedCourseTypeLabel && styles.dropdownPlaceholderText,
+                    ]}
+                  >
+                    {selectedCourseTypeLabel || 'Seleziona tipologia'}
+                  </Text>
+                  <Text style={styles.dropdownChevron}>
+                    {activeDropdown === 'pathType' ? '▲' : '▼'}
+                  </Text>
+                </TouchableOpacity>
+                {activeDropdown === 'pathType' ? (
+                  <ScrollView style={styles.dropdownMenu} nestedScrollEnabled>
+                    {COURSE_TYPE_OPTIONS.map(option => {
+                      const isSelected = option.value === draft.studyPathType;
+                      return (
+                        <TouchableOpacity
+                          key={option.value}
+                          style={[styles.dropdownOption, isSelected && styles.dropdownOptionActive]}
+                          onPress={() => {
+                            setDraft(prev => ({
+                              ...prev,
+                              studyPathType: option.value,
+                              studyCourseName: '',
+                            }));
+                            setActiveDropdown('');
+                          }}
+                        >
+                          <Text style={[styles.dropdownOptionText, isSelected && styles.dropdownOptionTextActive]}>
+                            {option.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+              </View>
+
+              <View style={styles.preferenceSection}>
+                <Text style={styles.formLabelDark}>Corso</Text>
+                <TouchableOpacity
+                  style={[
+                    styles.dropdownTrigger,
+                    !draft.studyPathType && styles.dropdownTriggerDisabled,
+                    activeDropdown === 'courseName' && styles.dropdownTriggerActive,
+                  ]}
+                  onPress={() => {
+                    if (!draft.studyPathType) {
+                      return;
+                    }
+                    setActiveDropdown(prev => (prev === 'courseName' ? '' : 'courseName'));
+                  }}
+                  disabled={!draft.studyPathType}
+                >
+                  <Text
+                    style={[
+                      styles.dropdownTriggerText,
+                      !draft.studyCourseName && styles.dropdownPlaceholderText,
+                    ]}
+                  >
+                    {draft.studyCourseName || 'Seleziona corso'}
+                  </Text>
+                  <Text style={styles.dropdownChevron}>
+                    {activeDropdown === 'courseName' ? '▲' : '▼'}
+                  </Text>
+                </TouchableOpacity>
+                {activeDropdown === 'courseName' && draft.studyPathType ? (
+                  <ScrollView style={styles.dropdownMenuLarge} nestedScrollEnabled>
+                    {availableStudyCourses.map(courseName => {
+                      const isSelected = courseName === draft.studyCourseName;
+                      return (
+                        <TouchableOpacity
+                          key={courseName}
+                          style={[styles.dropdownOption, isSelected && styles.dropdownOptionActive]}
+                          onPress={() => {
+                            setDraft(prev => ({
+                              ...prev,
+                              studyCourseName: courseName,
+                            }));
+                            setActiveDropdown('');
+                          }}
+                        >
+                          <Text style={[styles.dropdownOptionText, isSelected && styles.dropdownOptionTextActive]}>
+                            {courseName}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+              </View>
             </ScrollView>
 
             <View style={styles.modalFooter}>
@@ -2395,11 +3162,11 @@ function ProfileScreen({
   );
 }
 
-function Stat({ label, value }) {
+function Stat({ label, value, light = false }) {
   return (
     <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.subtleText}>{label}</Text>
+      <Text style={[styles.statValue, light && styles.statValueLight]}>{value}</Text>
+      <Text style={[styles.subtleText, light && styles.subtleTextLight]}>{label}</Text>
     </View>
   );
 }
@@ -2493,6 +3260,7 @@ const styles = StyleSheet.create({
   logoText: { color: '#fff', fontWeight: '700' },
   appName: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
   subtleText: { color: '#6b7280', fontSize: 13 },
+  subtleTextLight: { color: '#d1fae5', fontSize: 13 },
   subtleLight: { color: '#e5f5ec', fontSize: 13 },
   warningText: { color: '#fef9c3', marginTop: 8, fontWeight: '700' },
   menuButton: { padding: 8 },
@@ -2536,6 +3304,9 @@ const styles = StyleSheet.create({
   menuItemActive: {
     backgroundColor: '#ecfdf3',
   },
+  menuItemDanger: {
+    backgroundColor: '#fef2f2',
+  },
   menuItemDisabled: {
     opacity: 0.5,
   },
@@ -2548,6 +3319,9 @@ const styles = StyleSheet.create({
   },
   menuItemTextActive: {
     color: '#166534',
+  },
+  menuItemTextDanger: {
+    color: '#b91c1c',
   },
   container: { flex: 1 },
   scrollContent: { padding: 20, paddingBottom: 100 },
@@ -2574,6 +3348,7 @@ const styles = StyleSheet.create({
   actionRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   stat: { alignItems: 'flex-start', flex: 1 },
   statValue: { fontWeight: '700', fontSize: 16, color: '#0f172a' },
+  statValueLight: { color: '#f8fafc' },
   sectionTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 10 },
   sectionTitleLight: { color: '#f8fafc' },
   summaryItem: {
@@ -2682,6 +3457,150 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   rewardTitle: { fontSize: 16, fontWeight: '700', color: '#111827' },
+  tierTrackContainer: {
+    marginTop: 18,
+    paddingTop: 16,
+    paddingBottom: 58,
+    minHeight: 132,
+    position: 'relative',
+  },
+  tierTrackBase: {
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#e5e7eb',
+  },
+  tierTrackFill: {
+    position: 'absolute',
+    left: 0,
+    top: 16,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#16a34a',
+  },
+  tierTrackMarkerWrap: {
+    position: 'absolute',
+    top: 12,
+    transform: [{ translateX: -46 }],
+    alignItems: 'center',
+    width: 92,
+  },
+  tierTrackMarker: {
+    width: 16,
+    height: 16,
+    borderRadius: 999,
+    borderWidth: 3,
+  },
+  tierTrackMarkerReached: {
+    backgroundColor: '#16a34a',
+    borderColor: '#14532d',
+  },
+  tierTrackMarkerPending: {
+    backgroundColor: '#fff',
+    borderColor: '#cbd5e1',
+  },
+  tierTrackLabel: {
+    marginTop: 8,
+    fontSize: 12,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  tierTrackThreshold: {
+    marginTop: 1,
+    fontSize: 11,
+    color: '#334155',
+    fontWeight: '700',
+  },
+  tierTrackToneBronze: { color: '#92400e' },
+  tierTrackToneSilver: { color: '#94a3b8' },
+  tierTrackToneGold: { color: '#ca8a04' },
+  tierPopupOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+  },
+  tierPopupCard: {
+    width: '100%',
+    maxWidth: 560,
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 24,
+    borderWidth: 2,
+    borderColor: '#86efac',
+  },
+  tierPopupEyebrow: {
+    color: '#15803d',
+    textTransform: 'uppercase',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  tierPopupTitle: {
+    color: '#0f172a',
+    fontWeight: '800',
+    fontSize: 28,
+    lineHeight: 34,
+  },
+  tierPopupSubtitle: {
+    color: '#334155',
+    marginTop: 10,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  tierPopupBonus: {
+    marginTop: 12,
+    color: '#166534',
+    backgroundColor: '#dcfce7',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#86efac',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontWeight: '800',
+    fontSize: 16,
+  },
+  rewardHistoryTable: {
+    minWidth: 980,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  rewardHistoryRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: '#e5e7eb',
+    backgroundColor: '#fff',
+  },
+  rewardHistoryHeaderRow: {
+    borderTopWidth: 0,
+    backgroundColor: '#f8fafc',
+  },
+  rewardHistoryCell: {
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    color: '#0f172a',
+    fontSize: 12,
+    borderRightWidth: 1,
+    borderRightColor: '#e5e7eb',
+  },
+  rewardHistoryHeaderCell: {
+    fontWeight: '800',
+    color: '#111827',
+    textTransform: 'uppercase',
+    fontSize: 11,
+  },
+  rewardHistorySecondaryText: {
+    fontSize: 11,
+    color: '#64748b',
+  },
+  rewardHistoryColId: { width: 190 },
+  rewardHistoryColUser: { width: 240 },
+  rewardHistoryColReward: { width: 200 },
+  rewardHistoryColPoints: { width: 100 },
+  rewardHistoryColBalance: { width: 120 },
+  rewardHistoryColDate: { width: 170, borderRightWidth: 0 },
   bookingPill: {
     backgroundColor: '#f9fafb',
     borderRadius: 12,
@@ -2875,6 +3794,72 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     color: '#0f172a',
     fontWeight: '600'
+  },
+  dropdownTrigger: {
+    backgroundColor: '#f7f9fb',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dropdownTriggerActive: {
+    borderColor: '#16a34a',
+    backgroundColor: '#ecfdf3',
+  },
+  dropdownTriggerDisabled: {
+    opacity: 0.55,
+  },
+  dropdownTriggerText: {
+    color: '#0f172a',
+    fontWeight: '700',
+    flex: 1,
+    marginRight: 8,
+  },
+  dropdownPlaceholderText: {
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  dropdownChevron: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  dropdownMenu: {
+    marginTop: 8,
+    maxHeight: 180,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    backgroundColor: '#fff',
+  },
+  dropdownMenuLarge: {
+    marginTop: 8,
+    maxHeight: 240,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    backgroundColor: '#fff',
+  },
+  dropdownOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eef2f7',
+  },
+  dropdownOptionActive: {
+    backgroundColor: '#ecfdf3',
+  },
+  dropdownOptionText: {
+    color: '#0f172a',
+    fontWeight: '600',
+  },
+  dropdownOptionTextActive: {
+    color: '#166534',
+    fontWeight: '700',
   },
   inlineInputs: { flexDirection: 'row', gap: 10 },
   preferenceSection: { marginTop: 14 },

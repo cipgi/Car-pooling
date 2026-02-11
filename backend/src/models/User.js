@@ -40,6 +40,15 @@ const gdprAuditSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const rewardTierBonusesSchema = new mongoose.Schema(
+  {
+    bronzeClaimedAt: { type: Date },
+    silverClaimedAt: { type: Date },
+    goldClaimedAt: { type: Date },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -78,6 +87,19 @@ const userSchema = new mongoose.Schema(
       enum: ['driver', 'passenger', 'admin'],
       default: 'passenger',
     },
+    rewardBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+      index: true,
+    },
+    rewardLifetimePoints: {
+      type: Number,
+      default: 0,
+      min: 0,
+      index: true,
+    },
+    rewardTierBonuses: rewardTierBonusesSchema,
     emailVerifiedAt: {
       type: Date,
     },
@@ -119,7 +141,7 @@ userSchema
     return decryptField(this.nameEncrypted);
   })
   .set(function setName(value) {
-    this.nameEncrypted = encryptField(value);
+    this.nameEncrypted = encryptField(value) || undefined;
   });
 
 userSchema
@@ -128,8 +150,8 @@ userSchema
     return decryptField(this.unitnIdEncrypted);
   })
   .set(function setUnitnId(value) {
-    this.unitnIdEncrypted = encryptField(value);
-    this.unitnIdHash = hashPII(value);
+    this.unitnIdEncrypted = encryptField(value) || undefined;
+    this.unitnIdHash = hashPII(value) || undefined;
   });
 
 userSchema
@@ -138,8 +160,8 @@ userSchema
     return decryptField(this.eduPersonPrincipalNameEncrypted);
   })
   .set(function setEduPersonPrincipalName(value) {
-    this.eduPersonPrincipalNameEncrypted = encryptField(value);
-    this.eduPersonPrincipalNameHash = hashPII(value);
+    this.eduPersonPrincipalNameEncrypted = encryptField(value) || undefined;
+    this.eduPersonPrincipalNameHash = hashPII(value) || undefined;
   });
 
 userSchema
@@ -148,7 +170,7 @@ userSchema
     return decryptField(this.universityIdEncrypted);
   })
   .set(function setUniversityId(value) {
-    this.universityIdEncrypted = encryptField(value);
+    this.universityIdEncrypted = encryptField(value) || undefined;
   });
 
 userSchema.pre('save', async function hashPassword(next) {

@@ -23,6 +23,27 @@ function safeName(user) {
   return user?.name || user?.email || 'Utente';
 }
 
+function formatReportDateTime(value) {
+  const date = new Date(value || Date.now());
+  if (Number.isNaN(date.getTime())) {
+    return 'Data non disponibile';
+  }
+
+  return new Intl.DateTimeFormat('it-IT', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
+function escapeHtml(value) {
+  return String(value || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export async function sendBookingCreatedEmails({ booking, ride, passenger, driver }) {
   const tasks = [];
   const routeLabel = fullRouteLabel(ride);
@@ -78,17 +99,29 @@ export async function sendBookingStatusUpdatedEmail({ booking, ride, passenger }
 
 export async function sendReportCreatedEmails({ report }) {
   const tasks = [];
-  const supportEmail = process.env.SUPPORT_EMAIL;
+  const supportEmail = process.env.SUPPORT_EMAIL || 'trentingo.unitn@gmail.com';
   const reportType = report.reportType || 'altro';
   const subject = report.subject || 'Nessun oggetto';
+  const description = report.description || '';
+  const ticketId = report.ticketId || 'N/A';
+  const senderName = report.senderName || 'Utente';
+  const senderEmail = report.senderEmail || 'Email non disponibile';
+  const createdAt = formatReportDateTime(report.createdAt);
+  const safeDescriptionHtml = escapeHtml(description);
+  const safeSenderNameHtml = escapeHtml(senderName);
+  const safeSenderEmailHtml = escapeHtml(senderEmail);
+  const safeReportTypeHtml = escapeHtml(reportType);
+  const safeSubjectHtml = escapeHtml(subject);
+  const safeCreatedAtHtml = escapeHtml(createdAt);
+  const supportSubject = `[${ticketId}] ${reportType} - ${subject} (da ${senderName})`;
 
   if (report.senderEmail) {
     tasks.push(
       sendEmail({
         to: report.senderEmail,
-        subject: `Ticket ${report.ticketId} ricevuto`,
-        text: `Ciao ${report.senderName || 'Utente'}, abbiamo ricevuto la tua segnalazione.\nTicket: ${report.ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nTi aggiorneremo appena possibile.`,
-        html: `<p>Ciao ${report.senderName || 'Utente'},</p><p>abbiamo ricevuto la tua segnalazione.</p><ul><li><strong>Ticket:</strong> ${report.ticketId}</li><li><strong>Tipo:</strong> ${reportType}</li><li><strong>Oggetto:</strong> ${subject}</li></ul><p>Ti aggiorneremo appena possibile.</p>`,
+        subject: `Ticket ${ticketId} ricevuto`,
+        text: `Ciao ${senderName}, abbiamo ricevuto la tua segnalazione.\nTicket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nDescrizione:\n${description}\nTi aggiorneremo appena possibile.`,
+        html: `<p>Ciao ${safeSenderNameHtml},</p><p>abbiamo ricevuto la tua segnalazione.</p><ul><li><strong>Ticket:</strong> ${ticketId}</li><li><strong>Tipo:</strong> ${safeReportTypeHtml}</li><li><strong>Oggetto:</strong> ${safeSubjectHtml}</li></ul><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p><p>Ti aggiorneremo appena possibile.</p>`,
       })
     );
   }
@@ -97,9 +130,9 @@ export async function sendReportCreatedEmails({ report }) {
     tasks.push(
       sendEmail({
         to: supportEmail,
-        subject: `Nuovo ticket ${report.ticketId}`,
-        text: `Nuovo ticket ricevuto.\nTicket: ${report.ticketId}\nUtente: ${report.senderName} <${report.senderEmail}>\nTipo: ${reportType}\nOggetto: ${subject}\nDescrizione:\n${report.description}`,
-        html: `<p>Nuovo ticket ricevuto.</p><ul><li><strong>Ticket:</strong> ${report.ticketId}</li><li><strong>Utente:</strong> ${report.senderName} &lt;${report.senderEmail}&gt;</li><li><strong>Tipo:</strong> ${reportType}</li><li><strong>Oggetto:</strong> ${subject}</li></ul><p><strong>Descrizione</strong></p><p>${report.description}</p>`,
+        subject: supportSubject,
+        text: `Ticket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nAutore: ${senderName} <${senderEmail}>\nCreato il: ${createdAt}\n\nDescrizione:\n${description}`,
+        html: `<p><strong>Ticket:</strong> ${ticketId}</p><p><strong>Tipo:</strong> ${safeReportTypeHtml}</p><p><strong>Oggetto:</strong> ${safeSubjectHtml}</p><p><strong>Autore:</strong> ${safeSenderNameHtml} &lt;${safeSenderEmailHtml}&gt;</p><p><strong>Creato il:</strong> ${safeCreatedAtHtml}</p><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p>`,
       })
     );
   }
@@ -109,4 +142,65 @@ export async function sendReportCreatedEmails({ report }) {
   }
 
   await Promise.all(tasks);
+}
+
+export async function sendProfileThanksEmail({ to }) {
+  if (!to) {
+    return;
+  }
+
+  await sendEmail({
+    to,
+    subject: 'Messaggio da TrentinGO',
+    text: 'grazie per star usando la nostra web app!',
+    html: '<p>grazie per star usando la nostra web app!</p>',
+  });
+}
+
+export async function sendWelcomeEmail({ to, name }) {
+  if (!to) {
+    return;
+  }
+
+  const recipientName = name || 'Utente';
+  const subject = 'Hai appena fatto una scelta intelligente!';
+  const text = `Ciao ${recipientName},
+
+che bello averti con noi 💚
+
+TrentinGO nasce da un'idea semplice: muoversi insieme è meglio che muoversi da soli.
+
+Meno traffico.
+Meno stress.
+Meno emissioni.
+Più persone che si aiutano.
+
+Che tu voglia offrire un passaggio o trovarne uno, qui puoi farlo in modo facile e naturale, entrando in una community fatta di studenti che condividono gli stessi spostamenti ogni giorno.
+
+Ogni viaggio condiviso non è solo uno spostamento:
+è un piccolo contributo a una Trento più sostenibile.
+
+E sì, più viaggi fai, più vieni premiato ;)
+Con il nostro sistema Rewards puoi salire di livello e ottenere vantaggi man mano che contribuisci alla community.
+
+Grazie per essere parte del cambiamento!
+
+A presto,
+Il team TrentinGO`;
+  const html = `<p>Ciao ${recipientName},</p>
+<p>che bello averti con noi 💚</p>
+<p>TrentinGO nasce da un'idea semplice: muoversi insieme è meglio che muoversi da soli.</p>
+<p>Meno traffico.<br />Meno stress.<br />Meno emissioni.<br />Più persone che si aiutano.</p>
+<p>Che tu voglia offrire un passaggio o trovarne uno, qui puoi farlo in modo facile e naturale, entrando in una community fatta di studenti che condividono gli stessi spostamenti ogni giorno.</p>
+<p>Ogni viaggio condiviso non è solo uno spostamento:<br />è un piccolo contributo a una Trento più sostenibile.</p>
+<p>E sì, più viaggi fai, più vieni premiato ;)<br />Con il nostro sistema Rewards puoi salire di livello e ottenere vantaggi man mano che contribuisci alla community.</p>
+<p>Grazie per essere parte del cambiamento!</p>
+<p>A presto,<br />Il team TrentinGO</p>`;
+
+  await sendEmail({
+    to,
+    subject,
+    text,
+    html,
+  });
 }
