@@ -11,8 +11,8 @@ import cors from 'cors';
 async function start() {
   const app = express();
   app.set('trust proxy', true);
+  app.use(cors());  
   app.use(express.json());
-  app.use(cors());
 
   await mongoose.connect(MONGODB_URI);
   console.log('Connessione a MongoDB riuscita');

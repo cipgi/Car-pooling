@@ -79,25 +79,34 @@ const calculateTripMetrics = (from, to) => {
 
 router.post(
   '/',
-  authenticate,
-  requireIdentityVerified, // Scommenta in produzione
-  requireRole('driver'),   // Scommenta in produzione
+  authenticate,            // OBBLIGATORIO: Decifra il token e crea req.user
+  // requireIdentityVerified, // Scommenta se vuoi testare il blocco per non verificati
+  // requireRole('driver'),   // Scommenta se vuoi testare il blocco per chi non è driver
   asyncHandler(async (req, res) => {
-    // 1. Calcola automaticamente i dettagli
+    
+    // 1. Calcola metriche stimate (prezzo/durata)
     const metrics = calculateTripMetrics(req.body.from, req.body.to);
 
+    // 2. Determina il prezzo finale
+    // Se l'utente ha messo un prezzo usa quello, altrimenti usa quello calcolato
+    const finalPrice = req.body.price ? req.body.price : metrics.price;
+
+    // 3. Crea la corsa nel DB
     const ride = await Ride.create({
-      driverId: req.user._id,
+      driverId: req.user._id,    // L'ID viene dal token (sicuro)
+      driver: req.user.name,     // <--- AGGIUNGI QUESTO! Serve per mostrare il nome nelle card
+      
       from: req.body.from,
       to: req.body.to,
-      time: req.body.time,
+      time: req.body.time,       // Assicurati sia formato ISO (YYYY-MM-DDTHH:mm:ss)
       seats: req.body.seats,
-      price: (!req.body.price)? metrics.price:req.body.price,         // <--- CALCOLATO DAL SERVER
-      duration: metrics.duration,   // <--- CALCOLATO DAL SERVER
+      
+      price: finalPrice,
+      duration: metrics.duration,
       status: 'scheduled',
     });
 
-    return res.status(201).json({ message: 'Corsa creata', ride });
+    return res.status(201).json({ message: 'Corsa creata con successo', ride });
   })
 );
 

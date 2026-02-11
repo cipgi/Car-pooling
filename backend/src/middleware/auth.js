@@ -57,12 +57,10 @@ export async function authenticate(req, res, next) {
     return next();
   } catch (error) {
     return res.status(401).json({ message: 'Token non valido' });
-  }
+  } 
 }
 
 export function requireIdentityVerified(req, res, next) {
-  console.log(req.user)
-  console.log(req.user.identityStatus)
   if (!req.user || req.user.identityStatus !== 'verified') {
     return res.status(403).json({ message: 'Verifica identità richiesta' });
   }
