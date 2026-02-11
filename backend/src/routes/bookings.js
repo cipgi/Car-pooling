@@ -3,10 +3,12 @@ import Joi from 'joi';
 import Booking from '../models/Booking.js';
 import Message from '../models/Message.js';
 import Ride from '../models/Ride.js';
+import User from '../models/User.js';
 import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendBookingStatusUpdatedEmail } from '../services/notifications.js';
 
 const router = express.Router();
 
@@ -157,6 +159,19 @@ router.patch(
     booking.status = nextStatus;
 
     await Promise.all([ride.save(), booking.save()]);
+
+    const passenger = await User.findById(booking.passengerId).select('email name');
+
+    void sendBookingStatusUpdatedEmail({
+      booking,
+      ride,
+      passenger,
+    }).catch((error) => {
+      console.error('Invio email stato prenotazione fallito', {
+        bookingId: booking._id.toString(),
+        error: error.message,
+      });
+    });
 
     return res.json(booking);
   })

@@ -14,6 +14,12 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
    - `MONGODB_URI`: stringa di connessione MongoDB
    - `JWT_SECRET`: secret usato per firmare i token
    - `PORT`: porta su cui esporre il server (opzionale, default 4000)
+   - `EMAIL_ENABLED`: abilita/disabilita l'invio email applicativo
+   - `EMAIL_PROVIDER`: `smtp` (default) oppure `gmail_api`
+   - `EMAIL_FROM`: mittente email (es. `Car Pooling <no-reply@tuodominio.it>`)
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`: configurazione SMTP provider
+   - `GMAIL_API_CLIENT_ID`, `GMAIL_API_CLIENT_SECRET`, `GMAIL_API_REFRESH_TOKEN`, `GMAIL_API_USER_ID`: credenziali OAuth2 Gmail API (solo se `EMAIL_PROVIDER=gmail_api`)
+   - `SUPPORT_EMAIL`: casella interna per notifiche ticket (opzionale)
    - `PII_ENCRYPTION_KEY`: chiave base64 da 32 byte per cifrare dati sensibili (AES-256-GCM)
    - `PII_ENCRYPTION_KEY_ID`: identificativo della chiave attiva (usato per la rotazione)
    - `PII_ENCRYPTION_PREVIOUS_KEYS`: lista `keyId:base64` separata da virgole per decifrare dati storici
@@ -67,3 +73,33 @@ La documentazione OpenAPI è disponibile all'endpoint `/docs`.
 - I campi PII (es. nome, matricola) sono cifrati applicativamente con AES-256-GCM.
 - Per ruotare le chiavi, imposta una nuova `PII_ENCRYPTION_KEY` e sposta la precedente in `PII_ENCRYPTION_PREVIOUS_KEYS`.
 - Per audit e tracciabilità, conserva log sicuri degli eventi di rotazione e verifica che tutte le chiavi storiche rimangano disponibili finché i dati cifrati non vengono ricifrati.
+
+## Mailing e notifiche
+- Eventi con email integrate:
+  - creazione prenotazione (`POST /rides/:rideId/book`)
+  - aggiornamento stato prenotazione (`PATCH /bookings/:bookingId/status`)
+  - apertura ticket/segnalazione (`POST /reports`)
+- In ambiente locale puoi lasciare `EMAIL_ENABLED=false` per evitare invii reali.
+- Provider disponibili:
+  - `EMAIL_PROVIDER=smtp`: invio tramite SMTP (Nodemailer)
+  - `EMAIL_PROVIDER=gmail_api`: invio tramite Gmail API (`users.messages.send`)
+- In produzione:
+  1. usa un provider SMTP transazionale (es. SendGrid, Mailgun, Resend SMTP, Postmark),
+  2. configura SPF, DKIM e DMARC sul dominio mittente,
+  3. imposta `EMAIL_FROM` su un dominio verificato,
+  4. monitora i bounce e i rate limit dal pannello del provider.
+
+### Setup rapido Gmail API
+1. In Google Cloud Console crea/seleziona un progetto.
+2. Abilita la Gmail API.
+3. Configura OAuth consent screen.
+4. Crea OAuth Client ID (Web application).
+5. Ottieni un refresh token con scope `https://www.googleapis.com/auth/gmail.send`.
+6. Imposta nel backend:
+   - `EMAIL_ENABLED=true`
+   - `EMAIL_PROVIDER=gmail_api`
+   - `EMAIL_FROM=<mittente>`
+   - `GMAIL_API_CLIENT_ID=<...>`
+   - `GMAIL_API_CLIENT_SECRET=<...>`
+   - `GMAIL_API_REFRESH_TOKEN=<...>`
+   - `GMAIL_API_USER_ID=me` (o email del sender)

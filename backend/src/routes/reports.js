@@ -5,6 +5,7 @@ import Report from '../models/Report.js';
 import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendReportCreatedEmails } from '../services/notifications.js';
 
 const router = express.Router();
 
@@ -91,6 +92,13 @@ router.post(
     if (!createdReport) {
       return res.status(500).json({ message: 'Impossibile generare un ticket univoco' });
     }
+
+    void sendReportCreatedEmails({ report: createdReport }).catch((error) => {
+      console.error('Invio email ticket fallito', {
+        ticketId: createdReport.ticketId,
+        error: error.message,
+      });
+    });
 
     return res.status(201).json({ report: toReportDto(createdReport) });
   })
