@@ -17,7 +17,6 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
-import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import {
   user as mockUser,
   rewards as mockRewards,
@@ -32,7 +31,6 @@ const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
 const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
-const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -249,6 +247,29 @@ const showDialog = (title, message) => {
     return;
   }
   Alert.alert(title, message);
+};
+
+const buildGoogleMapsDirectionsUrl = ({
+  origin,
+  destination,
+  originPlaceId,
+  destinationPlaceId,
+}) => {
+  const params = new URLSearchParams({
+    api: '1',
+    origin: origin || '',
+    destination: destination || '',
+  });
+
+  if (originPlaceId) {
+    params.set('origin_place_id', originPlaceId);
+  }
+
+  if (destinationPlaceId) {
+    params.set('destination_place_id', destinationPlaceId);
+  }
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
 };
 
 const parseJson = value => {
@@ -827,7 +848,17 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
-  const [formState, setFormState] = useState({ from: '', to: '', date: '', time: '', seats: '1' });
+  const [formState, setFormState] = useState({
+    from: '',
+    fromPlaceId: '',
+    fromSelected: false,
+    to: '',
+    toPlaceId: '',
+    toSelected: false,
+    date: '',
+    time: '',
+    seats: '1',
+  });
   const [formStatus, setFormStatus] = useState({ loading: false, error: '', success: '' });
   const [chatMessages, setChatMessages] = useState([]);
   const [chatTarget, setChatTarget] = useState(null);
@@ -1879,10 +1910,19 @@ export default function App() {
     if (!formState.from.trim() || !formState.to.trim() || !formState.date.trim()) {
       setFormStatus({
         loading: false,
-        error: 'Completa tutti i campi per cercare.', // <--- Il messaggio richiesto
+        error: 'Completa tutti i campi per cercare.',
         success: ''
       });
-      return; // Blocca tutto, non chiama il server
+      return;
+    }
+
+    if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
+      setFormStatus({
+        loading: false,
+        error: 'Seleziona partenza e destinazione dai suggerimenti disponibili.',
+        success: ''
+      });
+      return;
     }
 
     setFormStatus({ loading: true, error: '', success: '' });
@@ -1908,10 +1948,39 @@ export default function App() {
     }
   };
 
+  const handleOpenRouteInGoogleMaps = async () => {
+    if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
+      setFormStatus({
+        loading: false,
+        error: 'Per aprire Google Maps devi selezionare partenza e destinazione dai suggerimenti.',
+        success: ''
+      });
+      return;
+    }
+
+    const routeUrl = buildGoogleMapsDirectionsUrl({
+      origin: formState.from,
+      destination: formState.to,
+      originPlaceId: formState.fromPlaceId,
+      destinationPlaceId: formState.toPlaceId,
+    });
+
+    try {
+      await Linking.openURL(routeUrl);
+    } catch (_error) {
+      Alert.alert('Errore', 'Impossibile aprire Google Maps in questo momento.');
+    }
+  };
+
   // 2. FUNZIONE NOTIFICA (POST)
   const handleRequestNotification = async () => {
     if (authToken && !isVerified) {
       Alert.alert("Attenzione", "Verifica il profilo per attivare le notifiche.");
+      return;
+    }
+
+    if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
+      Alert.alert('Attenzione', 'Seleziona partenza e destinazione dai suggerimenti prima di attivare la notifica.');
       return;
     }
 
@@ -2492,13 +2561,33 @@ export default function App() {
             
             quickRoutes={rides.slice(0, 2)} // Questo puoi lasciarlo o filtrarlo uguale
             formState={formState}
-            onFormChange={(field, value) => setFormState(prev => ({ ...prev, [field]: value }))}
+            onFormChange={(field, value, options = {}) => {
+              setFormState(prev => {
+                const next = { ...prev, [field]: value };
+
+                if (field === 'from' || field === 'to') {
+                  const placeKey = `${field}PlaceId`;
+                  const selectedKey = `${field}Selected`;
+
+                  if (options.fromAutocompleteSelection) {
+                    next[placeKey] = options.placeId || '';
+                    next[selectedKey] = Boolean(options.placeId);
+                  } else {
+                    next[placeKey] = '';
+                    next[selectedKey] = false;
+                  }
+                }
+
+                return next;
+              });
+            }}
             onFetchLocationSuggestions={handleFetchLocationSuggestions}
             onSearch={handleSearchRides}
             onRequestNotification={handleRequestNotification}
             searchHasRun={searchHasRun}
             formStatus={formStatus}
             onSelectRide={handleSelectRide}
+            onOpenRouteInMaps={handleOpenRouteInGoogleMaps}
             limitedAccess={limitedAccess}
           />
         );
@@ -3118,9 +3207,10 @@ function SearchScreen({
   formState,
   onFormChange,
   onFetchLocationSuggestions,
-  onSearch,             // <--- Nuova prop
-  onRequestNotification,// <--- Nuova prop
-  searchHasRun,         // <--- Nuova prop
+  onSearch,
+  onRequestNotification,
+  onOpenRouteInMaps,
+  searchHasRun,
   formStatus,
   onSelectRide,
   limitedAccess,
@@ -3200,15 +3290,30 @@ function SearchScreen({
   }, []);
 
   const handleLocationChange = (field, value) => {
-    onFormChange(field, value);
+    onFormChange(field, value, { fromAutocompleteSelection: false });
     fetchSuggestions(field, value);
   };
 
   const selectSuggestion = (field, suggestion) => {
-    onFormChange(field, suggestion.description || suggestion.mainText || '');
+    onFormChange(
+      field,
+      suggestion.description || suggestion.mainText || '',
+      {
+        fromAutocompleteSelection: true,
+        placeId: suggestion.placeId || '',
+      }
+    );
     clearSuggestions(field);
     setActiveAutocompleteField(null);
   };
+
+  const hasValidRouteSelection = Boolean(
+    formState.fromSelected
+    && formState.toSelected
+    && formState.fromPlaceId
+    && formState.toPlaceId
+  );
+  const canSearch = hasValidRouteSelection && formState.date.trim().length > 0;
 
   const renderSuggestions = field => {
     if (activeAutocompleteField !== field) {
@@ -3277,6 +3382,11 @@ function SearchScreen({
             style={styles.inputField}
           />
           {renderSuggestions('from')}
+          {formState.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !formState.fromSelected ? (
+            <Text style={styles.autocompleteSelectionHint}>
+              Seleziona una partenza dai suggerimenti.
+            </Text>
+          ) : null}
         </View>
 
         {/* INPUT DESTINAZIONE */}
@@ -3292,6 +3402,11 @@ function SearchScreen({
             style={styles.inputField}
           />
           {renderSuggestions('to')}
+          {formState.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !formState.toSelected ? (
+            <Text style={styles.autocompleteSelectionHint}>
+              Seleziona una destinazione dai suggerimenti.
+            </Text>
+          ) : null}
         </View>
 
         {/* INPUT DATA E ORA */}
@@ -3310,11 +3425,18 @@ function SearchScreen({
 
         {/* TASTO CERCA */}
         <TouchableOpacity
-          style={[styles.ctaButton, styles.fullWidthButton]}
+          style={[styles.ctaButton, styles.fullWidthButton, (!canSearch || formStatus.loading) && styles.disabledButton]}
           onPress={onSearch} // <--- Chiama la ricerca, non la prenotazione
-          disabled={formStatus.loading}
+          disabled={formStatus.loading || !canSearch}
         >
           {formStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Cerca corse</Text>}
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.ctaButton, styles.ctaSecondary, styles.fullWidthButton, !hasValidRouteSelection && styles.disabledButton]}
+          onPress={onOpenRouteInMaps}
+          disabled={!hasValidRouteSelection}
+        >
+          <Text style={[styles.ctaText, styles.ctaTextDark]}>Apri percorso su Google Maps</Text>
         </TouchableOpacity>
         {formStatus.error ? (
           <View style={{ marginTop: 10, padding: 10, backgroundColor: '#fee2e2', borderRadius: 8 }}>
@@ -4944,6 +5066,12 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     color: '#475569',
     fontWeight: '600',
+  },
+  autocompleteSelectionHint: {
+    marginTop: 6,
+    color: '#bfdbfe',
+    fontSize: 12,
+    fontWeight: '700',
   },
   autocompleteError: {
     paddingHorizontal: 12,
