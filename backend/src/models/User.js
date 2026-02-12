@@ -75,7 +75,7 @@ const userSchema = new mongoose.Schema(
     universityIdEncrypted: encryptedFieldSchema,
     role: {
       type: String,
-      enum: ['driver', 'passenger'],
+      enum: ['driver', 'passenger', 'admin'],
       default: 'passenger',
     },
     emailVerifiedAt: {
