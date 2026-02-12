@@ -880,17 +880,18 @@ export default function App() {
   const [modalVisible, setModalVisible] = useState(false);
   const [newRide, setNewRide] = useState({
     from: '',
-    fromLat: null, // Nuovo
-    fromLng: null, // Nuovo
-    fromPlaceId: '', // Nuovo
+    fromLat: null,
+    fromLng: null,
+    fromPlaceId: '',
+    fromSelected: false,
     to: '',
-    toLat: null, // Nuovo
-    toLng: null, // Nuovo
-    toPlaceId: '', // Nuovo
-    date: '', 
+    toLat: null,
+    toLng: null,
+    toPlaceId: '',
+    toSelected: false,
+    date: '',
     time: '',
     seats: '3',
-    price: '5'
   });
   // Stato per il recap acquisto
   const [bookingModalVisible, setBookingModalVisible] = useState(false);
@@ -908,6 +909,13 @@ export default function App() {
     licenseDocument: null,
     rcAutoCoverageDocument: null,
   });
+  const [activeNewRideAutocompleteField, setActiveNewRideAutocompleteField] = useState(null);
+  const [newRideAutocompleteState, setNewRideAutocompleteState] = useState({
+    from: { loading: false, error: '', items: [] },
+    to: { loading: false, error: '', items: [] },
+  });
+  const newRideAutocompleteDebounceRef = useRef({ from: null, to: null });
+  const newRideAutocompleteRequestRef = useRef({ from: 0, to: 0 });
 
   // GESTIONE DEEP LINKING (Login OAuth)
   useEffect(() => {
@@ -1755,21 +1763,53 @@ export default function App() {
     const now = new Date();
     setNewRide({
       from: '',
+      fromLat: null,
+      fromLng: null,
+      fromPlaceId: '',
+      fromSelected: false,
       to: '',
+      toLat: null,
+      toLng: null,
+      toPlaceId: '',
+      toSelected: false,
       date: now.toISOString().split('T')[0], // YYYY-MM-DD
       time: now.toTimeString().slice(0, 5),  // HH:mm
       seats: '3',
-      price: '5'
     });
+    clearNewRideSuggestions('from');
+    clearNewRideSuggestions('to');
+    setActiveNewRideAutocompleteField(null);
     setModalVisible(true);
   };
+
+  const calculatePrice = useCallback(() => 5, []);
 
   // 2. Invia i dati al backend
   const submitNewRide = async () => {
     setFormStatus({ loading: true, error: '', success: '' });
 
     try {
+      if (!newRide.from.trim() || !newRide.to.trim() || !newRide.date.trim() || !newRide.time.trim()) {
+        throw new Error('Compila tutti i campi obbligatori.');
+      }
+
+      if (!newRide.fromSelected || !newRide.toSelected || !newRide.fromPlaceId || !newRide.toPlaceId) {
+        throw new Error('Seleziona partenza e destinazione dai suggerimenti disponibili.');
+      }
+
       const isoDateTime = new Date(`${newRide.date}T${newRide.time}:00`).toISOString();
+      const seats = Number.parseInt(newRide.seats, 10);
+      if (!Number.isInteger(seats) || seats < 1) {
+        throw new Error('Inserisci un numero di posti valido.');
+      }
+      const computedPrice = calculatePrice({
+        fromPlaceId: newRide.fromPlaceId,
+        toPlaceId: newRide.toPlaceId,
+        fromName: newRide.from,
+        toName: newRide.to,
+      });
+
+      console.log("LOLOL")
 
       await apiFetch('/rides', {
         method: 'POST',
@@ -1786,8 +1826,8 @@ export default function App() {
           toPlaceId: newRide.toPlaceId,
 
           time: isoDateTime,
-          seats: parseInt(newRide.seats),
-          price: parseFloat(newRide.price),
+          seats,
+          price: computedPrice,
           status: 'scheduled'
         })
       });
@@ -1898,6 +1938,101 @@ export default function App() {
     },
     [apiFetch, useMockData]
   );
+
+  useEffect(() => {
+    return () => {
+      if (newRideAutocompleteDebounceRef.current.from) {
+        clearTimeout(newRideAutocompleteDebounceRef.current.from);
+      }
+      if (newRideAutocompleteDebounceRef.current.to) {
+        clearTimeout(newRideAutocompleteDebounceRef.current.to);
+      }
+    };
+  }, []);
+
+  const clearNewRideSuggestions = useCallback((field) => {
+    setNewRideAutocompleteState(prev => ({
+      ...prev,
+      [field]: { ...prev[field], loading: false, error: '', items: [] },
+    }));
+  }, []);
+
+  const fetchNewRideSuggestions = useCallback(
+    (field, value) => {
+      const nextValue = value.trim();
+
+      if (newRideAutocompleteDebounceRef.current[field]) {
+        clearTimeout(newRideAutocompleteDebounceRef.current[field]);
+      }
+
+      if (nextValue.length < AUTOCOMPLETE_MIN_CHARS) {
+        clearNewRideSuggestions(field);
+        return;
+      }
+
+      setNewRideAutocompleteState(prev => ({
+        ...prev,
+        [field]: { ...prev[field], loading: true, error: '' },
+      }));
+
+      newRideAutocompleteDebounceRef.current[field] = setTimeout(async () => {
+        const requestId = newRideAutocompleteRequestRef.current[field] + 1;
+        newRideAutocompleteRequestRef.current[field] = requestId;
+
+        try {
+          const items = await handleFetchLocationSuggestions(nextValue);
+          if (newRideAutocompleteRequestRef.current[field] !== requestId) {
+            return;
+          }
+
+          setNewRideAutocompleteState(prev => ({
+            ...prev,
+            [field]: { loading: false, error: '', items: Array.isArray(items) ? items : [] },
+          }));
+        } catch (_error) {
+          if (newRideAutocompleteRequestRef.current[field] !== requestId) {
+            return;
+          }
+
+          setNewRideAutocompleteState(prev => ({
+            ...prev,
+            [field]: { ...prev[field], loading: false, error: 'Autocomplete non disponibile' },
+          }));
+        }
+      }, AUTOCOMPLETE_DEBOUNCE_MS);
+    },
+    [clearNewRideSuggestions, handleFetchLocationSuggestions]
+  );
+
+  const handleNewRideLocationChange = useCallback((field, value) => {
+    const placeKey = `${field}PlaceId`;
+    const selectedKey = `${field}Selected`;
+
+    setNewRide(prev => ({
+      ...prev,
+      [field]: value,
+      [placeKey]: '',
+      [selectedKey]: false,
+    }));
+
+    fetchNewRideSuggestions(field, value);
+  }, [fetchNewRideSuggestions]);
+
+  const selectNewRideSuggestion = useCallback((field, suggestion) => {
+    const placeKey = `${field}PlaceId`;
+    const selectedKey = `${field}Selected`;
+    const description = suggestion.description || suggestion.mainText || '';
+
+    setNewRide(prev => ({
+      ...prev,
+      [field]: description,
+      [placeKey]: suggestion.placeId || '',
+      [selectedKey]: Boolean(suggestion.placeId),
+    }));
+
+    clearNewRideSuggestions(field);
+    setActiveNewRideAutocompleteField(null);
+  }, [clearNewRideSuggestions]);
 
   // Modifica questa funzione dentro App()
   const handleSearchRides = async () => {
@@ -2908,16 +3043,80 @@ export default function App() {
               style={styles.inputField}
               placeholder="Partenza (es. Trento)"
               value={newRide.from}
-              onChangeText={(t) => setNewRide({ ...newRide, from: t })}
+              onChangeText={(t) => handleNewRideLocationChange('from', t)}
+              onFocus={() => setActiveNewRideAutocompleteField('from')}
+              onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'from' ? null : prev)), 120)}
             />
+            {activeNewRideAutocompleteField === 'from' ? (
+              <View style={styles.autocompletePanel}>
+                {newRideAutocompleteState.from.loading ? (
+                  <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+                ) : null}
+                {!newRideAutocompleteState.from.loading && newRideAutocompleteState.from.error ? (
+                  <Text style={styles.autocompleteError}>{newRideAutocompleteState.from.error}</Text>
+                ) : null}
+                {!newRideAutocompleteState.from.loading && !newRideAutocompleteState.from.error
+                && newRideAutocompleteState.from.items.length > 0
+                  ? newRideAutocompleteState.from.items.map((item, index) => (
+                    <TouchableOpacity
+                      key={`${item.placeId || item.description}-${index}`}
+                      style={styles.autocompleteItem}
+                      onPress={() => selectNewRideSuggestion('from', item)}
+                    >
+                      <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
+                      {item.secondaryText ? (
+                        <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
+                      ) : null}
+                    </TouchableOpacity>
+                  ))
+                  : null}
+              </View>
+            ) : null}
+            {newRide.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.fromSelected ? (
+              <Text style={styles.autocompleteSelectionHintModal}>
+                Seleziona la partenza dai suggerimenti.
+              </Text>
+            ) : null}
 
             <Text style={styles.label}>A</Text>
             <TextInput
               style={styles.inputField}
               placeholder="Destinazione (es. Povo)"
               value={newRide.to}
-              onChangeText={(t) => setNewRide({ ...newRide, to: t })}
+              onChangeText={(t) => handleNewRideLocationChange('to', t)}
+              onFocus={() => setActiveNewRideAutocompleteField('to')}
+              onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'to' ? null : prev)), 120)}
             />
+            {activeNewRideAutocompleteField === 'to' ? (
+              <View style={styles.autocompletePanel}>
+                {newRideAutocompleteState.to.loading ? (
+                  <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+                ) : null}
+                {!newRideAutocompleteState.to.loading && newRideAutocompleteState.to.error ? (
+                  <Text style={styles.autocompleteError}>{newRideAutocompleteState.to.error}</Text>
+                ) : null}
+                {!newRideAutocompleteState.to.loading && !newRideAutocompleteState.to.error
+                && newRideAutocompleteState.to.items.length > 0
+                  ? newRideAutocompleteState.to.items.map((item, index) => (
+                    <TouchableOpacity
+                      key={`${item.placeId || item.description}-${index}`}
+                      style={styles.autocompleteItem}
+                      onPress={() => selectNewRideSuggestion('to', item)}
+                    >
+                      <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
+                      {item.secondaryText ? (
+                        <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
+                      ) : null}
+                    </TouchableOpacity>
+                  ))
+                  : null}
+              </View>
+            ) : null}
+            {newRide.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.toSelected ? (
+              <Text style={styles.autocompleteSelectionHintModal}>
+                Seleziona la destinazione dai suggerimenti.
+              </Text>
+            ) : null}
 
             <View style={styles.row}>
               <View style={styles.col}>
@@ -2938,26 +3137,13 @@ export default function App() {
               </View>
             </View>
 
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <Text style={styles.label}>Posti</Text>
-                <TextInput
-                  style={styles.inputField}
-                  keyboardType="numeric"
-                  value={newRide.seats}
-                  onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
-                />
-              </View>
-              <View style={styles.col}>
-                <Text style={styles.label}>Prezzo (€)</Text>
-                <TextInput
-                  style={styles.inputField}
-                  keyboardType="numeric"
-                  value={newRide.price}
-                  onChangeText={(t) => setNewRide({ ...newRide, price: t })}
-                />
-              </View>
-            </View>
+            <Text style={styles.label}>Posti</Text>
+            <TextInput
+              style={styles.inputField}
+              keyboardType="numeric"
+              value={newRide.seats}
+              onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
+            />
 
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -5070,6 +5256,12 @@ const styles = StyleSheet.create({
   autocompleteSelectionHint: {
     marginTop: 6,
     color: '#bfdbfe',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  autocompleteSelectionHintModal: {
+    marginTop: 6,
+    color: '#334155',
     fontSize: 12,
     fontWeight: '700',
   },

@@ -79,30 +79,67 @@ async function ensureRideParticipant(rideId, userId) {
 
 // Funzione Mock per calcolare prezzo e durata (in futuro userà Google Maps API)
 const calculateTripMetrics = (from, to) => {
-  const f = from.toLowerCase();
-  const t = to.toLowerCase();
-  
-  // Simulazione distanze note
-  if ((f.includes('trento') && t.includes('povo')) || (f.includes('povo') && t.includes('trento'))) {
-    return { price: 1.50, duration: '15 min', distance: 5 };
-  }
-  if ((f.includes('trento') && t.includes('rovereto')) || (f.includes('rovereto') && t.includes('trento'))) {
-    return { price: 4.00, duration: '25 min', distance: 25 };
-  }
   
   // Default generico
   return { price: 2.50, duration: '20 min', distance: 10 };
 };
 
+// Funzione helper per scaricare le coordinate da un Place ID
+async function fetchCoordinates(placeId) {
+  if (!placeId || !GOOGLE_PLACES_API_KEY) return null;
+  
+  try {
+    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&fields=geometry&key=${GOOGLE_PLACES_API_KEY}`;
+    const response = await fetch(url);
+    const data = await response.json();
+    
+    if (data.status === 'OK' && data.result?.geometry?.location) {
+      return {
+        lat: data.result.geometry.location.lat,
+        lng: data.result.geometry.location.lng
+      };
+    }
+  } catch (error) {
+    console.error("Errore fetch dettagli place:", error);
+  }
+  return null;
+}
+
 router.post(
   '/',
   authenticate,
-  // validate(rideCreationSchema), // Attivalo quando il frontend è pronto
   asyncHandler(async (req, res) => {
-    const { fromName, fromLat, fromLng, fromPlaceId, toName, toLat, toLng, toPlaceId, time, seats, price } = req.body;
+    let { 
+      fromName, fromLat, fromLng, fromPlaceId, 
+      toName, toLat, toLng, toPlaceId, 
+      time, seats, price 
+    } = req.body;
 
-    // TODO: Qui integreremo Google Directions API per calcolare distanza reale
-    // Per ora usiamo i dati simulati ma salviamo la struttura corretta
+    // 1. RECUPERO COORDINATE PARTENZA (Se mancano)
+    if ((!fromLat || !fromLng) && fromPlaceId) {
+      console.log(`Recupero coordinate per partenza: ${fromName} (${fromPlaceId})`);
+      const coords = await fetchCoordinates(fromPlaceId);
+      if (coords) {
+        fromLat = coords.lat;
+        fromLng = coords.lng;
+      }
+    }
+
+    // 2. RECUPERO COORDINATE ARRIVO (Se mancano)
+    if ((!toLat || !toLng) && toPlaceId) {
+      console.log(`Recupero coordinate per arrivo: ${toName} (${toPlaceId})`);
+      const coords = await fetchCoordinates(toPlaceId);
+      if (coords) {
+        toLat = coords.lat;
+        toLng = coords.lng;
+      }
+    }
+
+    // 3. Fallback di sicurezza (Se fallisce anche Google, usiamo Trento/Povo per non crashare)
+    if (!fromLat || !fromLng) { fromLat = 46.06748; fromLng = 11.12118; }
+    if (!toLat || !toLng)     { toLat = 46.06642; toLng = 11.14966; }
+
+    // --- Calcolo Metriche ---
     const metrics = calculateTripMetrics(fromName, toName); 
     const finalPrice = price || metrics.price;
 
@@ -110,11 +147,10 @@ router.post(
       driverId: req.user._id,
       driver: req.user.name,
       
-      // COSTRUZIONE OGGETTO GEOJSON
       from: {
         name: fromName,
         placeId: fromPlaceId,
-        geometry: { type: 'Point', coordinates: [fromLng, fromLat] } // Nota: [Longitudine, Latitudine]
+        geometry: { type: 'Point', coordinates: [fromLng, fromLat] } 
       },
       to: {
         name: toName,
@@ -122,9 +158,8 @@ router.post(
         geometry: { type: 'Point', coordinates: [toLng, toLat] }
       },
       
-      distanceValue: metrics.distance * 1000, // Simulato in metri
-      durationValue: parseInt(metrics.duration) * 60, // Simulato in secondi
-
+      distanceValue: metrics.distance * 1000,
+      durationValue: parseInt(metrics.duration) * 60,
       time,
       seats,
       price: finalPrice,

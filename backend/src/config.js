@@ -12,6 +12,7 @@ export const MOCK_MODE = process.env.MOCK_MODE === 'true';
 export const MONGODB_URI = process.env.MONGODB_URI;
 export const EMAIL_ENABLED = process.env.EMAIL_ENABLED === 'true';
 
+
 const secret = process.env.JWT_SECRET;
 
 if (!secret) {
