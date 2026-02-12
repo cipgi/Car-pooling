@@ -263,6 +263,10 @@ const profileSettingsFromLegacyPreferences = preferences => {
   });
 };
 
+const getCourseTypeLabel = value => (
+  COURSE_TYPE_OPTIONS.find(option => option.value === value)?.label || ''
+);
+
 const buildPreferenceChips = settings => {
   const musicLabel = `Musica: ${(settings.musicGenres || []).join(', ') || 'Nessuna preferenza'}`;
   const talkLabel = settings.talkativeness === 'Tranquillo' ? 'Viaggio tranquillo' : 'Socievole';
@@ -277,6 +281,7 @@ const hasCustomProfileSettings = settings => {
     normalized.musicGenres.join('|') !== DEFAULT_PROFILE_SETTINGS.musicGenres.join('|') ||
     normalized.talkativeness !== DEFAULT_PROFILE_SETTINGS.talkativeness ||
     normalized.petsAllowed !== DEFAULT_PROFILE_SETTINGS.petsAllowed ||
+    Boolean(normalized.studyPathType) ||
     Boolean(normalized.studyCourseName)
   );
 };
@@ -1870,6 +1875,8 @@ export default function App() {
       musicGenres: normalized.musicGenres,
       talkativeness: normalized.talkativeness,
       petsAllowed: normalized.petsAllowed,
+      studyPathType: normalized.studyPathType,
+      studyCourseName: normalized.studyCourseName,
     };
     const nextHistory = [historyEntry, ...profileHistory];
 
@@ -3297,6 +3304,10 @@ function ProfileScreen({
   const selectedCourseTypeLabel = COURSE_TYPE_OPTIONS.find(
     option => option.value === draft.studyPathType
   )?.label;
+  const selectedProfileCourseTypeLabel = getCourseTypeLabel(profileSettings.studyPathType);
+  const selectedProfileStudyLabel = [selectedProfileCourseTypeLabel, profileSettings.studyCourseName]
+    .filter(Boolean)
+    .join(' ');
   const availableStudyCourses = COURSE_OPTIONS_BY_TYPE[draft.studyPathType] || [];
 
   useEffect(() => {
@@ -3389,6 +3400,10 @@ function ProfileScreen({
         </View>
       </View>
       <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Percorso di studi</Text>
+        <Text style={styles.subtleText}>{selectedProfileStudyLabel || 'Non impostato'}</Text>
+      </View>
+      <View style={styles.card}>
         <Text style={styles.sectionTitle}>Impostazioni account</Text>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>Indirizzi salvati</Text>
@@ -3404,7 +3419,7 @@ function ProfileScreen({
       </View>
 
       <Modal visible={isEditing} transparent animationType="fade" onRequestClose={closeEditor}>
-        <View style={styles.modalOverlay}>
+        <View style={styles.profileModalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.sectionTitle}>Modifica profilo</Text>
@@ -4335,7 +4350,7 @@ const styles = StyleSheet.create({
   },
   routeMeta: { alignItems: 'flex-end' },
   centered: { justifyContent: 'center', alignItems: 'center' },
-  modalOverlay: {
+  profileModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
     alignItems: 'center',
