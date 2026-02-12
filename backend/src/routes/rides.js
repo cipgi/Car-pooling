@@ -9,6 +9,7 @@ import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendBookingCreatedEmails } from '../services/notifications.js';
+import { GOOGLE_PLACES_API_KEY } from '../config.js';
 
 const router = express.Router();
 
@@ -46,6 +47,12 @@ const messageSchema = Joi.object({
 
 const messageQuerySchema = Joi.object({
   bookingId: Joi.string().hex().length(24),
+});
+
+const placesAutocompleteQuerySchema = Joi.object({
+  input: Joi.string().trim().min(3).max(200).required(),
+  language: Joi.string().trim().lowercase().length(2).default('it'),
+  country: Joi.string().trim().uppercase().length(2).default('IT'),
 });
 
 async function ensureRideParticipant(rideId, userId) {
@@ -214,6 +221,50 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   // Restituiamo direttamente "rides". Il frontend (App.js) sa già come gestirlo.
   res.json({ rides }); 
 }));
+
+router.get(
+  '/places/autocomplete',
+  authenticate,
+  validate(placesAutocompleteQuerySchema, 'query'),
+  asyncHandler(async (req, res) => {
+    if (!GOOGLE_PLACES_API_KEY) {
+      return res.status(503).json({ message: 'Autocomplete indirizzi non configurato sul server' });
+    }
+
+    const { input, language, country } = req.query;
+    const params = new URLSearchParams({
+      input,
+      language,
+      key: GOOGLE_PLACES_API_KEY,
+      components: `country:${country.toLowerCase()}`,
+      types: 'geocode',
+    });
+
+    const response = await fetch(`https://maps.googleapis.com/maps/api/place/autocomplete/json?${params.toString()}`);
+    const payload = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      return res.status(502).json({ message: 'Errore HTTP da Google Places' });
+    }
+
+    const status = payload?.status;
+    if (status !== 'OK' && status !== 'ZERO_RESULTS') {
+      const reason = payload?.error_message || status || 'UNKNOWN_ERROR';
+      return res.status(502).json({ message: `Errore Google Places: ${reason}` });
+    }
+
+    const items = Array.isArray(payload?.predictions)
+      ? payload.predictions.slice(0, 6).map(prediction => ({
+          description: prediction?.description || '',
+          placeId: prediction?.place_id || '',
+          mainText: prediction?.structured_formatting?.main_text || prediction?.description || '',
+          secondaryText: prediction?.structured_formatting?.secondary_text || '',
+        }))
+      : [];
+
+    return res.json({ items });
+  })
+);
 
 router.get(
   '/:rideId/messages',

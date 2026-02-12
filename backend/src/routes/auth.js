@@ -13,6 +13,7 @@ import {
 import Session from '../models/Session.js';
 import User from '../models/User.js';
 import RewardTransaction from '../models/RewardTransaction.js';
+import DriverVerificationRequest from '../models/DriverVerificationRequest.js';
 import { authenticate } from '../middleware/auth.js';
 import {
   createAccessToken,
@@ -22,12 +23,223 @@ import {
   refreshExpirationDate,
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { encryptBinary } from '../utils/crypto.js';
 import {
   sendProfileThanksEmail,
   sendWelcomeEmail,
 } from '../services/notifications.js';
+import { sendEmail } from '../utils/email.js';
 
 const router = express.Router();
+const MAX_DRIVER_DOC_BYTES = 5 * 1024 * 1024;
+const ALLOWED_DRIVER_DOC_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+]);
+const DRIVER_VERIFICATION_ACTIVE_STATUSES = ['submitted', 'in_review'];
+
+function normalizeDriverVerificationStatus(status) {
+  if (status === 'denied') {
+    return 'rejected';
+  }
+  return status;
+}
+
+function serializeDriverVerificationRequest(request) {
+  if (!request) {
+    return null;
+  }
+
+  return {
+    id: request._id.toString(),
+    status: normalizeDriverVerificationStatus(request.status),
+    submittedAt: request.submittedAt || request.createdAt || null,
+    reviewedAt: request.review?.reviewedAt || null,
+    reviewNotes: request.review?.notes || '',
+  };
+}
+
+function resolveDriverVerificationOperatorEmail() {
+  const configuredEmail = process.env.DRIVER_VERIFICATION_OPERATOR_EMAIL;
+  if (configuredEmail && configuredEmail.trim()) {
+    return configuredEmail.trim();
+  }
+  return 'trentingo.unitn@gmail.com';
+}
+
+function sanitizeFileName(value) {
+  if (!value) {
+    return 'document';
+  }
+  return String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+function parseBase64Payload(rawValue) {
+  if (typeof rawValue !== 'string') {
+    return null;
+  }
+
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const payload = trimmed.startsWith('data:')
+    ? trimmed.slice(trimmed.indexOf(',') + 1)
+    : trimmed;
+  const normalized = payload.replace(/\s+/g, '');
+
+  if (!normalized || normalized.length % 4 === 1) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/=]+$/.test(normalized)) {
+    return null;
+  }
+
+  try {
+    const decoded = Buffer.from(normalized, 'base64');
+    return decoded.length ? decoded : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function hasPdfSignature(buffer) {
+  return buffer.length >= 5 && buffer.subarray(0, 5).toString('utf8') === '%PDF-';
+}
+
+function hasPngSignature(buffer) {
+  if (buffer.length < 8) {
+    return false;
+  }
+  const expected = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  return expected.every((value, index) => buffer[index] === value);
+}
+
+function hasJpegSignature(buffer) {
+  return (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  );
+}
+
+function matchesMimeSignature(mimeType, buffer) {
+  if (mimeType === 'application/pdf') {
+    return hasPdfSignature(buffer);
+  }
+  if (mimeType === 'image/png') {
+    return hasPngSignature(buffer);
+  }
+  if (mimeType === 'image/jpeg') {
+    return hasJpegSignature(buffer);
+  }
+  return false;
+}
+
+function buildDriverDocument(rawDocument, kind, label) {
+  const originalFileName = String(rawDocument?.originalFileName || '').trim();
+  const mimeType = String(rawDocument?.mimeType || '')
+    .trim()
+    .toLowerCase();
+  const declaredSize = Number(rawDocument?.sizeBytes);
+  const rawBase64 = rawDocument?.base64Data;
+
+  if (!originalFileName || !mimeType || !rawBase64 || !Number.isFinite(declaredSize)) {
+    throw new Error(`Documento ${label}: dati mancanti o non validi`);
+  }
+  if (!ALLOWED_DRIVER_DOC_MIME_TYPES.has(mimeType)) {
+    throw new Error(
+      `Documento ${label}: formato non supportato. Usa solo PDF, PNG o JPEG`
+    );
+  }
+  if (declaredSize <= 0) {
+    throw new Error(`Documento ${label}: dimensione non valida`);
+  }
+  if (declaredSize > MAX_DRIVER_DOC_BYTES) {
+    throw new Error(`Documento ${label}: dimensione massima consentita 5 MB`);
+  }
+
+  const binary = parseBase64Payload(rawBase64);
+  if (!binary) {
+    throw new Error(`Documento ${label}: contenuto base64 non valido`);
+  }
+  if (binary.length !== declaredSize) {
+    throw new Error(`Documento ${label}: dimensione dichiarata non coerente`);
+  }
+  if (!matchesMimeSignature(mimeType, binary)) {
+    throw new Error(`Documento ${label}: il file non rispetta il formato dichiarato`);
+  }
+
+  const encryptedBlob = encryptBinary(binary);
+  if (!encryptedBlob) {
+    throw new Error(`Documento ${label}: impossibile cifrare il file`);
+  }
+
+  return {
+    document: {
+      kind,
+      originalFileName,
+      mimeType,
+      sizeBytes: declaredSize,
+      sha256: crypto.createHash('sha256').update(binary).digest('hex'),
+      encryptedBlob,
+    },
+    attachment: {
+      filename: `${kind}-${sanitizeFileName(originalFileName)}`,
+      content: binary,
+      contentType: mimeType,
+    },
+  };
+}
+
+async function applyDriverVerificationOutcome(user, latestRequest) {
+  if (!user || !latestRequest) {
+    return;
+  }
+
+  const status = latestRequest.status;
+  let shouldSave = false;
+
+  if (
+    (status === 'rejected' || status === 'denied') &&
+    user.identityStatus === 'pending' &&
+    user.role !== 'driver'
+  ) {
+    user.identityStatus = 'unverified';
+    shouldSave = true;
+  }
+
+  if (
+    (status === 'submitted' || status === 'in_review') &&
+    user.identityStatus !== 'pending' &&
+    user.role !== 'driver'
+  ) {
+    user.identityStatus = 'pending';
+    shouldSave = true;
+  }
+
+  if (status === 'approved') {
+    if (user.role !== 'driver') {
+      user.role = 'driver';
+      shouldSave = true;
+    }
+    if (user.identityStatus !== 'verified') {
+      user.identityStatus = 'verified';
+      shouldSave = true;
+    }
+    if (!user.identityVerifiedAt) {
+      user.identityVerifiedAt = latestRequest.review?.reviewedAt || new Date();
+      shouldSave = true;
+    }
+  }
+
+  if (shouldSave) {
+    await user.save();
+  }
+}
 
 async function issueTokens(userId) {
   const refreshToken = createRefreshToken();
@@ -529,10 +741,130 @@ router.post(
   })
 );
 
-router.get('/me', authenticate, (req, res) => {
-  const user = req.user.toJSON();
-  return res.json({ user, verification: user.verification, gdpr: user.gdpr });
-});
+router.get(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const latestDriverVerification = await DriverVerificationRequest.findOne({
+      user: req.user._id,
+    }).sort({ createdAt: -1 });
+
+    await applyDriverVerificationOutcome(req.user, latestDriverVerification);
+
+    const user = req.user.toJSON();
+
+    return res.json({
+      user,
+      verification: user.verification,
+      gdpr: user.gdpr,
+      driverVerification: serializeDriverVerificationRequest(latestDriverVerification),
+    });
+  })
+);
+
+router.post(
+  '/driver-verification/request',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (req.user.role === 'driver' && req.user.identityStatus === 'verified') {
+      return res
+        .status(409)
+        .json({ message: 'Sei già abilitato come autista verificato' });
+    }
+
+    const activeRequest = await DriverVerificationRequest.findOne({
+      user: req.user._id,
+      status: { $in: DRIVER_VERIFICATION_ACTIVE_STATUSES },
+    }).sort({ createdAt: -1 });
+
+    if (activeRequest) {
+      return res.status(409).json({
+        message:
+          'Hai già una richiesta attiva. Attendi la verifica prima di inviarne una nuova',
+      });
+    }
+
+    const { licenseDocument, rcAutoCoverageDocument, insuranceOrRevisionDocument } =
+      req.body || {};
+    const coverageDocument = rcAutoCoverageDocument || insuranceOrRevisionDocument;
+
+    let preparedLicense;
+    let preparedCoverage;
+
+    try {
+      preparedLicense = buildDriverDocument(
+        licenseDocument,
+        'license',
+        'Patente'
+      );
+      preparedCoverage = buildDriverDocument(
+        coverageDocument,
+        'rc_auto_coverage',
+        'Copertura RC Auto'
+      );
+    } catch (error) {
+      return res.status(400).json({ message: error.message });
+    }
+
+    const previousIdentityStatus = req.user.identityStatus;
+    const previousRole = req.user.role;
+    const previousIdentityVerifiedAt = req.user.identityVerifiedAt;
+
+    if (req.user.role !== 'driver') {
+      req.user.identityStatus = 'pending';
+    }
+    await req.user.save();
+
+    const driverVerificationRequest = await DriverVerificationRequest.create({
+      user: req.user._id,
+      status: 'submitted',
+      documents: [preparedLicense.document, preparedCoverage.document],
+      submittedAt: new Date(),
+    });
+
+    const operatorEmail = resolveDriverVerificationOperatorEmail();
+    const subject = `Nuova richiesta verifica autista - ${req.user.email}`;
+    const text = [
+      'Nuova richiesta per diventare autista.',
+      '',
+      `Utente: ${req.user.name || 'N/D'} <${req.user.email}>`,
+      `User ID: ${req.user._id.toString()}`,
+      `Request ID: ${driverVerificationRequest._id.toString()}`,
+      `Inviata il: ${driverVerificationRequest.submittedAt.toISOString()}`,
+      '',
+      'In allegato i documenti caricati (patente e copertura RC Auto).',
+    ].join('\n');
+
+    try {
+      await sendEmail({
+        to: operatorEmail,
+        subject,
+        text,
+        attachments: [preparedLicense.attachment, preparedCoverage.attachment],
+      });
+    } catch (error) {
+      await DriverVerificationRequest.deleteOne({
+        _id: driverVerificationRequest._id,
+      });
+      req.user.identityStatus = previousIdentityStatus;
+      req.user.role = previousRole;
+      req.user.identityVerifiedAt = previousIdentityVerifiedAt;
+      await req.user.save();
+      return res.status(502).json({
+        message:
+          "Impossibile inoltrare i documenti all'operatore. Riprova tra qualche minuto",
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Richiesta inviata con successo',
+      user: req.user.toJSON(),
+      driverVerification: serializeDriverVerificationRequest(
+        driverVerificationRequest
+      ),
+    });
+  })
+);
 
 router.post(
   '/thanks-email',

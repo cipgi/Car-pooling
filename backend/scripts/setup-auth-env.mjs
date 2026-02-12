@@ -52,6 +52,7 @@ const keysOrder = [
   'OAUTH_UNITN_CLIENT_ID',
   'OAUTH_UNITN_CLIENT_SECRET',
   'OAUTH_REDIRECT_URI',
+  'GOOGLE_PLACES_API_KEY',
 ];
 
 const out = [

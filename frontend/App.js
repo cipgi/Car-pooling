@@ -26,9 +26,12 @@ import {
   rideRequests as mockRideRequests,
   messages as mockChatMessages,
 } from './src/data/mockData';
+import { TERMS_AND_CONDITIONS_TEXT } from './src/data/termsAndConditions';
 
 const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
+const AUTOCOMPLETE_MIN_CHARS = 3;
+const AUTOCOMPLETE_DEBOUNCE_MS = 300;
 const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
 
 const resolveApiBase = () => {
@@ -50,6 +53,15 @@ const API_BASE = resolveApiBase();
 const AUTH_MODE_KEY = 'authMode';
 const PROFILE_SETTINGS_KEY = 'profileSettings';
 const PROFILE_HISTORY_KEY = 'profileHistory';
+const TERMS_ACCEPTED_KEY = 'termsAccepted';
+const DRIVER_VERIFICATION_MAX_DOC_BYTES = 5 * 1024 * 1024;
+const DRIVER_VERIFICATION_ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+]);
+const DRIVER_VERIFICATION_PENDING_STATUSES = new Set(['submitted', 'in_review']);
+const DRIVER_VERIFICATION_DENIED_STATUSES = new Set(['denied', 'rejected']);
 
 const MUSIC_GENRE_OPTIONS = [
   'Rock/Indie',
@@ -190,6 +202,45 @@ const DEFAULT_PROFILE_SETTINGS = {
   petsAllowed: true,
   studyPathType: '',
   studyCourseName: '',
+};
+
+const inferMimeTypeFromFileName = (fileName = '') => {
+  const lowerFileName = String(fileName).toLowerCase();
+  if (lowerFileName.endsWith('.pdf')) {
+    return 'application/pdf';
+  }
+  if (lowerFileName.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (lowerFileName.endsWith('.jpeg') || lowerFileName.endsWith('.jpg')) {
+    return 'image/jpeg';
+  }
+  return '';
+};
+
+const readFileAsBase64 = file => (
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64Data = result.includes(',') ? result.split(',')[1] : '';
+      if (!base64Data) {
+        reject(new Error('Impossibile leggere il file selezionato'));
+        return;
+      }
+      resolve(base64Data);
+    };
+    reader.onerror = () => reject(new Error('Errore durante la lettura del file'));
+    reader.readAsDataURL(file);
+  })
+);
+
+const formatDocumentSize = sizeBytes => {
+  const normalized = Number(sizeBytes || 0);
+  if (!Number.isFinite(normalized) || normalized <= 0) {
+    return '0 MB';
+  }
+  return `${(normalized / (1024 * 1024)).toFixed(2)} MB`;
 };
 
 const parseJson = value => {
@@ -364,6 +415,7 @@ const tabs = [
 const menuItems = [
   { id: 'report', label: 'Report', icon: '🚩' },
   { id: 'rewards-history', label: 'Storico rewards', icon: '📜' },
+  { id: 'driver-verification', label: 'Diventa autista', icon: '🛡️' },
   { id: 'delete-account', label: 'Elimina account', icon: '🗑️' },
 ];
 const REPORT_TYPE_OPTIONS = [
@@ -747,6 +799,9 @@ export default function App() {
   const [authToken, setAuthToken] = useState(null);
   const [refreshToken, setRefreshToken] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsReady, setTermsReady] = useState(false);
+  const [termsSubmitting, setTermsSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [useMockData, setUseMockData] = useState(false);
@@ -807,6 +862,13 @@ export default function App() {
   const [searchResults, setSearchResults] = useState([]);
   // Serve per capire se l'utente ha premuto "Cerca" almeno una volta
   const [searchHasRun, setSearchHasRun] = useState(false);
+  const [driverVerification, setDriverVerification] = useState(null);
+  const [driverVerificationModalVisible, setDriverVerificationModalVisible] = useState(false);
+  const [driverVerificationSubmitting, setDriverVerificationSubmitting] = useState(false);
+  const [driverVerificationForm, setDriverVerificationForm] = useState({
+    licenseDocument: null,
+    rcAutoCoverageDocument: null,
+  });
 
   // GESTIONE DEEP LINKING (Login OAuth)
   useEffect(() => {
@@ -896,12 +958,14 @@ export default function App() {
         savedAuthMode,
         savedProfileSettings,
         savedProfileHistory,
+        savedTermsAccepted,
       ] = await Promise.all([
         storage.getItem('authToken'),
         storage.getItem('refreshToken'),
         storage.getItem(AUTH_MODE_KEY),
         storage.getItem(PROFILE_SETTINGS_KEY),
         storage.getItem(PROFILE_HISTORY_KEY),
+        storage.getItem(TERMS_ACCEPTED_KEY),
       ]);
 
       const isDemoSession =
@@ -918,6 +982,8 @@ export default function App() {
       if (savedRefreshToken) {
         setRefreshToken(savedRefreshToken);
       }
+      setTermsAccepted(savedTermsAccepted === 'true');
+      setTermsReady(true);
       const parsedProfileSettings = normalizeProfileSettings(
         parseJson(savedProfileSettings) || DEFAULT_PROFILE_SETTINGS
       );
@@ -1029,6 +1095,7 @@ export default function App() {
       setBookings(normalizedBookings);
       setRewards(getDefaultRewardsState());
       setChatMessages(mockChatMessages);
+      setDriverVerification(null);
 
       if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
         setChatTarget({
@@ -1084,6 +1151,7 @@ export default function App() {
         bio: activeProfileSettings.bio,
         preferences: buildPreferenceChips(activeProfileSettings),
       }));
+      setDriverVerification(profileResult.value.driverVerification || null);
     }
 
     if (rewardsResult.status === 'fulfilled') {
@@ -1190,10 +1258,13 @@ export default function App() {
     if (!token) {
       throw new Error('Token non ricevuto dal server.');
     }
+    const savedTermsAccepted = await storage.getItem(TERMS_ACCEPTED_KEY);
     setUseMockData(false);
     await storage.setItem('authToken', token);
     await storage.setItem(AUTH_MODE_KEY, 'live');
     setAuthToken(token);
+    setTermsAccepted(savedTermsAccepted === 'true');
+    setTermsReady(true);
     if (payload?.refreshToken) {
       await storage.setItem('refreshToken', payload.refreshToken);
       setRefreshToken(payload.refreshToken);
@@ -1212,6 +1283,7 @@ export default function App() {
         preferences: buildPreferenceChips(activeProfileSettings),
       }));
     }
+    setDriverVerification(payload?.driverVerification || null);
     setReportForm(DEFAULT_REPORT_FORM);
     setReportFormStatus({ loading: false, error: '', success: '' });
     setReports([]);
@@ -1269,11 +1341,14 @@ export default function App() {
     const activeProfileSettings = hasCustomProfileSettings(profileSettings)
       ? profileSettings
       : demoProfileSettings;
+    const savedTermsAccepted = await storage.getItem(TERMS_ACCEPTED_KEY);
 
     setUseMockData(true);
     setAuthError('');
     setAuthToken('demo-mock-token');
     setRefreshToken(null);
+    setTermsAccepted(savedTermsAccepted === 'true');
+    setTermsReady(true);
     setProfileSettings(activeProfileSettings);
     setUser(prev => ({
       ...fallbackUser,
@@ -1282,6 +1357,7 @@ export default function App() {
       bio: activeProfileSettings.bio,
       preferences: buildPreferenceChips(activeProfileSettings),
     }));
+    setDriverVerification(null);
     setRides(mockNextTrips.map(normalizeRide));
     setBookings(
       mockRideRequests.map((request, index) => {
@@ -1334,6 +1410,7 @@ export default function App() {
     await storage.removeItem(PROFILE_HISTORY_KEY);
     setAuthToken(null);
     setRefreshToken(null);
+    setTermsReady(true);
     setUseMockData(false);
     setBookings([]);
     setRides([]);
@@ -1352,6 +1429,13 @@ export default function App() {
     setActiveRewardRedemptions([]);
     setRewardExpiredNotice(false);
     setIsBurgerMenuOpen(false);
+    setDriverVerification(null);
+    setDriverVerificationModalVisible(false);
+    setDriverVerificationSubmitting(false);
+    setDriverVerificationForm({
+      licenseDocument: null,
+      rcAutoCoverageDocument: null,
+    });
     setReportForm(DEFAULT_REPORT_FORM);
     setReportFormStatus({ loading: false, error: '', success: '' });
     setReports([]);
@@ -1360,37 +1444,169 @@ export default function App() {
     setUser(fallbackUser);
   }, []);
 
-  // Funzione per diventare autista
-  const handleVerifyProfile = async () => {
-    setActionMessage('Verifica profilo in corso...');
+  const handleAcceptTerms = useCallback(async () => {
+    setTermsSubmitting(true);
     try {
-      const response = await apiFetch('/auth/verify-mock', { method: 'POST' });
-
-      // Aggiorniamo lo stato locale dell'utente con i nuovi dati dal server
-      if (response.user) {
-        setUser(prev => ({ ...prev, ...response.user }));
-        Alert.alert("Successo", "Ora sei un Autista verificato!");
-      }
-      setActionMessage('');
-    } catch (error) {
-      Alert.alert("Errore", error.message);
-      setActionMessage('');
+      await storage.setItem(TERMS_ACCEPTED_KEY, 'true');
+      setTermsAccepted(true);
+    } finally {
+      setTermsSubmitting(false);
     }
+  }, []);
+
+  const confirmDriverVerificationSubmit = async () => {
+    const message =
+      'i documenti inseriti sono corretti? è possibile avere solo una richiesta attiva alla volta.';
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      return window.confirm(message);
+    }
+
+    return new Promise(resolve => {
+      Alert.alert(
+        'Conferma invio',
+        message,
+        [
+          { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Conferma', onPress: () => resolve(true) },
+        ]
+      );
+    });
   };
 
-  // Funzione per tornare passeggero (Debug)
-  const handleResetProfile = async () => {
-    setActionMessage('Reset profilo in corso...');
-    try {
-      const response = await apiFetch('/auth/reset-mock', { method: 'POST' });
+  const resetDriverVerificationForm = () => {
+    setDriverVerificationForm({
+      licenseDocument: null,
+      rcAutoCoverageDocument: null,
+    });
+  };
 
-      if (response.user) {
-        setUser(prev => ({ ...prev, ...response.user }));
-        Alert.alert("Debug", "Profilo resettato a Passeggero.");
+  const openDriverVerificationFlow = () => {
+    const currentIdentityStatus =
+      user?.verification?.identityStatus || user?.identityStatus || 'unverified';
+
+    if (DRIVER_VERIFICATION_PENDING_STATUSES.has(driverVerification?.status)) {
+      Alert.alert(
+        'Richiesta già inviata',
+        'la richiesta è stata già inviata. Possono volerci fino a 48h per la verifica dei documenti da parte di un nostro operatore'
+      );
+      return;
+    }
+
+    if (currentIdentityStatus === 'verified' && user?.role === 'driver') {
+      Alert.alert('Profilo già verificato', 'Il tuo profilo è già abilitato come autista.');
+      return;
+    }
+
+    setDriverVerificationModalVisible(true);
+  };
+
+  const closeDriverVerificationFlow = () => {
+    if (driverVerificationSubmitting) {
+      return;
+    }
+    setDriverVerificationModalVisible(false);
+    resetDriverVerificationForm();
+  };
+
+  const pickDriverVerificationFile = async field => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      Alert.alert(
+        'Upload non disponibile',
+        "Il caricamento documenti è disponibile dalla versione web dell'app."
+      );
+      return;
+    }
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.pdf,.png,.jpeg,.jpg,application/pdf,image/png,image/jpeg';
+
+    input.onchange = async event => {
+      const selectedFile = event?.target?.files?.[0];
+      if (!selectedFile) {
+        return;
       }
-      setActionMessage('');
+
+      const mimeType = (selectedFile.type || inferMimeTypeFromFileName(selectedFile.name)).toLowerCase();
+
+      if (!DRIVER_VERIFICATION_ALLOWED_MIME_TYPES.has(mimeType)) {
+        Alert.alert(
+          'Formato non valido',
+          'Sono consentiti solo file PDF, PNG o JPEG.'
+        );
+        return;
+      }
+
+      if (selectedFile.size > DRIVER_VERIFICATION_MAX_DOC_BYTES) {
+        Alert.alert(
+          'File troppo grande',
+          'Ogni documento deve essere al massimo 5 MB.'
+        );
+        return;
+      }
+
+      try {
+        const base64Data = await readFileAsBase64(selectedFile);
+        setDriverVerificationForm(prev => ({
+          ...prev,
+          [field]: {
+            originalFileName: selectedFile.name,
+            mimeType,
+            sizeBytes: selectedFile.size,
+            base64Data,
+          },
+        }));
+      } catch (error) {
+        Alert.alert('Errore', error.message || 'Impossibile leggere il file selezionato.');
+      }
+    };
+
+    input.click();
+  };
+
+  const clearDriverVerificationFile = field => {
+    setDriverVerificationForm(prev => ({ ...prev, [field]: null }));
+  };
+
+  const handleSubmitDriverVerification = async () => {
+    if (!driverVerificationForm.licenseDocument || !driverVerificationForm.rcAutoCoverageDocument) {
+      Alert.alert(
+        'Documenti mancanti',
+        'Carica sia la patente sia il documento attestante copertura RC Auto valida.'
+      );
+      return;
+    }
+
+    const confirmed = await confirmDriverVerificationSubmit();
+    if (!confirmed) {
+      return;
+    }
+
+    setDriverVerificationSubmitting(true);
+    try {
+      const payload = await apiFetch('/auth/driver-verification/request', {
+        method: 'POST',
+        body: JSON.stringify({
+          licenseDocument: driverVerificationForm.licenseDocument,
+          rcAutoCoverageDocument: driverVerificationForm.rcAutoCoverageDocument,
+        }),
+      });
+
+      if (payload?.user) {
+        setUser(prev => ({ ...prev, ...payload.user }));
+      }
+      setDriverVerification(payload?.driverVerification || null);
+      setDriverVerificationModalVisible(false);
+      resetDriverVerificationForm();
+      Alert.alert(
+        'Richiesta inviata',
+        'Documenti inviati correttamente. La verifica può richiedere fino a 48h.'
+      );
     } catch (error) {
-      Alert.alert("Errore", error.message);
+      Alert.alert('Errore', error.message || 'Impossibile inviare la richiesta.');
+    } finally {
+      setDriverVerificationSubmitting(false);
     }
   };
 
@@ -1617,6 +1833,29 @@ export default function App() {
       setActionMessage(`Errore prenotazione: ${error.message}`);
     }
   };
+
+  const handleFetchLocationSuggestions = useCallback(
+    async (input) => {
+      if (useMockData) {
+        return [];
+      }
+
+      const normalizedInput = input.trim();
+      if (normalizedInput.length < AUTOCOMPLETE_MIN_CHARS) {
+        return [];
+      }
+
+      const params = new URLSearchParams({
+        input: normalizedInput,
+        language: 'it',
+        country: 'IT',
+      });
+
+      const payload = await apiFetch(`/rides/places/autocomplete?${params.toString()}`);
+      return Array.isArray(payload?.items) ? payload.items : [];
+    },
+    [apiFetch, useMockData]
+  );
 
   // Modifica questa funzione dentro App()
   const handleSearchRides = async () => {
@@ -2133,9 +2372,12 @@ export default function App() {
     return () => clearInterval(interval);
   }, [activeRewardRedemptions.length]);
 
-  const isVerified = true;
-
-  const limitedAccess = false;
+  const identityStatus = useMemo(
+    () => user?.verification?.identityStatus || user?.identityStatus || 'unverified',
+    [user]
+  );
+  const isVerified = useMockData ? true : identityStatus === 'verified';
+  const limitedAccess = useMockData ? false : Boolean(authToken) && !isVerified;
 
   const weeklySummary = useMemo(() => {
     if (useMockData) {
@@ -2195,6 +2437,25 @@ export default function App() {
     );
   }
 
+  if (!termsReady) {
+    return (
+      <SafeAreaView style={[styles.safe, styles.centered]}>
+        <ActivityIndicator color="#0a8f4b" />
+        <Text style={styles.subtleText}>Caricamento Termini e Condizioni...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!termsAccepted) {
+    return (
+      <TermsAndConditionsScreen
+        onAccept={handleAcceptTerms}
+        submitting={termsSubmitting}
+        content={TERMS_AND_CONDITIONS_TEXT}
+      />
+    );
+  }
+
   const restrictedTabs = ['search', 'rewards', 'chat'];
   const handleNavigateFromMenu = targetTab => {
     const isRestricted = limitedAccess && restrictedTabs.includes(targetTab);
@@ -2221,6 +2482,7 @@ export default function App() {
             quickRoutes={rides.slice(0, 2)} // Questo puoi lasciarlo o filtrarlo uguale
             formState={formState}
             onFormChange={(field, value) => setFormState(prev => ({ ...prev, [field]: value }))}
+            onFetchLocationSuggestions={handleFetchLocationSuggestions}
             onSearch={handleSearchRides}
             onRequestNotification={handleRequestNotification}
             searchHasRun={searchHasRun}
@@ -2285,12 +2547,11 @@ export default function App() {
           <ProfileScreen
             user={profileUser}
             onLogout={handleLogout}
-            onVerify={handleVerifyProfile}
-            onReset={handleResetProfile}
-            onDelete={handleDeleteAccount}
+            onOpenDriverVerification={openDriverVerificationFlow}
             limitedAccess={limitedAccess}
             profileSettings={profileSettings}
             onSaveProfileSettings={handleSaveProfileSettings}
+            driverVerification={driverVerification}
           />
         );
       default:
@@ -2334,6 +2595,7 @@ export default function App() {
               const isActive = activeTab === item.id;
               const isRestricted = limitedAccess && restrictedTabs.includes(item.id);
               const isDeleteAction = item.id === 'delete-account';
+              const isDriverVerificationAction = item.id === 'driver-verification';
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -2342,11 +2604,17 @@ export default function App() {
                     isActive && styles.menuItemActive,
                     isRestricted && styles.menuItemDisabled,
                     isDeleteAction && styles.menuItemDanger,
+                    isDriverVerificationAction && styles.menuItemGold,
                     isDeleteAction && accountDeleteLoading && styles.menuItemDisabled,
                   ]}
                   onPress={() => {
                     if (isDeleteAction) {
                       handleDeleteAccount();
+                      return;
+                    }
+                    if (isDriverVerificationAction) {
+                      setIsBurgerMenuOpen(false);
+                      openDriverVerificationFlow();
                       return;
                     }
                     handleNavigateFromMenu(item.id);
@@ -2359,6 +2627,7 @@ export default function App() {
                       styles.menuItemText,
                       isActive && styles.menuItemTextActive,
                       isDeleteAction && styles.menuItemTextDanger,
+                      isDriverVerificationAction && styles.menuItemTextGold,
                     ]}
                   >
                     {isDeleteAction && accountDeleteLoading ? 'Eliminazione...' : item.label}
@@ -2368,6 +2637,120 @@ export default function App() {
             })}
           </TouchableOpacity>
         </TouchableOpacity>
+      </Modal>
+
+      <Modal
+        visible={driverVerificationModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeDriverVerificationFlow}
+      >
+        <View style={styles.profileModalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.sectionTitle}>Diventa autista</Text>
+              <TouchableOpacity
+                style={styles.modalCloseButton}
+                onPress={closeDriverVerificationFlow}
+                disabled={driverVerificationSubmitting}
+              >
+                <Text style={styles.modalCloseText}>Chiudi</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+              <View style={styles.driverVerificationInfoBox}>
+                <Text style={styles.driverVerificationInfoTitle}>Documenti necessari</Text>
+                <Text style={styles.driverVerificationInfoText}>• Patente in corso di validita</Text>
+                <Text style={styles.driverVerificationInfoText}>
+                  • Documento attestante copertura RC Auto valida
+                </Text>
+                <Text style={styles.driverVerificationInfoText}>
+                  • Formati consentiti: PDF, PNG, JPEG (max 5 MB)
+                </Text>
+              </View>
+
+              {DRIVER_VERIFICATION_DENIED_STATUSES.has(driverVerification?.status) ? (
+                <Text style={styles.driverVerificationDeniedText}>
+                  i documenti da te inviati non sono validi o non sufficienti, riprova di nuovo o contatta l'assistenza
+                </Text>
+              ) : null}
+
+              <View style={styles.driverVerificationUploadCard}>
+                <Text style={styles.formLabelDark}>Patente</Text>
+                <TouchableOpacity
+                  style={[styles.ctaButton, styles.driverVerificationPickButton]}
+                  onPress={() => pickDriverVerificationFile('licenseDocument')}
+                  disabled={driverVerificationSubmitting}
+                >
+                  <Text style={styles.ctaText}>
+                    {driverVerificationForm.licenseDocument ? 'Sostituisci file' : 'Carica file'}
+                  </Text>
+                </TouchableOpacity>
+                {driverVerificationForm.licenseDocument ? (
+                  <View style={styles.driverVerificationFileRow}>
+                    <Text style={styles.subtleText}>
+                      {driverVerificationForm.licenseDocument.originalFileName} ({formatDocumentSize(driverVerificationForm.licenseDocument.sizeBytes)})
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => clearDriverVerificationFile('licenseDocument')}
+                      disabled={driverVerificationSubmitting}
+                    >
+                      <Text style={styles.driverVerificationRemoveText}>Rimuovi</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.driverVerificationUploadCard}>
+                <Text style={styles.formLabelDark}>Copertura RC Auto</Text>
+                <TouchableOpacity
+                  style={[styles.ctaButton, styles.driverVerificationPickButton]}
+                  onPress={() => pickDriverVerificationFile('rcAutoCoverageDocument')}
+                  disabled={driverVerificationSubmitting}
+                >
+                  <Text style={styles.ctaText}>
+                    {driverVerificationForm.rcAutoCoverageDocument ? 'Sostituisci file' : 'Carica file'}
+                  </Text>
+                </TouchableOpacity>
+                {driverVerificationForm.rcAutoCoverageDocument ? (
+                  <View style={styles.driverVerificationFileRow}>
+                    <Text style={styles.subtleText}>
+                      {driverVerificationForm.rcAutoCoverageDocument.originalFileName} ({formatDocumentSize(driverVerificationForm.rcAutoCoverageDocument.sizeBytes)})
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => clearDriverVerificationFile('rcAutoCoverageDocument')}
+                      disabled={driverVerificationSubmitting}
+                    >
+                      <Text style={styles.driverVerificationRemoveText}>Rimuovi</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={[styles.ctaButton, styles.ctaSecondary]}
+                onPress={closeDriverVerificationFlow}
+                disabled={driverVerificationSubmitting}
+              >
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>Annulla</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.ctaButton, styles.driverVerificationSubmitButton]}
+                onPress={handleSubmitDriverVerification}
+                disabled={driverVerificationSubmitting}
+              >
+                {driverVerificationSubmitting ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.ctaText}>Invia documenti</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
       </Modal>
 
       {renderScreen()}
@@ -2726,6 +3109,7 @@ function SearchScreen({
   quickRoutes,
   formState,
   onFormChange,
+  onFetchLocationSuggestions,
   onSearch,             // <--- Nuova prop
   onRequestNotification,// <--- Nuova prop
   searchHasRun,         // <--- Nuova prop
@@ -2734,6 +3118,137 @@ function SearchScreen({
   limitedAccess,
 }) {
   const [notifyEnabled, setNotifyEnabled] = useState(false);
+  const [activeAutocompleteField, setActiveAutocompleteField] = useState(null);
+  const [autocompleteState, setAutocompleteState] = useState({
+    from: { loading: false, error: '', items: [] },
+    to: { loading: false, error: '', items: [] },
+  });
+  const autocompleteDebounceRef = useRef({ from: null, to: null });
+  const autocompleteRequestRef = useRef({ from: 0, to: 0 });
+
+  const clearSuggestions = useCallback((field) => {
+    setAutocompleteState(prev => ({
+      ...prev,
+      [field]: { ...prev[field], loading: false, error: '', items: [] },
+    }));
+  }, []);
+
+  const fetchSuggestions = useCallback(
+    (field, value) => {
+      const nextValue = value.trim();
+
+      if (autocompleteDebounceRef.current[field]) {
+        clearTimeout(autocompleteDebounceRef.current[field]);
+      }
+
+      if (!onFetchLocationSuggestions || nextValue.length < AUTOCOMPLETE_MIN_CHARS) {
+        clearSuggestions(field);
+        return;
+      }
+
+      setAutocompleteState(prev => ({
+        ...prev,
+        [field]: { ...prev[field], loading: true, error: '' },
+      }));
+
+      autocompleteDebounceRef.current[field] = setTimeout(async () => {
+        const requestId = autocompleteRequestRef.current[field] + 1;
+        autocompleteRequestRef.current[field] = requestId;
+
+        try {
+          const items = await onFetchLocationSuggestions(nextValue);
+          if (autocompleteRequestRef.current[field] !== requestId) {
+            return;
+          }
+
+          setAutocompleteState(prev => ({
+            ...prev,
+            [field]: { loading: false, error: '', items: Array.isArray(items) ? items : [] },
+          }));
+        } catch (_error) {
+          if (autocompleteRequestRef.current[field] !== requestId) {
+            return;
+          }
+
+          setAutocompleteState(prev => ({
+            ...prev,
+            [field]: { ...prev[field], loading: false, error: 'Autocomplete non disponibile' },
+          }));
+        }
+      }, AUTOCOMPLETE_DEBOUNCE_MS);
+    },
+    [clearSuggestions, onFetchLocationSuggestions]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (autocompleteDebounceRef.current.from) {
+        clearTimeout(autocompleteDebounceRef.current.from);
+      }
+      if (autocompleteDebounceRef.current.to) {
+        clearTimeout(autocompleteDebounceRef.current.to);
+      }
+    };
+  }, []);
+
+  const handleLocationChange = (field, value) => {
+    onFormChange(field, value);
+    fetchSuggestions(field, value);
+  };
+
+  const selectSuggestion = (field, suggestion) => {
+    onFormChange(field, suggestion.description || suggestion.mainText || '');
+    clearSuggestions(field);
+    setActiveAutocompleteField(null);
+  };
+
+  const renderSuggestions = field => {
+    if (activeAutocompleteField !== field) {
+      return null;
+    }
+
+    const current = autocompleteState[field];
+    if (!current) {
+      return null;
+    }
+
+    if (current.loading) {
+      return (
+        <View style={styles.autocompletePanel}>
+          <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+        </View>
+      );
+    }
+
+    if (current.error) {
+      return (
+        <View style={styles.autocompletePanel}>
+          <Text style={styles.autocompleteError}>{current.error}</Text>
+        </View>
+      );
+    }
+
+    if (!current.items.length) {
+      return null;
+    }
+
+    return (
+      <View style={styles.autocompletePanel}>
+        {current.items.map((item, index) => (
+          <TouchableOpacity
+            key={`${item.placeId || item.description}-${index}`}
+            style={styles.autocompleteItem}
+            onPress={() => selectSuggestion(field, item)}
+          >
+            <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
+            {item.secondaryText ? (
+              <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
+            ) : null}
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -2748,11 +3263,14 @@ function SearchScreen({
           <Text style={styles.formLabel}>Partenza</Text>
           <TextInput
             value={formState.from}
-            onChangeText={text => onFormChange('from', text)}
+            onChangeText={text => handleLocationChange('from', text)}
+            onFocus={() => setActiveAutocompleteField('from')}
+            onBlur={() => setTimeout(() => setActiveAutocompleteField(prev => (prev === 'from' ? null : prev)), 120)}
             placeholder="Es. Trento Centro"
             placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
+          {renderSuggestions('from')}
         </View>
 
         {/* INPUT DESTINAZIONE */}
@@ -2760,11 +3278,14 @@ function SearchScreen({
           <Text style={styles.formLabel}>Destinazione</Text>
           <TextInput
             value={formState.to}
-            onChangeText={text => onFormChange('to', text)}
+            onChangeText={text => handleLocationChange('to', text)}
+            onFocus={() => setActiveAutocompleteField('to')}
+            onBlur={() => setTimeout(() => setActiveAutocompleteField(prev => (prev === 'to' ? null : prev)), 120)}
             placeholder="Es. Povo - Polo Ferrari"
             placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
+          {renderSuggestions('to')}
         </View>
 
         {/* INPUT DATA E ORA */}
@@ -3360,12 +3881,11 @@ function ReportScreen({
 function ProfileScreen({
   user,
   onLogout,
-  onVerify,
-  onReset,
-  onDelete,
+  onOpenDriverVerification,
   limitedAccess,
   profileSettings,
   onSaveProfileSettings,
+  driverVerification,
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(profileSettings);
@@ -3419,15 +3939,30 @@ function ProfileScreen({
   // Stile condizionale per il badge
   const isDriver = user.role === 'driver';
   const roleLabel = isDriver ? 'Driver' : 'Passeggero';
+  const identityStatus = user?.verification?.identityStatus || user?.identityStatus || 'unverified';
+  const isVerifiedDriver = isDriver && identityStatus === 'verified';
+  const hasDeniedDriverVerification = DRIVER_VERIFICATION_DENIED_STATUSES.has(
+    driverVerification?.status
+  );
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={styles.sectionTitle}>{user.name}</Text>
+        <View style={styles.profileHeroHeader}>
+          <Text style={[styles.sectionTitle, styles.profileHeroTitle]}>{user.name}</Text>
+          {!isVerifiedDriver ? (
+            <TouchableOpacity
+              style={styles.driverVerificationActionButton}
+              onPress={onOpenDriverVerification}
+            >
+              <Text style={styles.driverVerificationActionButtonText}>Diventa autista</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
 
         <Text style={styles.subtleText}>
           <Text style={{ fontWeight: 'bold', color: '#0f172a' }}>
-            {roleLabel} {user.isVerified ? '✓' : ''}
+            {roleLabel} {isVerifiedDriver ? '✓' : ''}
           </Text>
           {' '}· {user.location || 'Trento'}
         </Text>
@@ -3437,13 +3972,12 @@ function ProfileScreen({
           <Stat label="Rating" value={user.stats?.rating || '-'} />
           <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
         </View>
-        {limitedAccess ? (
-          <Text style={styles.warningText}>Profilo non verificato: alcune funzionalità sono limitate.</Text>
+        {hasDeniedDriverVerification ? (
+          <Text style={styles.driverVerificationDeniedText}>
+            i documenti da te inviati non sono validi o non sufficienti, riprova di nuovo o contatta l'assistenza
+          </Text>
         ) : null}
       </View>
-      {limitedAccess ? (
-        <VerificationBanner />
-      ) : null}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.sectionTitle}>Bio profilo</Text>
@@ -3734,6 +4268,56 @@ function AuthScreen({ onOAuthLogin, onDemoLogin, loading, error }) {
   );
 }
 
+function TermsAndConditionsScreen({ onAccept, submitting, content }) {
+  const [hasReachedBottom, setHasReachedBottom] = useState(false);
+
+  const handleScroll = event => {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const reachedBottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - 32;
+    if (reachedBottom) {
+      setHasReachedBottom(true);
+    }
+  };
+
+  const acceptDisabled = submitting || !hasReachedBottom;
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar style="dark" />
+      <View style={styles.termsLayout}>
+        <View style={styles.termsCard}>
+          <Text style={styles.termsTitle}>Termini e Condizioni d’Uso</Text>
+          <Text style={styles.termsHint}>
+            {hasReachedBottom
+              ? 'Hai raggiunto la fine del documento. Ora puoi accettare.'
+              : 'Scorri tutto il testo fino in fondo per poter accettare le condizioni.'}
+          </Text>
+          <ScrollView
+            style={styles.termsScroll}
+            contentContainerStyle={styles.termsScrollContent}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
+            showsVerticalScrollIndicator
+          >
+            <Text style={styles.termsBody}>{content}</Text>
+          </ScrollView>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.fullWidthButton, acceptDisabled && styles.disabledButton]}
+            onPress={onAccept}
+            disabled={acceptDisabled}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.ctaText}>Accetta e continua</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
 function VerificationBanner() {
   return (
     <View style={styles.noticeCard}>
@@ -3830,6 +4414,11 @@ const styles = StyleSheet.create({
   menuItemDanger: {
     backgroundColor: '#fef2f2',
   },
+  menuItemGold: {
+    backgroundColor: '#fff7e6',
+    borderWidth: 1,
+    borderColor: '#f5d48b',
+  },
   menuItemDisabled: {
     opacity: 0.5,
   },
@@ -3845,6 +4434,9 @@ const styles = StyleSheet.create({
   },
   menuItemTextDanger: {
     color: '#b91c1c',
+  },
+  menuItemTextGold: {
+    color: '#8a5b00',
   },
   container: { flex: 1 },
   scrollContent: { padding: 20, paddingBottom: TAB_BAR_HEIGHT + 20 },
@@ -4191,6 +4783,58 @@ const styles = StyleSheet.create({
   inlineActions: { flexDirection: 'row', gap: 10 },
   inlineButton: { paddingHorizontal: 8 },
   profileStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
+  profileHeroHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  profileHeroTitle: {
+    marginBottom: 0,
+    flex: 1,
+  },
+  driverVerificationActionButton: {
+    backgroundColor: '#c88a04',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driverVerificationActionButtonText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  driverVerificationRequirementsBox: {
+    marginTop: 12,
+    backgroundColor: '#fff7e6',
+    borderWidth: 1,
+    borderColor: '#f5d48b',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  driverVerificationRequirementsTitle: {
+    color: '#8a5b00',
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  driverVerificationRequirementsText: {
+    color: '#8a5b00',
+    fontWeight: '600',
+  },
+  driverVerificationPendingText: {
+    color: '#fef3c7',
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  driverVerificationDeniedText: {
+    color: '#b91c1c',
+    fontWeight: '700',
+    marginTop: 10,
+  },
   logoutButton: {
     marginTop: 12,
     backgroundColor: '#fff1f2',
@@ -4317,6 +4961,42 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     color: '#0f172a',
     fontWeight: '600'
+  },
+  autocompletePanel: {
+    marginTop: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    backgroundColor: '#f8fafc',
+    overflow: 'hidden',
+  },
+  autocompleteItem: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+  },
+  autocompleteMainText: {
+    color: '#0f172a',
+    fontWeight: '700',
+  },
+  autocompleteSecondaryText: {
+    marginTop: 2,
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  autocompleteHint: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#475569',
+    fontWeight: '600',
+  },
+  autocompleteError: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#b91c1c',
+    fontWeight: '700',
   },
   dropdownTrigger: {
     backgroundColor: '#f7f9fb',
@@ -4456,6 +5136,56 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 12,
   },
+  driverVerificationInfoBox: {
+    backgroundColor: '#fff7e6',
+    borderWidth: 1,
+    borderColor: '#f5d48b',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+    gap: 4,
+  },
+  driverVerificationInfoTitle: {
+    color: '#8a5b00',
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  driverVerificationInfoText: {
+    color: '#8a5b00',
+    fontWeight: '600',
+  },
+  driverVerificationUploadCard: {
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 10,
+    gap: 10,
+  },
+  driverVerificationPickButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+  },
+  driverVerificationFileRow: {
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  driverVerificationRemoveText: {
+    color: '#b91c1c',
+    fontWeight: '700',
+  },
+  driverVerificationSubmitButton: {
+    backgroundColor: '#c88a04',
+  },
   loginCard: {
     margin: 20,
     backgroundColor: '#fff',
@@ -4470,6 +5200,53 @@ const styles = StyleSheet.create({
   },
   loginTitle: { fontSize: 22, fontWeight: '800', color: '#0f172a', marginBottom: 6 },
   loginSubtitle: { color: '#6b7280', marginBottom: 12 },
+  termsLayout: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+  },
+  termsCard: {
+    width: '100%',
+    maxWidth: 820,
+    maxHeight: '82%',
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
+  },
+  termsTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginBottom: 6,
+  },
+  termsHint: {
+    color: '#475569',
+    marginBottom: 10,
+    fontSize: 12,
+  },
+  termsScroll: {
+    minHeight: 220,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+  },
+  termsScrollContent: {
+    padding: 14,
+    paddingBottom: 22,
+  },
+  termsBody: {
+    color: '#0f172a',
+    fontSize: 13,
+    lineHeight: 20,
+  },
   authModeRow: {
     flexDirection: 'row',
     backgroundColor: '#f1f5f9',

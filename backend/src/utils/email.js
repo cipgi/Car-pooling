@@ -72,38 +72,110 @@ function resolveGmailApiClient() {
   return gmailClient;
 }
 
-function composeMimeMessage({ from, to, subject, text, html }) {
-  const boundary = `mail_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+function encodeBase64WithWrap(value) {
+  return value.replace(/.{1,76}/g, '$&\r\n').trim();
+}
+
+function normalizeAttachments(attachments) {
+  if (!Array.isArray(attachments)) {
+    return [];
+  }
+
+  return attachments
+    .map((attachment, index) => {
+      const rawName = attachment?.filename || `allegato-${index + 1}`;
+      const filename = String(rawName).replace(/[\r\n"]/g, '_');
+      const contentType =
+        attachment?.contentType || attachment?.type || 'application/octet-stream';
+
+      if (Buffer.isBuffer(attachment?.content)) {
+        return {
+          filename,
+          contentType,
+          base64: attachment.content.toString('base64'),
+        };
+      }
+
+      if (typeof attachment?.content === 'string') {
+        return {
+          filename,
+          contentType,
+          base64: Buffer.from(attachment.content, 'utf8').toString('base64'),
+        };
+      }
+
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function composeMimeMessage({ from, to, subject, text, html, attachments = [] }) {
+  const mixedBoundary = `mixed_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  const alternativeBoundary = `alt_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   const safeText = text || '';
   const safeHtml = html || `<p>${safeText.replace(/\n/g, '<br />')}</p>`;
-  const lines = [
-    `From: ${from}`,
-    `To: ${to}`,
-    `Subject: ${subject}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+  const normalizedAttachments = normalizeAttachments(attachments);
+  const lines = [`From: ${from}`, `To: ${to}`, `Subject: ${subject}`, 'MIME-Version: 1.0'];
+
+  if (!normalizedAttachments.length) {
+    lines.push(
+      `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
+      '',
+      `--${alternativeBoundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      safeText,
+      `--${alternativeBoundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      safeHtml,
+      `--${alternativeBoundary}--`,
+      ''
+    );
+    return Buffer.from(lines.join('\r\n')).toString('base64url');
+  }
+
+  lines.push(
+    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
     '',
-    `--${boundary}`,
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
+    '',
+    `--${alternativeBoundary}`,
     'Content-Type: text/plain; charset="UTF-8"',
     'Content-Transfer-Encoding: 7bit',
     '',
     safeText,
-    `--${boundary}`,
+    `--${alternativeBoundary}`,
     'Content-Type: text/html; charset="UTF-8"',
     'Content-Transfer-Encoding: 7bit',
     '',
     safeHtml,
-    `--${boundary}--`,
-    '',
-  ];
+    `--${alternativeBoundary}--`
+  );
+
+  normalizedAttachments.forEach((attachment) => {
+    lines.push(
+      `--${mixedBoundary}`,
+      `Content-Type: ${attachment.contentType}; name="${attachment.filename}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${attachment.filename}"`,
+      '',
+      encodeBase64WithWrap(attachment.base64)
+    );
+  });
+
+  lines.push(`--${mixedBoundary}--`, '');
 
   return Buffer.from(lines.join('\r\n')).toString('base64url');
 }
 
-async function sendViaGmailApi({ from, to, subject, text, html }) {
+async function sendViaGmailApi({ from, to, subject, text, html, attachments }) {
   const client = resolveGmailApiClient();
   const userId = process.env.GMAIL_API_USER_ID || 'me';
-  const raw = composeMimeMessage({ from, to, subject, text, html });
+  const raw = composeMimeMessage({ from, to, subject, text, html, attachments });
 
   await client.users.messages.send({
     userId,
@@ -111,7 +183,7 @@ async function sendViaGmailApi({ from, to, subject, text, html }) {
   });
 }
 
-export async function sendEmail({ to, subject, text, html }) {
+export async function sendEmail({ to, subject, text, html, attachments }) {
   if (!to || !subject) {
     throw new Error('Missing required email payload fields');
   }
@@ -130,7 +202,7 @@ export async function sendEmail({ to, subject, text, html }) {
   }
 
   if (provider === 'gmail_api') {
-    await sendViaGmailApi({ from, to, subject, text, html });
+    await sendViaGmailApi({ from, to, subject, text, html, attachments });
     return { delivered: true, provider: 'gmail_api' };
   }
 
@@ -142,6 +214,7 @@ export async function sendEmail({ to, subject, text, html }) {
     subject,
     text,
     html,
+    attachments,
   });
 
   return { delivered: true, provider: 'smtp' };

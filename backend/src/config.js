@@ -1,6 +1,12 @@
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
-dotenv.config();
+const currentFilePath = fileURLToPath(import.meta.url);
+const backendDirPath = path.resolve(path.dirname(currentFilePath), '..');
+
+dotenv.config({ path: path.join(backendDirPath, '.env') });
+dotenv.config({ path: path.join(backendDirPath, '.env.local'), override: true });
 
 export const MOCK_MODE = process.env.MOCK_MODE === 'true';
 export const MONGODB_URI = process.env.MONGODB_URI;
@@ -30,6 +36,7 @@ export const OAUTH_UNITN_ISSUER = process.env.OAUTH_UNITN_ISSUER;
 export const OAUTH_UNITN_CLIENT_ID = process.env.OAUTH_UNITN_CLIENT_ID;
 export const OAUTH_UNITN_CLIENT_SECRET = process.env.OAUTH_UNITN_CLIENT_SECRET;
 export const OAUTH_REDIRECT_URI = process.env.OAUTH_REDIRECT_URI;
+export const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY;
 
 if (!MONGODB_URI) {
   throw new Error('Missing MONGODB_URI environment variable');

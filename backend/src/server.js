@@ -25,7 +25,7 @@ async function start() {
     }
     return next();
   });
-  app.use(express.json());
+  app.use(express.json({ limit: '20mb' }));
 
   await mongoose.connect(MONGODB_URI);
   console.log('Connessione a MongoDB riuscita');

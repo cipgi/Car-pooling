@@ -80,6 +80,26 @@ export function encryptField(value) {
   };
 }
 
+export function encryptBinary(value) {
+  if (!Buffer.isBuffer(value) || value.length === 0) {
+    return null;
+  }
+
+  const { primaryKeyId, keys } = buildKeyStore();
+  const key = keys.get(primaryKeyId);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(value), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  return {
+    keyId: primaryKeyId,
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    value: encrypted,
+  };
+}
+
 export function decryptField(payload) {
   if (!payload || !payload.value) {
     return null;
@@ -100,6 +120,29 @@ export function decryptField(payload) {
   decipher.setAuthTag(tag);
   const decrypted = Buffer.concat([decipher.update(encryptedValue), decipher.final()]);
   return decrypted.toString('utf8');
+}
+
+export function decryptBinary(payload) {
+  if (!payload || !payload.value) {
+    return null;
+  }
+
+  const { keys } = buildKeyStore();
+  const key = keys.get(payload.keyId);
+
+  if (!key) {
+    console.warn(`Chiave di cifratura mancante per keyId ${payload.keyId}`);
+    return null;
+  }
+
+  const iv = Buffer.from(payload.iv, 'base64');
+  const tag = Buffer.from(payload.tag, 'base64');
+  const encryptedValue = Buffer.isBuffer(payload.value)
+    ? payload.value
+    : Buffer.from(payload.value, 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encryptedValue), decipher.final()]);
 }
 
 export function hashToken(token) {
