@@ -11,7 +11,8 @@ import {
   Alert,
   Modal,
   Linking,
-  Platform
+  Platform,
+  Switch
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
@@ -413,6 +414,7 @@ const normalizeReportItem = report => {
     statusHistory: Array.isArray(report?.statusHistory) ? report.statusHistory : [],
   };
 };
+const TAB_BAR_HEIGHT = 64;
 
 const formatTime = value => {
   if (!value) return '—';
@@ -460,16 +462,24 @@ const normalizeRide = ride => {
   const passengers = Array.isArray(ride.passengers)
     ? ride.passengers.reduce((sum, passenger) => sum + (passenger.seats || 0), 0)
     : 0;
-
   const seatsLeft = typeof ride.seats === 'number' ? Math.max(ride.seats - passengers, 0) : ride.seatsLeft;
 
+  // Gestione Data sicura
+  const dateObj = new Date(ride.time);
+  const isValidDate = !Number.isNaN(dateObj.getTime());
+  const driverName = (typeof ride.driver === 'object' && ride.driver !== null) 
+      ? ride.driver.name 
+      : (ride.driver || 'Autista');
+  
   return {
     id: ride._id || ride.id,
     from: ride.from,
     to: ride.to,
-    time: formatTime(ride.time),
+    date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '',
+    time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
+    rawDate: isValidDate ? dateObj : new Date(0), // <--- FONDAMENTALE PER L'ORDINAMENTO
     duration: ride.duration,
-    driver: ride.driver,
+    driver: driverName,
     driverId: ride.driverId,
     rating: ride.rating,
     seatsLeft,
@@ -478,19 +488,27 @@ const normalizeRide = ride => {
   };
 };
 
-const normalizeBooking = booking => ({
-  id: booking._id || booking.id,
-  rideId: booking.ride?._id || booking.ride,
-  from: booking.from,
-  to: booking.to,
-  date: formatDate(booking.time),
-  time: formatTime(booking.time || booking.hour),
-  pickup: booking.pickup || booking.meetingPoint,
-  status: booking.status,
-  driver: booking.driverName || booking.driver,
-  driverId: booking.driverId,
-  price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
-});
+const normalizeBooking = booking => {
+  // Gestione Data sicura per le prenotazioni
+  const rawTime = booking.time || booking.ride?.time;
+  const dateObj = new Date(rawTime);
+  const isValidDate = !Number.isNaN(dateObj.getTime());
+
+  return {
+    id: booking._id || booking.id,
+    rideId: booking.ride?._id || booking.ride, // ID della ride collegata
+    from: booking.from,
+    to: booking.to,
+    date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : formatDate(booking.time),
+    time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : formatTime(booking.time),
+    rawDate: isValidDate ? dateObj : new Date(0), // <--- FONDAMENTALE
+    pickup: booking.pickup || booking.meetingPoint,
+    status: booking.status,
+    driver: booking.driverName || booking.driver,
+    driverId: booking.driverId,
+    price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
+  };
+};
 
 const getStatusProps = status => {
   const normalized = (status || '').toLowerCase();
@@ -734,6 +752,25 @@ export default function App() {
   const [reportNotifications, setReportNotifications] = useState([]);
   const reportStatusCacheRef = useRef({});
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
+  const [modalVisible, setModalVisible] = useState(false);
+  const [newRide, setNewRide] = useState({
+    from: '',
+    to: '',
+    date: '', // Formato YYYY-MM-DD
+    time: '', // Formato HH:mm
+    seats: '3',
+    price: '5'
+  });
+  // Stato per il recap acquisto
+  const [bookingModalVisible, setBookingModalVisible] = useState(false);
+  const [selectedRide, setSelectedRide] = useState(null);
+  // Stato per il toggle "Notificami"
+  const [notifySwitch, setNotifySwitch] = useState(false);
+  // Stato specifico per i risultati della ricerca
+  const [searchResults, setSearchResults] = useState([]);
+  // Serve per capire se l'utente ha premuto "Cerca" almeno una volta
+  const [searchHasRun, setSearchHasRun] = useState(false);
+
   // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
   useEffect(() => {
     const checkUrlForToken = async () => {
@@ -756,26 +793,26 @@ export default function App() {
 
         // Se l'URL contiene # invece di ?, gestiamo anche quello (alcuni flussi oauth usano hash)
         // Ma il tuo backend Auth.js usa searchParams (?), quindi:
-        
+
         const accessToken = searchParams.get('accessToken');
         const refreshToken = searchParams.get('refreshToken');
         const provider = searchParams.get('provider');
         const error = searchParams.get('error');
 
         if (error) {
-           setAuthError(decodeURIComponent(error));
-           return;
+          setAuthError(decodeURIComponent(error));
+          return;
         }
 
         if (accessToken) {
           // 3. Login automatico
           console.log("Token trovato nell'URL, eseguo login...");
-          await handleAuthSuccess({ 
-            token: accessToken, 
-            refreshToken, 
+          await handleAuthSuccess({
+            token: accessToken,
+            refreshToken,
             // Opzionale: chiamare /me qui per riempire i dati utente subito
           });
-          
+
           // 4. Pulizia URL (solo Web) per non lasciare il token visibile
           if (Platform.OS === 'web' && window.history && window.history.replaceState) {
             const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
@@ -1261,58 +1298,86 @@ export default function App() {
     setUser(fallbackUser);
   }, []);
 
-  const handleDeleteAccount = useCallback(async () => {
-    if (accountDeleteLoading) {
-      return;
-    }
-
-    setIsBurgerMenuOpen(false);
-
-    const warningText = 'Sei sicuro di voler eliminare il tuo account? Tutti i dati e i punti saranno persi per sempre.';
-
-    const confirmed = await (async () => {
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        return window.confirm(warningText);
-      }
-
-      return new Promise(resolve => {
-        Alert.alert(
-          'Conferma eliminazione account',
-          warningText,
-          [
-            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-            { text: 'Elimina account', style: 'destructive', onPress: () => resolve(true) },
-          ],
-          {
-            cancelable: true,
-            onDismiss: () => resolve(false),
-          }
-        );
-      });
-    })();
-
-    if (!confirmed) {
-      return;
-    }
-
-    if (useMockData) {
-      setAuthError('Eliminazione account non disponibile in modalità demo.');
-      return;
-    }
-
-    setAccountDeleteLoading(true);
-    setAuthError('');
-
+  // Funzione per diventare autista
+  const handleVerifyProfile = async () => {
+    setActionMessage('Verifica profilo in corso...');
     try {
-      await apiFetch('/auth/account', { method: 'DELETE' });
-      await handleLogout();
-      setAuthError('Account eliminato con successo.');
+      const response = await apiFetch('/auth/verify-mock', { method: 'POST' });
+
+      // Aggiorniamo lo stato locale dell'utente con i nuovi dati dal server
+      if (response.user) {
+        setUser(prev => ({ ...prev, ...response.user }));
+        Alert.alert("Successo", "Ora sei un Autista verificato!");
+      }
+      setActionMessage('');
     } catch (error) {
-      setAuthError(error.message || 'Impossibile eliminare account.');
-    } finally {
-      setAccountDeleteLoading(false);
+      Alert.alert("Errore", error.message);
+      setActionMessage('');
     }
-  }, [accountDeleteLoading, apiFetch, handleLogout, useMockData]);
+  };
+
+  // Funzione per tornare passeggero (Debug)
+  const handleResetProfile = async () => {
+    setActionMessage('Reset profilo in corso...');
+    try {
+      const response = await apiFetch('/auth/reset-mock', { method: 'POST' });
+
+      if (response.user) {
+        setUser(prev => ({ ...prev, ...response.user }));
+        Alert.alert("Debug", "Profilo resettato a Passeggero.");
+      }
+      setActionMessage('');
+    } catch (error) {
+      Alert.alert("Errore", error.message);
+    }
+  };
+
+  // Funzione per eliminare l'account (DEV) - Versione Compatibile Web/Mobile
+  const handleDeleteAccount = async () => {
+    // Definiamo l'azione di cancellazione
+    const performDelete = async () => {
+      setActionMessage('Eliminazione account...');
+      try {
+        await apiFetch('/auth/me', { method: 'DELETE' });
+        await handleLogout();
+        // Su web usiamo un semplice alert, su mobile Alert.alert
+        if (Platform.OS === 'web') {
+          window.alert("Account eliminato.");
+        } else {
+          Alert.alert("Fatto", "Account eliminato.");
+        }
+      } catch (error) {
+        if (Platform.OS === 'web') {
+          window.alert(`Errore: ${error.message}`);
+        } else {
+          Alert.alert("Errore", error.message);
+        }
+        setActionMessage('');
+      }
+    };
+
+    // Logica diversa per Web vs Mobile
+    if (Platform.OS === 'web') {
+      // Su Web usiamo il confirm nativo del browser
+      if (window.confirm("Elimina Account (DEV)\n\nSei sicuro? Questa azione cancellerà il tuo utente dal database permanentemente.")) {
+        await performDelete();
+      }
+    } else {
+      // Su Mobile usiamo l'Alert nativo bello
+      Alert.alert(
+        "Elimina Account (DEV)",
+        "Sei sicuro? Questa azione cancellerà il tuo utente dal database permanentemente.",
+        [
+          { text: "Annulla", style: "cancel" },
+          {
+            text: "Elimina",
+            style: "destructive",
+            onPress: performDelete
+          }
+        ]
+      );
+    }
+  };
 
   const recordActivity = useCallback(() => {
     setLastActiveAt(Date.now());
@@ -1366,22 +1431,73 @@ export default function App() {
       setActionMessage('Completa la verifica del profilo per proporre una corsa.');
       return;
     }
-    setActionMessage('Invio proposta di corsa...');
+    // Precompila con data di oggi
+    const now = new Date();
+    setNewRide({
+      from: '',
+      to: '',
+      date: now.toISOString().split('T')[0], // YYYY-MM-DD
+      time: now.toTimeString().slice(0, 5),  // HH:mm
+      seats: '3',
+      price: '5'
+    });
+    setModalVisible(true);
+  };
+
+  // 2. Invia i dati al backend
+  const submitNewRide = async () => {
+    setFormStatus({ loading: true, error: '', success: '' });
+
     try {
+      // Costruiamo la data ISO combinando data e ora
+      const isoDateTime = new Date(`${newRide.date}T${newRide.time}:00`).toISOString();
+
       await apiFetch('/rides', {
         method: 'POST',
         body: JSON.stringify({
-          from: 'Trento Centro',
-          to: 'Povo - Polo Ferrari',
-          seats: 3,
-          time: new Date().toISOString()
+          from: newRide.from,
+          to: newRide.to,
+          time: isoDateTime,
+          seats: parseInt(newRide.seats),
+          price: parseFloat(newRide.price),
+          status: 'scheduled'
         })
       });
-      setActionMessage('Corsa proposta con successo.');
-      loadData();
+
+      setModalVisible(false);
+      setActionMessage('Corsa pubblicata con successo!');
+      loadData(); // Ricarica la lista viaggi
     } catch (error) {
-      setActionMessage(`Errore: ${error.message}`);
+      console.error("Errore creazione corsa:", error);
+      setFormStatus({ loading: false, error: error.message, success: '' });
+      Alert.alert("Errore", error.message);
+    } finally {
+      setFormStatus(prev => ({ ...prev, loading: false }));
     }
+  };
+
+  // --- NUOVA LOGICA: SELEZIONE E CONFERMA ---
+
+  // 1. Scatta quando premi "Seleziona" nella lista
+  const handleSelectRide = (ride) => {
+    setSelectedRide(ride);
+    setBookingModalVisible(true);
+  };
+
+  // 2. Scatta quando premi "Conferma e Paga" nel modale
+  const handleConfirmPurchase = async () => {
+    if (!selectedRide) return;
+
+    // Chiude il modale subito per UX fluida
+    setBookingModalVisible(false);
+
+    // Usa la funzione esistente per chiamare il server
+    const rideId = selectedRide._id || selectedRide.id;
+    await handleBookRide(rideId);
+
+    setSelectedRide(null);
+    // Alert opzionale, handleBookRide gestisce già i messaggi di stato
+    // Alert.alert("Acquisto Completato", "Buon viaggio!"); 
   };
 
   const handleBookRide = async rideId => {
@@ -1432,45 +1548,133 @@ export default function App() {
     }
   };
 
-  const handleSubmitRequest = async () => {
+  // Modifica questa funzione dentro App()
+  const handleSearchRides = async () => {
+    // 1. NUOVO CONTROLLO VALIDAZIONE
     if (useMockData) {
       setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
       return;
     }
 
-    if (authToken && !isVerified) {
-      setFormStatus({ loading: false, error: 'Completa la verifica del profilo per inviare richieste.', success: '' });
-      return;
+    if (!formState.from.trim() || !formState.to.trim() || !formState.date.trim()) {
+      setFormStatus({
+        loading: false,
+        error: 'Completa tutti i campi per cercare.', // <--- Il messaggio richiesto
+        success: ''
+      });
+      return; // Blocca tutto, non chiama il server
     }
+
     setFormStatus({ loading: true, error: '', success: '' });
+    setSearchHasRun(true);
+    setSearchResults([]);
+
     try {
-      const matchedRide = rides.find(ride => {
-        const fromMatch = formState.from ? ride.from?.toLowerCase().includes(formState.from.toLowerCase()) : true;
-        const toMatch = formState.to ? ride.to?.toLowerCase().includes(formState.to.toLowerCase()) : true;
-        return fromMatch && toMatch;
-      });
+      const params = new URLSearchParams();
+      params.append('from', formState.from);
+      params.append('to', formState.to);
+      params.append('date', formState.date);
 
-      const rideToBook = matchedRide || rides[0];
+      const response = await apiFetch(`/rides?${params.toString()}`);
 
-      if (!rideToBook) {
-        setFormStatus({ loading: false, error: 'Nessuna corsa disponibile per questi criteri.', success: '' });
-        return;
-      }
+      const results = Array.isArray(response) ? response : (response.rides || []);
+      const normalized = results.map(normalizeRide);
+      setSearchResults(normalized);
 
-      await apiFetch(`/rides/${rideToBook.id}/book`, {
-        method: 'POST',
-        body: JSON.stringify({
-          seats: Number(formState.seats) || 1
-        })
-      });
-
-      setFormStatus({ loading: false, error: '', success: 'Richiesta inviata agli autisti disponibili.' });
-      setChatTarget(prev => prev || { rideId: rideToBook.id, bookingId: null });
-      loadData();
+      setFormStatus({ loading: false, error: '', success: '' });
     } catch (error) {
-      setFormStatus({ loading: false, error: error.message || 'Errore durante l’invio', success: '' });
+      setFormStatus({ loading: false, error: "Errore durante la ricerca", success: '' });
+      console.error(error);
     }
   };
+
+  // 2. FUNZIONE NOTIFICA (POST)
+  const handleRequestNotification = async () => {
+    if (authToken && !isVerified) {
+      Alert.alert("Attenzione", "Verifica il profilo per attivare le notifiche.");
+      return;
+    }
+
+    try {
+      await apiFetch('/rides/request-notification', {
+        method: 'POST',
+        body: JSON.stringify({
+          from: formState.from,
+          to: formState.to,
+          date: formState.date
+        })
+      });
+      Alert.alert("Fatto!", "Ti invieremo una notifica appena un autista pubblicherà questa tratta.");
+    } catch (error) {
+      Alert.alert("Errore", "Impossibile attivare la notifica al momento.");
+    }
+  };
+
+  // --- INIZIO BLOCCO LOGICA VIAGGI ---
+  
+  // 1. Uniamo i viaggi da Autista e da Passeggero
+  const myScheduledTrips = useMemo(() => {
+    const now = new Date();
+    // Impostiamo l'inizio della giornata (00:00) per non nascondere i viaggi di oggi già passati
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    // A. I viaggi dove guido io
+    const myDriverTrips = rides
+      .filter(r => r.driverId === user._id)
+      .map(r => ({ ...r, myRole: 'driver' }));
+
+    // B. I viaggi che ho prenotato
+    const myPassengerTrips = bookings.map(b => ({
+      ...b,
+      id: b.rideId, // Usiamo l'ID della ride originale per coerenza
+      myRole: 'passenger'
+    }));
+
+    // C. Uniamo tutto
+    const allTrips = [...myDriverTrips, ...myPassengerTrips];
+
+    // D. Filtriamo (solo oggi o futuri) e ordiniamo
+    return allTrips
+      .filter(trip => {
+        // Se rawDate non esiste (errore dati), lo teniamo per sicurezza o lo scartiamo
+        if (!trip.rawDate) return false;
+        return trip.rawDate >= todayStart;
+      })
+      .sort((a, b) => a.rawDate - b.rawDate); // Ordine cronologico (dal più vicino)
+
+  }, [rides, bookings, user._id]);
+
+  // 2. Funzione per aprire i dettagli in modalità "Solo Lettura"
+  const handleViewTripDetails = (trip) => {
+    setSelectedRide({ ...trip, viewOnly: true }); // <--- Flag ViewOnly attivato
+    setBookingModalVisible(true);
+  };
+  
+  // --- FINE BLOCCO LOGICA VIAGGI ---
+
+  // --- NUOVA LOGICA: VIAGGI SUGGERITI (FILTRATI) ---
+  const availableSuggestedRides = useMemo(() => {
+    const now = new Date();
+    
+    return rides.filter(ride => {
+      // 1. Escludi se sono io l'autista
+      if (ride.driverId === user._id) return false;
+
+      // 2. Escludi se ho già una prenotazione per questa corsa
+      // (Controlliamo se l'ID della corsa è presente nei miei bookings)
+      const alreadyBooked = bookings.some(b => 
+        (b.rideId === ride.id) || (b.rideId === ride._id)
+      );
+      if (alreadyBooked) return false;
+
+      // 3. Escludi viaggi nel passato (Opzionale, ma consigliato)
+      // Usiamo rawDate se disponibile, altrimenti parsiamo al volo
+      const rideDate = ride.rawDate || new Date(ride.time);
+      if (rideDate < now) return false;
+
+      return true;
+    });
+  }, [rides, bookings, user._id]);
 
   const pushReportNotification = useCallback((ticketCode, message) => {
     const notification = {
@@ -1927,15 +2131,18 @@ export default function App() {
       case 'search':
         return (
           <SearchScreen
-            rides={rides}
-            quickRoutes={rides.slice(0, 2)}
+            // SE ho cercato -> Mostra i risultati della ricerca
+            // SE NON ho cercato -> Mostra i suggeriti FILTRATI (senza i miei)
+            rides={searchHasRun ? searchResults : availableSuggestedRides} 
+            
+            quickRoutes={rides.slice(0, 2)} // Questo puoi lasciarlo o filtrarlo uguale
             formState={formState}
             onFormChange={(field, value) => setFormState(prev => ({ ...prev, [field]: value }))}
-            onSubmitRequest={handleSubmitRequest}
+            onSearch={handleSearchRides}
+            onRequestNotification={handleRequestNotification}
+            searchHasRun={searchHasRun}
             formStatus={formStatus}
-            onBookRide={handleBookRide}
-            dataLoading={dataLoading}
-            dataError={dataError}
+            onSelectRide={handleSelectRide}
             limitedAccess={limitedAccess}
           />
         );
@@ -1995,6 +2202,9 @@ export default function App() {
           <ProfileScreen
             user={profileUser}
             onLogout={handleLogout}
+            onVerify={handleVerifyProfile}
+            onReset={handleResetProfile}
+            onDelete={handleDeleteAccount}
             limitedAccess={limitedAccess}
             profileSettings={profileSettings}
             onSaveProfileSettings={handleSaveProfileSettings}
@@ -2005,10 +2215,10 @@ export default function App() {
           <HomeScreen
             user={user}
             weeklySummary={weeklySummary}
-            nextTrips={rides}
+            nextTrips={myScheduledTrips}
             rideRequests={bookings}
             onProposeRide={handleProposeRide}
-            onBookRide={() => handleBookRide()}
+            onSelectRide={handleViewTripDetails}
             dataLoading={dataLoading}
             dataError={dataError}
             actionMessage={actionMessage}
@@ -2117,6 +2327,186 @@ export default function App() {
           );
         })}
       </View>
+      <Modal
+        animationType="slide"
+        transparent={true}
+        visible={modalVisible}
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Nuova Corsa</Text>
+
+            <Text style={styles.label}>Da</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="Partenza (es. Trento)"
+              value={newRide.from}
+              onChangeText={(t) => setNewRide({ ...newRide, from: t })}
+            />
+
+            <Text style={styles.label}>A</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="Destinazione (es. Povo)"
+              value={newRide.to}
+              onChangeText={(t) => setNewRide({ ...newRide, to: t })}
+            />
+
+            <View style={styles.row}>
+              <View style={styles.col}>
+                <Text style={styles.label}>Data (YYYY-MM-DD)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  value={newRide.date}
+                  onChangeText={(t) => setNewRide({ ...newRide, date: t })}
+                />
+              </View>
+              <View style={styles.col}>
+                <Text style={styles.label}>Ora (HH:mm)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  value={newRide.time}
+                  onChangeText={(t) => setNewRide({ ...newRide, time: t })}
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={styles.col}>
+                <Text style={styles.label}>Posti</Text>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.seats}
+                  onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
+                />
+              </View>
+              <View style={styles.col}>
+                <Text style={styles.label}>Prezzo (€)</Text>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.price}
+                  onChangeText={(t) => setNewRide({ ...newRide, price: t })}
+                />
+              </View>
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.btn, styles.btnOutline]}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={styles.btnTextOutline}>Annulla</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btn, styles.btnPrimary]}
+                onPress={submitNewRide}
+                disabled={formStatus.loading}
+              >
+                {formStatus.loading ?
+                  <ActivityIndicator color="#fff" /> :
+                  <Text style={styles.btnTextPrimary}>Pubblica</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      {/* --- MODALE DI RECAP ACQUISTO --- */}
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={bookingModalVisible}
+        onRequestClose={() => setBookingModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Conferma Passaggio</Text>
+
+            {selectedRide && (
+              <View style={{ marginBottom: 20 }}>
+                {/* 1. Tratta */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15 }}>
+                  <View style={{ alignItems: 'center', marginRight: 10 }}>
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#0a8f4b' }} />
+                    <View style={{ width: 2, height: 25, backgroundColor: '#e2e8f0' }} />
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#0f172a' }} />
+                  </View>
+                  <View>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#0f172a' }}>{selectedRide.from}</Text>
+                    <View style={{ height: 15 }} />
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#0f172a' }}>{selectedRide.to}</Text>
+                  </View>
+                </View>
+
+                {/* 2. Dettagli Specifici (Data, Ora, Autista) */}
+                <View style={{ backgroundColor: '#f8fafc', padding: 15, borderRadius: 10, gap: 8 }}>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Data:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.date}</Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Orario:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.time}</Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Autista:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.driver}</Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Posti:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>1 passeggero</Text>
+                  </View>
+                </View>
+
+                <View style={{ height: 1, backgroundColor: '#e2e8f0', marginVertical: 20 }} />
+
+                {/* 3. Totale */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontWeight: 'bold', fontSize: 16, color: '#334155' }}>Totale</Text>
+                  <Text style={{ fontWeight: 'bold', fontSize: 26, color: '#0a8f4b' }}>
+                    {selectedRide.price}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* AZIONI MODALE */}
+            <View style={styles.modalActions}>
+              
+              {/* Se è viewOnly (cioè un mio viaggio), mostriamo solo "Chiudi" */}
+              {selectedRide?.viewOnly ? (
+                 <TouchableOpacity 
+                   style={[styles.btn, styles.btnOutline]} 
+                   onPress={() => setBookingModalVisible(false)}
+                 >
+                   <Text style={styles.btnTextOutline}>Chiudi</Text>
+                 </TouchableOpacity>
+              ) : (
+                /* Altrimenti mostriamo Annulla / Paga */
+                <>
+                  <TouchableOpacity 
+                    style={[styles.btn, styles.btnOutline]} 
+                    onPress={() => setBookingModalVisible(false)}
+                  >
+                    <Text style={styles.btnTextOutline}>Annulla</Text>
+                  </TouchableOpacity>
+                  
+                  <TouchableOpacity 
+                    style={[styles.btn, styles.btnPrimary]} 
+                    onPress={handleConfirmPurchase}
+                  >
+                    <Text style={styles.btnTextPrimary}>Conferma e Paga</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -2127,37 +2517,40 @@ function HomeScreen({
   nextTrips,
   rideRequests,
   onProposeRide,
-  onBookRide,
+  onSelectRide,
   dataLoading,
   dataError,
   actionMessage,
   limitedAccess,
 }) {
+  const now = new Date();
+  
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+
+      {/* HEADER E STATISTICHE */}
       <View style={styles.cardPrimary}>
         <Text style={styles.greeting}>{user.greeting}</Text>
         <Text style={styles.primarySubtitle}>Pronto per il tuo prossimo viaggio sostenibile?</Text>
         <View style={styles.statsRow}>
-          <Stat label="CO₂ Risparmiata" value={`${user.stats.co2SavedKg} kg`} />
-          <Stat label="Punti TrentinGO" value={user.stats.travelPoints} />
-          <Stat label="Livello" value={user.stats.level} />
+          <Stat label="CO₂ Risparmiata" value={`${user.stats?.co2SavedKg || 0} kg`} />
+          <Stat label="Punti TrentinGO" value={user.stats?.travelPoints || 0} />
+          <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
         </View>
         <View style={styles.actionRow}>
           <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
             <Text style={[styles.ctaText, styles.ctaTextDark]}>Proponi corsa</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.ctaButton} onPress={onBookRide}>
+          <TouchableOpacity style={styles.ctaButton} onPress={() => { }}>
             <Text style={styles.ctaText}>Prenota passaggio</Text>
           </TouchableOpacity>
         </View>
         {actionMessage ? <Text style={styles.infoText}>{actionMessage}</Text> : null}
       </View>
 
-      {limitedAccess ? (
-        <VerificationBanner />
-      ) : null}
+      {limitedAccess ? <VerificationBanner /> : null}
 
+      {/* RIASSUNTO SOSTENIBILITA' */}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Riassunto sostenibilità</Text>
         {weeklySummary.map(item => (
@@ -2171,197 +2564,225 @@ function HomeScreen({
         ))}
       </View>
 
+      {/* --- I TUOI VIAGGI IN PROGRAMMA --- */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>Prossimi Viaggi</Text>
-          <Text style={styles.link}>Vedi tutti</Text>
+          <Text style={styles.sectionTitle}>I tuoi Viaggi in programma</Text>
         </View>
-        {nextTrips.length === 0 && <Text style={styles.subtleText}>Nessuna corsa caricata.</Text>}
-        {nextTrips.map(trip => (
-          <View key={trip.id} style={styles.tripCard}>
-            <View style={styles.tripTime}>
-              <Text style={styles.tripTimeText}>{trip.time || '—'}</Text>
-              <Text style={styles.subtleText}>{trip.duration || 'Durata da definire'}</Text>
-            </View>
-            <View style={styles.tripDetails}>
-              <Text style={styles.tripRoute}>{trip.from}</Text>
-              <Text style={styles.subtleText}>→ {trip.to}</Text>
-              <Text style={styles.subtleText}>
-                {trip.driver ? `${trip.driver} · ⭐️ ${trip.rating ?? '—'}` : 'Autista da assegnare'}
-              </Text>
-            </View>
-            <View style={styles.tripMeta}>
-              <Text style={styles.price}>{trip.price ?? '—'}</Text>
-              {trip.seatsLeft ? <Text style={styles.badge}>{trip.seatsLeft} posti liberi</Text> : null}
-              <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onBookRide(trip.id)}>
-                <Text style={styles.ctaText}>Prenota</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-      </View>
 
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>Le tue richieste</Text>
-          <Text style={styles.subtleText}>Stato aggiornato in tempo reale</Text>
-        </View>
-        {rideRequests.length === 0 && <Text style={styles.subtleText}>Nessuna richiesta presente.</Text>}
-        {rideRequests.map(request => {
-          const statusProps = getStatusProps(request.status);
+        {(!nextTrips || nextTrips.length === 0) && (
+          <View style={{ padding: 10 }}>
+            <Text style={styles.subtleText}>Non hai viaggi in programma oggi o nei prossimi giorni.</Text>
+          </View>
+        )}
+
+        {nextTrips && nextTrips.map((trip, index) => {
+          // Sicurezza: se manca rawDate, usiamo una data passata
+          const tripDate = trip.rawDate || new Date(0);
+          const isPast = tripDate < now;
+          const isDriver = trip.myRole === 'driver';
+
+          // Chiave unica sicura (usa index come fallback)
+          const uniqueKey = `${trip.myRole}-${trip.id || index}`;
 
           return (
-            <View key={request.id} style={styles.requestCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.summaryLabel}>{request.label || `${request.from} → ${request.to}`}</Text>
-                <Text style={styles.subtleText}>{request.date || request.day} · {request.time || request.hour}</Text>
-                <Text style={styles.subtleText}>Pickup: {request.pickup || request.meetingPoint || 'Da definire'}</Text>
+            <TouchableOpacity
+              key={uniqueKey}
+              style={[
+                styles.tripCard,
+                isPast && { backgroundColor: '#f8fafc', opacity: 0.6 } // Stile "disabilitato" ma cliccabile
+              ]}
+              onPress={() => onSelectRide(trip)}
+              activeOpacity={0.7}
+            >
+              {/* ORARIO */}
+              <View style={styles.tripTime}>
+                <Text style={[styles.tripTimeText, isPast && { color: '#94a3b8' }]}>
+                  {trip.time}
+                </Text>
+                <Text style={{ fontSize: 12, color: isPast ? '#94a3b8' : '#64748b', fontWeight: '600' }}>
+                  {trip.date}
+                </Text>
               </View>
-              <View style={styles.requestMeta}>
-                <Text style={statusProps.style}>{statusProps.label}</Text>
-                {request.price ? <Text style={styles.price}>{request.price}</Text> : null}
-                <Text style={styles.subtleText}>{request.driver ? `Autista: ${request.driver}` : 'In cerca di autista'}</Text>
+
+              {/* DETTAGLI CENTRALI */}
+              <View style={styles.tripDetails}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  {/* Badge Ruolo */}
+                  <View style={{
+                    backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe',
+                    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6
+                  }}>
+                    <Text style={{
+                      fontSize: 10, fontWeight: 'bold',
+                      color: isDriver ? '#166534' : '#0369a1'
+                    }}>
+                      {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
+                    </Text>
+                  </View>
+                  {isPast && <Text style={{ fontSize: 10, color: '#94a3b8', fontWeight: 'bold' }}>(CONCLUSO)</Text>}
+                </View>
+
+                <Text style={[styles.tripRoute, isPast && { color: '#64748b' }]}>{trip.from}</Text>
+                <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
+                <Text style={[styles.tripRoute, isPast && { color: '#64748b' }]}>{trip.to}</Text>
               </View>
-            </View>
+
+              {/* PREZZO E FRECCIA */}
+              <View style={styles.tripMeta}>
+                <Text style={[styles.price, isPast && { color: '#94a3b8' }]}>
+                  {trip.price}
+                </Text>
+                <Text style={{ fontSize: 22, color: '#cbd5e1', marginTop: 2 }}>›</Text>
+              </View>
+            </TouchableOpacity>
           );
         })}
-        {dataLoading ? <ActivityIndicator style={{ marginTop: 8 }} color="#0a8f4b" /> : null}
-        {dataError ? <Text style={styles.errorText}>{dataError}</Text> : null}
       </View>
     </ScrollView>
   );
 }
+
 
 function SearchScreen({
   rides,
   quickRoutes,
   formState,
   onFormChange,
-  onSubmitRequest,
+  onSearch,             // <--- Nuova prop
+  onRequestNotification,// <--- Nuova prop
+  searchHasRun,         // <--- Nuova prop
   formStatus,
-  onBookRide,
-  dataLoading,
-  dataError,
+  onSelectRide,
   limitedAccess,
 }) {
+  const [notifyEnabled, setNotifyEnabled] = useState(false);
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      {limitedAccess ? (
-        <VerificationBanner />
-      ) : null}
+      {limitedAccess ? <VerificationBanner /> : null}
+
       <View style={styles.cardPrimary}>
-        <Text style={styles.sectionTitle}>Prenota un passaggio</Text>
-        <Text style={styles.subtleLight}>Completa i dettagli e invia la richiesta agli autisti disponibili.</Text>
+        <Text style={styles.sectionTitle}>Cerca un passaggio</Text>
+        <Text style={styles.subtleLight}>Inserisci partenza e destinazione per trovare un autista.</Text>
+
+        {/* INPUT PARTENZA */}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>Partenza</Text>
           <TextInput
             value={formState.from}
             onChangeText={text => onFormChange('from', text)}
-            placeholder="Trento Centro"
-            placeholderTextColor="#0f172a"
+            placeholder="Es. Trento Centro"
+            placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
         </View>
+
+        {/* INPUT DESTINAZIONE */}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>Destinazione</Text>
           <TextInput
             value={formState.to}
             onChangeText={text => onFormChange('to', text)}
-            placeholder="Povo - Polo Ferrari"
-            placeholderTextColor="#0f172a"
+            placeholder="Es. Povo - Polo Ferrari"
+            placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
         </View>
+
+        {/* INPUT DATA E ORA */}
         <View style={styles.inlineInputs}>
           <View style={[styles.formGroup, { flex: 1 }]}>
-            <Text style={styles.formLabel}>Data</Text>
+            <Text style={styles.formLabel}>Data (YYYY-MM-DD)</Text>
             <TextInput
               value={formState.date}
               onChangeText={text => onFormChange('date', text)}
-              placeholder="Oggi"
-              placeholderTextColor="#0f172a"
-              style={styles.inputField}
-            />
-          </View>
-          <View style={[styles.formGroup, { flex: 1 }]}>
-            <Text style={styles.formLabel}>Orario</Text>
-            <TextInput
-              value={formState.time}
-              onChangeText={text => onFormChange('time', text)}
-              placeholder="14:00"
-              placeholderTextColor="#0f172a"
+              placeholder="Es. 2026-03-04"
+              placeholderTextColor="#7a7f87"
               style={styles.inputField}
             />
           </View>
         </View>
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Posti richiesti</Text>
-          <TextInput
-            value={formState.seats}
-            onChangeText={text => onFormChange('seats', text)}
-            placeholder="1 passeggero"
-            placeholderTextColor="#0f172a"
-            keyboardType="numeric"
-            style={styles.inputField}
-          />
-        </View>
-        <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]} onPress={onSubmitRequest} disabled={formStatus.loading}>
-          {formStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Invia richiesta</Text>}
+
+        {/* TASTO CERCA */}
+        <TouchableOpacity
+          style={[styles.ctaButton, styles.fullWidthButton]}
+          onPress={onSearch} // <--- Chiama la ricerca, non la prenotazione
+          disabled={formStatus.loading}
+        >
+          {formStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Cerca corse</Text>}
         </TouchableOpacity>
-        {formStatus.error ? <Text style={styles.errorText}>{formStatus.error}</Text> : null}
-        {formStatus.success ? <Text style={styles.successText}>{formStatus.success}</Text> : null}
+        {formStatus.error ? (
+          <View style={{ marginTop: 10, padding: 10, backgroundColor: '#fee2e2', borderRadius: 8 }}>
+            <Text style={{ color: '#b91c1c', fontWeight: 'bold', textAlign: 'center' }}>
+              {formStatus.error}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
+      {/* RISULTATI */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Suggerimenti rapidi</Text>
-        <View style={styles.filterRow}>
-          {quickRoutes.map(route => (
-            <View key={route.id} style={styles.quickRoute}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.summaryLabel}>{route.from}</Text>
-                <Text style={styles.subtleText}>→ {route.to}</Text>
-              </View>
-              <View style={styles.routeMeta}>
-                <Text style={styles.badge}>{route.eta || route.time || 'Tempo stimato'}</Text>
-                <Text style={styles.subtleText}>{route.seatsLeft ?? route.seats ?? 0} posti</Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      </View>
+        <Text style={styles.sectionTitle}>
+          {searchHasRun ? "Risultati Ricerca" : "Viaggi Suggeriti"}
+        </Text>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Viaggi disponibili</Text>
-        <View style={styles.filterRow}>
-          {['Tutti', 'Oggi', 'Domani', 'Solo Autisti 4.8+'].map(filter => (
-            <View key={filter} style={styles.chip}>
-              <Text style={styles.chipText}>{filter}</Text>
-            </View>
-          ))}
-        </View>
-        {dataLoading ? <ActivityIndicator color="#0a8f4b" /> : null}
-        {dataError ? <Text style={styles.errorText}>{dataError}</Text> : null}
-        {rides.length === 0 && !dataLoading && <Text style={styles.subtleText}>Nessuna corsa disponibile.</Text>}
-        {rides.map(trip => (
-          <View key={trip.id} style={styles.tripCard}>
-            <View style={styles.tripTime}>
-              <Text style={styles.tripTimeText}>{trip.time || trip.departureTime || '—'}</Text>
-              <Text style={styles.subtleText}>{trip.duration || 'Durata da definire'}</Text>
-            </View>
-            <View style={styles.tripDetails}>
-              <Text style={styles.tripRoute}>{trip.from}</Text>
-              <Text style={styles.subtleText}>→ {trip.to}</Text>
-              <Text style={styles.subtleText}>{trip.driver ? `${trip.driver} · ⭐️ ${trip.rating ?? '—'}` : 'Autista in ricerca'}</Text>
-            </View>
-            <View style={styles.tripMeta}>
-              <Text style={styles.price}>{trip.price ?? '—'}</Text>
-              <Text style={styles.badge}>{trip.seatsLeft ?? trip.availableSeats ?? 0} posti liberi</Text>
-              <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onBookRide(trip.id)}>
-                <Text style={styles.ctaText}>Prenota</Text>
-              </TouchableOpacity>
+        {/* CASO 1: Ricerca fatta ma NESSUN risultato -> Mostra Notifica */}
+        {searchHasRun && rides.length === 0 ? (
+          <View style={{ padding: 10, alignItems: 'center' }}>
+            <Text style={{ color: '#7a7f87', marginBottom: 15, textAlign: 'center' }}>
+              Nessuna corsa trovata per questa tratta.
+            </Text>
+
+            {/* BLOCCO NOTIFICAMI */}
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              backgroundColor: '#f0fdf4',
+              padding: 15,
+              borderRadius: 12,
+              width: '100%',
+              justifyContent: 'space-between',
+              borderWidth: 1,
+              borderColor: '#bbf7d0'
+            }}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={{ fontWeight: 'bold', color: '#0a8f4b', fontSize: 16 }}>Avvisami quando disponibile</Text>
+                <Text style={{ color: '#15803d', fontSize: 12 }}>Ricevi una notifica appena un autista pubblica questo viaggio.</Text>
+              </View>
+              <Switch
+                trackColor={{ false: "#767577", true: "#0a8f4b" }}
+                thumbColor={notifyEnabled ? "#ffffff" : "#f4f3f4"}
+                onValueChange={(val) => {
+                  setNotifyEnabled(val);
+                  if (val) onRequestNotification(); // CHIAMA BACKEND
+                }}
+                value={notifyEnabled}
+              />
             </View>
           </View>
-        ))}
+        ) : (
+          /* CASO 2: Ci sono risultati (o suggerimenti iniziali) */
+          rides.map(trip => (
+            <View key={trip.id} style={styles.tripCard}>
+              <View style={styles.tripTime}>
+                <Text style={styles.tripTimeText}>{trip.time || '—'}</Text>
+                <Text style={styles.subtleText}>{trip.duration || 'Durata stimata'}</Text>
+              </View>
+              <View style={styles.tripDetails}>
+                <Text style={styles.tripRoute}>{trip.from}</Text>
+                <Text style={styles.subtleText}>→ {trip.to}</Text>
+                <Text style={styles.subtleText}>{trip.driver || 'Autista'}</Text>
+              </View>
+              <View style={styles.tripMeta}>
+                <Text style={styles.price}>{trip.price ?? '—'}</Text>
+                <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onSelectRide(trip)}>
+                  <Text style={styles.ctaText}>Seleziona</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))
+        )}
       </View>
     </ScrollView>
   );
@@ -2862,6 +3283,9 @@ function ReportScreen({
 function ProfileScreen({
   user,
   onLogout,
+  onVerify,
+  onReset,
+  onDelete,
   limitedAccess,
   profileSettings,
   onSaveProfileSettings,
@@ -2911,15 +3335,26 @@ function ProfileScreen({
     setIsEditing(false);
   };
 
+  // Stile condizionale per il badge
+  const isDriver = user.role === 'driver';
+  const roleLabel = isDriver ? 'Driver' : 'Passeggero';
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>{user.name}</Text>
-        <Text style={styles.subtleLight}>{user.role}</Text>
+        <Text style={styles.sectionTitle}>{user.name}</Text>
+
+        <Text style={styles.subtleText}>
+          <Text style={{ fontWeight: 'bold', color: '#0f172a' }}>
+            {roleLabel} {user.isVerified ? '✓' : ''}
+          </Text>
+          {' '}· {user.location || 'Trento'}
+        </Text>
+
         <View style={styles.profileStats}>
-          <Stat label="Viaggi" value={user.stats.trips} light />
-          <Stat label="Rating" value={user.stats.rating} light />
-          <Stat label="Livello" value={user.stats.level} light />
+          <Stat label="Viaggi" value={user.stats?.trips || 0} />
+          <Stat label="Rating" value={user.stats?.rating || '-'} />
+          <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
         </View>
         {limitedAccess ? (
           <Text style={styles.warningText}>Profilo non verificato: alcune funzionalità sono limitate.</Text>
@@ -2954,12 +3389,15 @@ function ProfileScreen({
         </View>
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Corso frequentato</Text>
-        <Text style={styles.summaryLabel}>
-          {profileSettings.studyCourseName || 'Nessun corso selezionato'}
-        </Text>
-      </View>
-      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Impostazioni account</Text>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Indirizzi salvati</Text>
+          <Text style={styles.subtleText}>3 preferiti</Text>
+        </View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Impostazioni</Text>
+          <Text style={styles.subtleText}>Notifiche, sicurezza</Text>
+        </View>
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -3324,7 +3762,7 @@ const styles = StyleSheet.create({
     color: '#b91c1c',
   },
   container: { flex: 1 },
-  scrollContent: { padding: 20, paddingBottom: 100 },
+  scrollContent: { padding: 20, paddingBottom: TAB_BAR_HEIGHT + 20 },
   cardPrimary: {
     backgroundColor: '#0a8f4b',
     borderRadius: 16,
@@ -3996,5 +4434,73 @@ const styles = StyleSheet.create({
     borderColor: '#cbd5f5',
     backgroundColor: '#fff'
   },
-  checkboxChecked: { backgroundColor: '#0a8f4b', borderColor: '#0a8f4b' }
+  checkboxChecked: { backgroundColor: '#0a8f4b', borderColor: '#0a8f4b' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 20,
+    textAlign: 'center',
+    color: '#0f172a'
+  },
+  label: {
+    fontWeight: '600',
+    marginBottom: 5,
+    marginTop: 10,
+    color: '#334155'
+  },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  col: {
+    flex: 1
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 30,
+    gap: 10
+  },
+  btn: {
+    flex: 1,
+    padding: 15,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  btnPrimary: {
+    backgroundColor: '#0a8f4b',
+  },
+  btnOutline: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1'
+  },
+  btnTextPrimary: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16
+  },
+  btnTextOutline: {
+    color: '#64748b',
+    fontWeight: 'bold',
+    fontSize: 16
+  }
 });

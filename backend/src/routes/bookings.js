@@ -38,10 +38,26 @@ router.get(
   '/mine',
   authenticate,
   requireIdentityVerified,
-  requireRole('passenger'),
+  // requireRole('passenger'), // RIMUOVI QUESTO per far vedere le prenotazioni anche ai driver
   asyncHandler(async (req, res) => {
-    const bookings = await Booking.find({ passengerId: req.user._id }).sort({ createdAt: -1 });
-    return res.json(bookings);
+    
+    // 1. Qui avviene il collegamento tra le tabelle
+    const bookings = await Booking.find({ passengerId: req.user._id })
+      .sort({ time: 1 }) 
+      .populate('driverId', 'name'); // <--- VA A PRENDERE IL NOME DALLA TABELLA USERS
+
+    // 2. Trasformiamo il risultato per il frontend
+    const formattedBookings = bookings.map(b => {
+      const bObj = b.toObject();  
+      return {
+        ...bObj,
+        // Qui estraiamo il nome dall'oggetto popolato
+        driver: b.driverId ? b.driverId.name : 'Autista', 
+        driverId: b.driverId ? b.driverId._id : b.driverId
+      };
+    });
+
+    return res.json(formattedBookings);
   })
 );
 
@@ -53,7 +69,7 @@ router.get(
 
     const { booking, allowed } = await ensureBookingParticipant(bookingId, req.user._id);
 
-    if (!booking) {
+    if (!booking) { 
       return res.status(404).json({ message: 'Prenotazione non trovata' });
     }
 

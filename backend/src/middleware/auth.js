@@ -57,7 +57,7 @@ export async function authenticate(req, res, next) {
     return next();
   } catch (error) {
     return res.status(401).json({ message: 'Token non valido' });
-  }
+  } 
 }
 
 export function requireIdentityVerified(req, res, next) {

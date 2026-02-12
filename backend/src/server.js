@@ -8,10 +8,12 @@ import reportRoutes from './routes/reports.js';
 import rewardsRoutes from './routes/rewards.js';
 import rideRoutes from './routes/rides.js';
 import swaggerDocument from './swagger.js';
+import cors from 'cors';
 
 async function start() {
   const app = express();
   app.set('trust proxy', true);
+  app.use(cors());  
   app.use((req, res, next) => {
     const origin = req.headers.origin || '*';
     res.header('Access-Control-Allow-Origin', origin);

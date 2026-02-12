@@ -613,4 +613,54 @@ router.post(
   })
 );
 
+router.post(
+  '/verify-mock',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    req.user.isVerified = true;
+    req.user.role = 'driver';
+    req.user.identityStatus = 'verified'; // <--- AGGIUNTO COME RICHIESTO
+
+    await req.user.save();
+
+    return res.json({ 
+      message: 'Ora sei un Autista Verificato!', 
+      user: req.user 
+    });
+  })
+);
+
+// 2. RESET A PASSEGGERO (Nuova rotta per tornare indietro)
+router.post(
+  '/reset-mock',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    req.user.isVerified = false;
+    req.user.role = 'passenger';
+    req.user.identityStatus = 'unverified'; // O 'pending', come preferisci
+
+    await req.user.save();
+
+    return res.json({ 
+      message: 'Reset effettuato: sei tornato Passeggero semplice.', 
+      user: req.user 
+    });
+  })
+);
+
+// DELETE /auth/me - Elimina l'account corrente
+router.delete(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    // Mongoose permette di eliminare il documento direttamente dall'istanza
+    await req.user.deleteOne();
+    
+    // Opzionale: Qui potresti cancellare anche prenotazioni/messaggi collegati
+    // Ma per un tool di dev va bene così
+
+    return res.json({ message: 'Account eliminato con successo.' });
+  })
+);
+
 export default router;

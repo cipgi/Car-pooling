@@ -5,7 +5,7 @@
  db.createCollection("users", {
   validator: {
     $jsonSchema: {
-      bsonType: "object",
+      bsonType: "object",profilePicture
       required: ["email", "google_subject", "first_name_enc", "last_name_enc", "role", "is_driver", "rewards_level", "created_at", "updated_at"],
       properties: {
         _id: { bsonType: "string", description: "UUID string" },
