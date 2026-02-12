@@ -243,6 +243,14 @@ const formatDocumentSize = sizeBytes => {
   return `${(normalized / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+const showDialog = (title, message) => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+    window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  Alert.alert(title, message);
+};
+
 const parseJson = value => {
   if (!value) {
     return null;
@@ -1486,7 +1494,7 @@ export default function App() {
       user?.verification?.identityStatus || user?.identityStatus || 'unverified';
 
     if (DRIVER_VERIFICATION_PENDING_STATUSES.has(driverVerification?.status)) {
-      Alert.alert(
+      showDialog(
         'Richiesta già inviata',
         'la richiesta è stata già inviata. Possono volerci fino a 48h per la verifica dei documenti da parte di un nostro operatore'
       );
@@ -1494,7 +1502,7 @@ export default function App() {
     }
 
     if (currentIdentityStatus === 'verified' && user?.role === 'driver') {
-      Alert.alert('Profilo già verificato', 'Il tuo profilo è già abilitato come autista.');
+      showDialog('Profilo già verificato', 'Il tuo profilo è già abilitato come autista.');
       return;
     }
 
@@ -1511,7 +1519,7 @@ export default function App() {
 
   const pickDriverVerificationFile = async field => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
-      Alert.alert(
+      showDialog(
         'Upload non disponibile',
         "Il caricamento documenti è disponibile dalla versione web dell'app."
       );
@@ -1531,7 +1539,7 @@ export default function App() {
       const mimeType = (selectedFile.type || inferMimeTypeFromFileName(selectedFile.name)).toLowerCase();
 
       if (!DRIVER_VERIFICATION_ALLOWED_MIME_TYPES.has(mimeType)) {
-        Alert.alert(
+        showDialog(
           'Formato non valido',
           'Sono consentiti solo file PDF, PNG o JPEG.'
         );
@@ -1539,7 +1547,7 @@ export default function App() {
       }
 
       if (selectedFile.size > DRIVER_VERIFICATION_MAX_DOC_BYTES) {
-        Alert.alert(
+        showDialog(
           'File troppo grande',
           'Ogni documento deve essere al massimo 5 MB.'
         );
@@ -1558,7 +1566,7 @@ export default function App() {
           },
         }));
       } catch (error) {
-        Alert.alert('Errore', error.message || 'Impossibile leggere il file selezionato.');
+        showDialog('Errore', error.message || 'Impossibile leggere il file selezionato.');
       }
     };
 
@@ -1571,7 +1579,7 @@ export default function App() {
 
   const handleSubmitDriverVerification = async () => {
     if (!driverVerificationForm.licenseDocument || !driverVerificationForm.rcAutoCoverageDocument) {
-      Alert.alert(
+      showDialog(
         'Documenti mancanti',
         'Carica sia la patente sia il documento attestante copertura RC Auto valida.'
       );
@@ -1599,12 +1607,12 @@ export default function App() {
       setDriverVerification(payload?.driverVerification || null);
       setDriverVerificationModalVisible(false);
       resetDriverVerificationForm();
-      Alert.alert(
+      showDialog(
         'Richiesta inviata',
         'Documenti inviati correttamente. La verifica può richiedere fino a 48h.'
       );
     } catch (error) {
-      Alert.alert('Errore', error.message || 'Impossibile inviare la richiesta.');
+      showDialog('Errore', error.message || 'Impossibile inviare la richiesta.');
     } finally {
       setDriverVerificationSubmitting(false);
     }
@@ -1617,6 +1625,9 @@ export default function App() {
       setActionMessage('Eliminazione account...');
       try {
         await apiFetch('/auth/me', { method: 'DELETE' });
+        await storage.removeItem(TERMS_ACCEPTED_KEY);
+        setTermsAccepted(false);
+        setTermsReady(true);
         await handleLogout();
         // Su web usiamo un semplice alert, su mobile Alert.alert
         if (Platform.OS === 'web') {
@@ -2456,7 +2467,7 @@ export default function App() {
     );
   }
 
-  const restrictedTabs = ['search', 'rewards', 'chat'];
+  const restrictedTabs = [];
   const handleNavigateFromMenu = targetTab => {
     const isRestricted = limitedAccess && restrictedTabs.includes(targetTab);
     setActiveTab(isRestricted ? 'profile' : targetTab);
@@ -2548,7 +2559,6 @@ export default function App() {
             user={profileUser}
             onLogout={handleLogout}
             onOpenDriverVerification={openDriverVerificationFlow}
-            limitedAccess={limitedAccess}
             profileSettings={profileSettings}
             onSaveProfileSettings={handleSaveProfileSettings}
             driverVerification={driverVerification}
@@ -3882,7 +3892,6 @@ function ProfileScreen({
   user,
   onLogout,
   onOpenDriverVerification,
-  limitedAccess,
   profileSettings,
   onSaveProfileSettings,
   driverVerification,
@@ -4805,30 +4814,6 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '800',
     fontSize: 13,
-  },
-  driverVerificationRequirementsBox: {
-    marginTop: 12,
-    backgroundColor: '#fff7e6',
-    borderWidth: 1,
-    borderColor: '#f5d48b',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 4,
-  },
-  driverVerificationRequirementsTitle: {
-    color: '#8a5b00',
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  driverVerificationRequirementsText: {
-    color: '#8a5b00',
-    fontWeight: '600',
-  },
-  driverVerificationPendingText: {
-    color: '#fef3c7',
-    fontWeight: '700',
-    marginTop: 10,
   },
   driverVerificationDeniedText: {
     color: '#b91c1c',
