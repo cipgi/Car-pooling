@@ -85,6 +85,10 @@ router.post(
   // requireIdentityVerified, // Scommenta se vuoi testare il blocco per non verificati
   // requireRole('driver'),   // Scommenta se vuoi testare il blocco per chi non è driver
   asyncHandler(async (req, res) => {
+
+    console.log("DEBUG CREAZIONE CORSA:");
+    console.log("ID Autista:", req.user._id);
+    console.log("Nome Autista (da req.user):", req.user.name);
     
     // 1. Calcola metriche stimate (prezzo/durata)
     const metrics = calculateTripMetrics(req.body.from, req.body.to);
@@ -112,35 +116,6 @@ router.post(
   })
 );
 
-router.get(
-  '/',
-  validate(rideQuerySchema, 'query'),
-  asyncHandler(async (req, res) => {
-    const { from, to, date } = req.query;
-    const filter = { status: 'scheduled' };
-
-    if (from) {
-      filter.from = new RegExp(`^${from}$`, 'i');
-    }
-
-    if (to) {
-      filter.to = new RegExp(`^${to}$`, 'i');
-    }
-
-    if (date) {
-      const target = new Date(date);
-      const startOfDay = new Date(target);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(target);
-      endOfDay.setHours(23, 59, 59, 999);
-      filter.time = { $gte: startOfDay, $lte: endOfDay };
-    }
-
-    const rides = await Ride.find(filter).sort({ time: 1 });
-
-    return res.json(rides);
-  })
-);
 
 // POST /rides/:id/book - Prenota un passaggio (COMPATIBILE CON IL TUO NUOVO SCHEMA)
 router.post('/:id/book', authenticate, asyncHandler(async (req, res) => {
@@ -153,7 +128,7 @@ router.post('/:id/book', authenticate, asyncHandler(async (req, res) => {
   if (!ride) {
     res.status(404);
     throw new Error('Corsa non trovata');
-  }
+  } 
 
   // 2. Controlli di sicurezza standard
   if (ride.driverId.toString() === userId.toString()) {
@@ -220,7 +195,7 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   // 1. Cerchiamo le corse
   // 2. .populate('driverId', 'name') -> MAGIA: Sostituisce l'ID con l'oggetto { _id, name }
   const rides = await Ride.find(query)
-    .populate('driverId', 'name') 
+    .populate('driverId') 
     .sort({ time: 1 });
 
   // 3. Sistemiamo i dati per il frontend

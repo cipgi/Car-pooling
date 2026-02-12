@@ -472,19 +472,32 @@ const normalizeRide = ride => {
   // Gestione Data sicura
   const dateObj = new Date(ride.time);
   const isValidDate = !Number.isNaN(dateObj.getTime());
-  const driverName = (typeof ride.driver === 'object' && ride.driver !== null) 
-      ? ride.driver.name 
-      : (ride.driver || 'Autista');
   
+  // --- FIX NOME AUTISTA (Questo è il pezzo che ti mancava!) ---
+  let driverName = 'Autista';
+  
+  // 1. Cerca nell'oggetto driverId (quello popolato dal backend)
+  if (ride.driverId && typeof ride.driverId === 'object' && ride.driverId.name) {
+      driverName = ride.driverId.name;
+  }
+  // 2. Fallback sul vecchio campo driver se è un oggetto
+  else if (ride.driver && typeof ride.driver === 'object' && ride.driver.name) {
+      driverName = ride.driver.name;
+  }
+  // 3. Fallback se è solo una stringa
+  else if (ride.driver && typeof ride.driver === 'string') {
+      driverName = ride.driver;
+  }
+
   return {
     id: ride._id || ride.id,
     from: ride.from,
     to: ride.to,
     date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '',
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
-    rawDate: isValidDate ? dateObj : new Date(0), // <--- FONDAMENTALE PER L'ORDINAMENTO
+    rawDate: isValidDate ? dateObj : new Date(0),
     duration: ride.duration,
-    driver: driverName,
+    driver: driverName, // <--- Ora userà il nome corretto
     driverId: ride.driverId,
     rating: ride.rating,
     seatsLeft,
@@ -2226,6 +2239,7 @@ export default function App() {
             rideRequests={bookings}
             onProposeRide={handleProposeRide}
             onSelectRide={handleViewTripDetails}
+            onNavigateToSearch={() => setActiveTab('search')}
             dataLoading={dataLoading}
             dataError={dataError}
             actionMessage={actionMessage}
@@ -2525,6 +2539,7 @@ function HomeScreen({
   rideRequests,
   onProposeRide,
   onSelectRide,
+  onNavigateToSearch,
   dataLoading,
   dataError,
   actionMessage,
@@ -2548,7 +2563,7 @@ function HomeScreen({
           <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
             <Text style={[styles.ctaText, styles.ctaTextDark]}>Proponi corsa</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.ctaButton} onPress={() => { }}>
+          <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>
             <Text style={styles.ctaText}>Prenota passaggio</Text>
           </TouchableOpacity>
         </View>
@@ -3712,7 +3727,7 @@ const styles = StyleSheet.create({
   },
   logoText: { color: '#fff', fontWeight: '700' },
   appName: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
-  subtleText: { color: '#6b7280', fontSize: 13 },
+  subtleText: { color: '#324138', fontSize: 13 },
   subtleTextLight: { color: '#d1fae5', fontSize: 13 },
   subtleLight: { color: '#e5f5ec', fontSize: 13 },
   warningText: { color: '#fef9c3', marginTop: 8, fontWeight: '700' },
