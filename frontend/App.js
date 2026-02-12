@@ -12,8 +12,6 @@ import {
   Modal,
   Linking,
   Platform,
-  Modal,
-  Alert,
   Switch
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -223,6 +221,57 @@ const tabs = [
   { id: 'chat', label: 'Chat', icon: '💬' },
   { id: 'profile', label: 'Profilo', icon: '👤' }
 ];
+const menuItems = [{ id: 'report', label: 'Report', icon: '🚩' }];
+const REPORT_TYPE_OPTIONS = [
+  { value: 'report bug', label: 'Report bug' },
+  { value: 'report profilo', label: 'Report profilo' },
+  { value: 'report viaggio', label: 'Report viaggio' },
+  { value: 'report pagamento', label: 'Report pagamento' },
+  { value: 'altro', label: 'Altro' },
+];
+const DEFAULT_REPORT_FORM = {
+  reportType: REPORT_TYPE_OPTIONS[0].value,
+  subject: '',
+  description: '',
+};
+const buildDemoTicketCode = () => `TKT-DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
+
+const getReportStatusProps = status => {
+  if (status === 'chiusa' || status === 'chiuso') {
+    return { label: 'Chiuso', style: [styles.badge, styles.reportBadgeClosed] };
+  }
+
+  if (status === 'letta') {
+    return { label: 'Letta', style: [styles.badge, styles.reportBadgeReview] };
+  }
+
+  return { label: 'Inviata', style: [styles.badge, styles.reportBadgeOpen] };
+};
+
+const getReportTypeLabel = value => {
+  const found = REPORT_TYPE_OPTIONS.find(option => option.value === value);
+  return found?.label || 'Altro';
+};
+
+const normalizeReportItem = report => {
+  const createdAt = report?.createdAt || new Date().toISOString();
+  const resolvedDate = typeof report?.date === 'string' ? report.date : createdAt.slice(0, 10);
+
+  return {
+    id: report?._id || report?.id || `report-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    ticketCode: report?.ticketId || report?.ticketCode || 'TKT-ND',
+    sender: report?.sender || null,
+    subject: report?.subject || '',
+    reportType: report?.reportType || 'altro',
+    description: report?.description || '',
+    status: report?.status || 'inviata',
+    date: resolvedDate,
+    createdAt,
+    updatedAt: report?.updatedAt || createdAt,
+    statusHistory: Array.isArray(report?.statusHistory) ? report.statusHistory : [],
+  };
+};
+const TAB_BAR_HEIGHT = 64;
 
 const formatTime = value => {
   if (!value) return '—';
@@ -240,6 +289,30 @@ const formatDate = value => {
     return value;
   }
   return date.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const formatDateTime = value => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString('it-IT', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const formatReportDate = value => {
+  if (!value) return '—';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return formatDate(value);
 };
 
 const normalizeRide = ride => {
@@ -1038,6 +1111,23 @@ export default function App() {
   }, [activeTab]);
 
   const handleProposeRide = async () => {
+    if (useMockData) {
+      const demoRide = normalizeRide({
+        id: `mock-ride-${Date.now()}`,
+        from: 'Trento Centro',
+        to: 'Povo - Polo Ferrari',
+        time: new Date().toISOString(),
+        duration: '30m',
+        driver: user.name || 'Autista demo',
+        rating: 4.8,
+        seats: 3,
+        price: 2.5,
+      });
+      setRides(prev => [demoRide, ...prev]);
+      setActionMessage('Corsa proposta (modalita demo).');
+      return;
+    }
+
     if (authToken && !isVerified) {
       setActionMessage('Completa la verifica del profilo per proporre una corsa.');
       return;
@@ -1159,10 +1249,21 @@ export default function App() {
     }
   };
 
-  const handleSubmitRequest = async () => {
-    if (authToken && !isVerified) {
-      setFormStatus({ loading: false, error: 'Completa la verifica del profilo per inviare richieste.', success: '' });
+  // Modifica questa funzione dentro App()
+  const handleSearchRides = async () => {
+    // 1. NUOVO CONTROLLO VALIDAZIONE
+    if (useMockData) {
+      setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
       return;
+    }
+
+    if (!formState.from.trim() || !formState.to.trim() || !formState.date.trim()) {
+      setFormStatus({
+        loading: false,
+        error: 'Completa tutti i campi per cercare.', // <--- Il messaggio richiesto
+        success: ''
+      });
+      return; // Blocca tutto, non chiama il server
     }
 
     setFormStatus({ loading: true, error: '', success: '' });
@@ -1206,9 +1307,217 @@ export default function App() {
       });
       Alert.alert("Fatto!", "Ti invieremo una notifica appena un autista pubblicherà questa tratta.");
     } catch (error) {
-      setFormStatus({ loading: false, error: error.message || 'Errore durante l’invio', success: '' });
+      Alert.alert("Errore", "Impossibile attivare la notifica al momento.");
     }
   };
+
+  // --- INIZIO BLOCCO LOGICA VIAGGI ---
+  
+  // 1. Uniamo i viaggi da Autista e da Passeggero
+  const myScheduledTrips = useMemo(() => {
+    const now = new Date();
+    // Impostiamo l'inizio della giornata (00:00) per non nascondere i viaggi di oggi già passati
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    // A. I viaggi dove guido io
+    const myDriverTrips = rides
+      .filter(r => r.driverId === user._id)
+      .map(r => ({ ...r, myRole: 'driver' }));
+
+    // B. I viaggi che ho prenotato
+    const myPassengerTrips = bookings.map(b => ({
+      ...b,
+      id: b.rideId, // Usiamo l'ID della ride originale per coerenza
+      myRole: 'passenger'
+    }));
+
+    // C. Uniamo tutto
+    const allTrips = [...myDriverTrips, ...myPassengerTrips];
+
+    // D. Filtriamo (solo oggi o futuri) e ordiniamo
+    return allTrips
+      .filter(trip => {
+        // Se rawDate non esiste (errore dati), lo teniamo per sicurezza o lo scartiamo
+        if (!trip.rawDate) return false;
+        return trip.rawDate >= todayStart;
+      })
+      .sort((a, b) => a.rawDate - b.rawDate); // Ordine cronologico (dal più vicino)
+
+  }, [rides, bookings, user._id]);
+
+  // 2. Funzione per aprire i dettagli in modalità "Solo Lettura"
+  const handleViewTripDetails = (trip) => {
+    setSelectedRide({ ...trip, viewOnly: true }); // <--- Flag ViewOnly attivato
+    setBookingModalVisible(true);
+  };
+  
+  // --- FINE BLOCCO LOGICA VIAGGI ---
+
+  // --- NUOVA LOGICA: VIAGGI SUGGERITI (FILTRATI) ---
+  const availableSuggestedRides = useMemo(() => {
+    const now = new Date();
+    
+    return rides.filter(ride => {
+      // 1. Escludi se sono io l'autista
+      if (ride.driverId === user._id) return false;
+
+      // 2. Escludi se ho già una prenotazione per questa corsa
+      // (Controlliamo se l'ID della corsa è presente nei miei bookings)
+      const alreadyBooked = bookings.some(b => 
+        (b.rideId === ride.id) || (b.rideId === ride._id)
+      );
+      if (alreadyBooked) return false;
+
+      // 3. Escludi viaggi nel passato (Opzionale, ma consigliato)
+      // Usiamo rawDate se disponibile, altrimenti parsiamo al volo
+      const rideDate = ride.rawDate || new Date(ride.time);
+      if (rideDate < now) return false;
+
+      return true;
+    });
+  }, [rides, bookings, user._id]);
+
+  const pushReportNotification = useCallback((ticketCode, message) => {
+    const notification = {
+      id: `report-notification-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ticketCode,
+      message,
+      createdAt: new Date().toISOString(),
+    };
+
+    setReportNotifications(prev => [notification, ...prev].slice(0, 20));
+  }, []);
+
+  const fetchUserReports = useCallback(async (config = {}) => {
+    const { silent = false } = config;
+
+    if (!authToken || useMockData) {
+      return;
+    }
+
+    try {
+      const payload = await apiFetch('/reports/mine');
+      const source = Array.isArray(payload?.reports) ? payload.reports : [];
+      const normalizedReports = source.map(normalizeReportItem);
+      const previousStatuses = reportStatusCacheRef.current || {};
+      const hasBaseline = Object.keys(previousStatuses).length > 0;
+
+      if (hasBaseline) {
+        normalizedReports.forEach((item) => {
+          const previousStatus = previousStatuses[item.id];
+          if (previousStatus && previousStatus !== item.status) {
+            const statusProps = getReportStatusProps(item.status);
+            pushReportNotification(item.ticketCode, `Stato ticket aggiornato: ${statusProps.label}.`);
+          }
+        });
+      }
+
+      reportStatusCacheRef.current = normalizedReports.reduce((acc, item) => {
+        acc[item.id] = item.status;
+        return acc;
+      }, {});
+      setReports(normalizedReports);
+
+      if (!silent) {
+        setReportFormStatus(prev => ({ ...prev, error: '' }));
+      }
+    } catch (error) {
+      if (!silent) {
+        setReportFormStatus(prev => ({
+          ...prev,
+          loading: false,
+          error: error.message || 'Impossibile caricare i report.',
+        }));
+      }
+    }
+  }, [apiFetch, authToken, pushReportNotification, useMockData]);
+
+  const handleSubmitReport = async () => {
+    const normalizedType = (reportForm.reportType || '').trim().toLowerCase();
+    const normalizedSubject = (reportForm.subject || '').trim();
+    const normalizedDescription = (reportForm.description || '').trim();
+    const isValidType = REPORT_TYPE_OPTIONS.some(option => option.value === normalizedType);
+
+    if (!isValidType || !normalizedSubject || !normalizedDescription) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Compila tipo report, oggetto e descrizione prima di inviare.',
+        success: '',
+      });
+      return;
+    }
+
+    setReportFormStatus({ loading: true, error: '', success: '' });
+    if (useMockData) {
+      const nowIso = new Date().toISOString();
+      const demoTicketCode = buildDemoTicketCode();
+      const demoItem = normalizeReportItem({
+        id: `report-demo-${Date.now()}`,
+        ticketCode: demoTicketCode,
+        reportType: normalizedType,
+        subject: normalizedSubject,
+        description: normalizedDescription,
+        status: 'inviata',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      setReports(prev => [demoItem, ...prev]);
+      reportStatusCacheRef.current = {
+        ...reportStatusCacheRef.current,
+        [demoItem.id]: demoItem.status,
+      };
+      pushReportNotification(demoTicketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      setReportForm(DEFAULT_REPORT_FORM);
+      setReportFormStatus({
+        loading: false,
+        error: '',
+        success: `Report inviato con successo. Ticket ${demoTicketCode} creato.`,
+      });
+      return;
+    }
+
+    try {
+      const payload = await apiFetch('/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportType: normalizedType,
+          subject: normalizedSubject,
+          description: normalizedDescription,
+        }),
+      });
+      const createdReport = normalizeReportItem(payload?.report || payload);
+
+      setReports(prev => [createdReport, ...prev.filter(item => item.id !== createdReport.id)]);
+      reportStatusCacheRef.current = {
+        ...reportStatusCacheRef.current,
+        [createdReport.id]: createdReport.status,
+      };
+      pushReportNotification(createdReport.ticketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      setReportForm(DEFAULT_REPORT_FORM);
+      setReportFormStatus({
+        loading: false,
+        error: '',
+        success: `Report inviato con successo. Ticket ${createdReport.ticketCode} creato.`,
+      });
+    } catch (error) {
+      setReportFormStatus({
+        loading: false,
+        error: error.message || 'Impossibile inviare il report.',
+        success: '',
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!authToken || useMockData || activeTab !== 'report') {
+      return undefined;
+    }
+
+    fetchUserReports({ silent: true });
+    const interval = setInterval(() => fetchUserReports({ silent: true }), 15000);
+    return () => clearInterval(interval);
+  }, [activeTab, authToken, fetchUserReports, useMockData]);
 
   const handleSendChatMessage = async () => {
     if (!chatTarget?.rideId || !chatInput.trim()) {
@@ -2377,7 +2686,49 @@ function ProfileScreen({
   onReset,
   onDelete,
   limitedAccess,
+  profileSettings,
+  onSaveProfileSettings,
 }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(profileSettings);
+  const [editSuccess, setEditSuccess] = useState('');
+
+  useEffect(() => {
+    if (!isEditing) {
+      setDraft(profileSettings);
+    }
+  }, [isEditing, profileSettings]);
+
+  const toggleMusicGenre = genre => {
+    setDraft(prev => {
+      const genres = prev.musicGenres.includes(genre)
+        ? prev.musicGenres.filter(item => item !== genre)
+        : [...prev.musicGenres, genre];
+      return { ...prev, musicGenres: genres.length ? genres : [genre] };
+    });
+  };
+
+  const handleSave = async () => {
+    await onSaveProfileSettings(draft);
+    setIsEditing(false);
+    setEditSuccess('Profilo aggiornato con successo.');
+  };
+
+  const openEditor = () => {
+    setDraft(profileSettings);
+    setEditSuccess('');
+    setIsEditing(true);
+  };
+
+  const closeEditor = () => {
+    setDraft(profileSettings);
+    setIsEditing(false);
+  };
+
+  // Stile condizionale per il badge
+  const isDriver = user.role === 'driver';
+  const roleLabel = isDriver ? 'Driver' : 'Passeggero';
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
@@ -2402,6 +2753,21 @@ function ProfileScreen({
       {limitedAccess ? (
         <VerificationBanner />
       ) : null}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>Bio profilo</Text>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.smallButton]}
+            onPress={openEditor}
+          >
+            <Text style={styles.ctaText}>Modifica profilo</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.subtleText}>
+          {profileSettings.bio?.trim() || 'Nessuna biografia inserita.'}
+        </Text>
+        {editSuccess ? <Text style={styles.successText}>{editSuccess}</Text> : null}
+      </View>
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
         <View style={styles.filterRow}>
