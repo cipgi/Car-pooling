@@ -3026,8 +3026,6 @@ function HomeScreen({
         {actionMessage ? <Text style={styles.infoText}>{actionMessage}</Text> : null}
       </View>
 
-      {limitedAccess ? <VerificationBanner /> : null}
-
       {/* RIASSUNTO SOSTENIBILITA' */}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Riassunto sostenibilità</Text>
@@ -3262,8 +3260,6 @@ function SearchScreen({
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      {limitedAccess ? <VerificationBanner /> : null}
-
       <View style={styles.cardPrimary}>
         <Text style={styles.sectionTitle}>Cerca un passaggio</Text>
         <Text style={styles.subtleLight}>Inserisci partenza e destinazione per trovare un autista.</Text>
@@ -4327,15 +4323,6 @@ function TermsAndConditionsScreen({ onAccept, submitting, content }) {
   );
 }
 
-function VerificationBanner() {
-  return (
-    <View style={styles.noticeCard}>
-      <Text style={styles.sectionTitle}>Verifica necessaria</Text>
-      <Text style={styles.subtleText}>Nessuna verifica aggiuntiva richiesta al momento.</Text>
-    </View>
-  );
-}
-
 function RestrictedScreen({ onGoProfile }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -4344,7 +4331,6 @@ function RestrictedScreen({ onGoProfile }) {
         <Text style={styles.subtleText}>
           Completa la verifica del profilo per continuare a utilizzare tutte le funzionalità.
         </Text>
-        <VerificationBanner />
         <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]} onPress={onGoProfile}>
           <Text style={styles.ctaText}>Vai al profilo</Text>
         </TouchableOpacity>
@@ -4751,24 +4737,6 @@ const styles = StyleSheet.create({
   fullWidthButton: { marginTop: 6, alignSelf: 'stretch', alignItems: 'center' },
   ctaText: { color: '#fff', fontWeight: '700' },
   disabledButton: { opacity: 0.6 },
-  noticeCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 18,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#fde68a'
-  },
-  noticeBox: {
-    marginTop: 12,
-    backgroundColor: '#fffbeb',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#fde68a'
-  },
-  noticeTitle: { fontSize: 14, fontWeight: '700', color: '#92400e', marginBottom: 4 },
-  noticeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   messageBubble: {
     padding: 12,
     borderRadius: 12,
