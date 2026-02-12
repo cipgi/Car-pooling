@@ -36,22 +36,22 @@ router.get(
   '/mine',
   authenticate,
   requireIdentityVerified,
-  // requireRole('passenger'), // <--- RIMOSSO: Così anche i driver possono vedere i loro viaggi da passeggero
+  // requireRole('passenger'), // RIMUOVI QUESTO per far vedere le prenotazioni anche ai driver
   asyncHandler(async (req, res) => {
     
-    // 1. Cerchiamo le prenotazioni e POPOLIAMO il nome dell'autista
+    // 1. Qui avviene il collegamento tra le tabelle
     const bookings = await Booking.find({ passengerId: req.user._id })
-      .sort({ time: 1 }) // <--- Ordinamento cronologico (dal più vicino)
-      .populate('driverId', 'name'); // <--- Recuperiamo il nome dalla tabella utenti
+      .sort({ time: 1 }) 
+      .populate('driverId', 'name'); // <--- VA A PRENDERE IL NOME DALLA TABELLA USERS
 
-    // 2. Formattiamo i dati per il frontend
-    // Il frontend si aspetta un campo "driver" con il nome stringa
+    // 2. Trasformiamo il risultato per il frontend
     const formattedBookings = bookings.map(b => {
-      const bObj = b.toObject();
+      const bObj = b.toObject();  
       return {
         ...bObj,
-        driver: b.driverId ? b.driverId.name : 'Autista', // Nome leggibile
-        driverId: b.driverId ? b.driverId._id : b.driverId // ID puro
+        // Qui estraiamo il nome dall'oggetto popolato
+        driver: b.driverId ? b.driverId.name : 'Autista', 
+        driverId: b.driverId ? b.driverId._id : b.driverId
       };
     });
 
