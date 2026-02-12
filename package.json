@@ -2,10 +2,16 @@
   "name": "car-pooling-monorepo",
   "version": "1.0.0",
   "private": true,
-  "workspaces": ["frontend", "backend"],
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
   "scripts": {
     "dev:front": "npm run start --workspace frontend",
     "dev:back": "npm run dev --workspace backend",
     "dev:e2e": "npm run dev:back & npm run dev:front & wait"
+  },
+  "dependencies": {
+    "react-native-google-places-autocomplete": "^2.6.4"
   }
 }

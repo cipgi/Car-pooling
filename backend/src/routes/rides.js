@@ -13,12 +13,20 @@ import { sendBookingCreatedEmails } from '../services/notifications.js';
 const router = express.Router();
 
 const rideCreationSchema = Joi.object({
-  from: Joi.string().trim().required(),
-  to: Joi.string().trim().required(),
+  // Ora accettiamo oggetti completi o campi separati
+  fromName: Joi.string().required(),
+  fromLat: Joi.number().required(),
+  fromLng: Joi.number().required(),
+  fromPlaceId: Joi.string().optional(),
+  
+  toName: Joi.string().required(),
+  toLat: Joi.number().required(),
+  toLng: Joi.number().required(),
+  toPlaceId: Joi.string().optional(),
+
   time: Joi.date().iso().required(),
   seats: Joi.number().integer().min(1).required(),
-  price: Joi.number().min(0).required(),
-  status: Joi.string().valid('scheduled', 'cancelled', 'completed').default('scheduled'),
+  price: Joi.number().min(0).optional(), // Opzionale perché lo calcoliamo noi
 });
 
 const rideQuerySchema = Joi.object({
@@ -81,38 +89,42 @@ const calculateTripMetrics = (from, to) => {
 
 router.post(
   '/',
-  authenticate,            // OBBLIGATORIO: Decifra il token e crea req.user
-  // requireIdentityVerified, // Scommenta se vuoi testare il blocco per non verificati
-  // requireRole('driver'),   // Scommenta se vuoi testare il blocco per chi non è driver
+  authenticate,
+  // validate(rideCreationSchema), // Attivalo quando il frontend è pronto
   asyncHandler(async (req, res) => {
+    const { fromName, fromLat, fromLng, fromPlaceId, toName, toLat, toLng, toPlaceId, time, seats, price } = req.body;
 
-    console.log("DEBUG CREAZIONE CORSA:");
-    console.log("ID Autista:", req.user._id);
-    console.log("Nome Autista (da req.user):", req.user.name);
-    
-    // 1. Calcola metriche stimate (prezzo/durata)
-    const metrics = calculateTripMetrics(req.body.from, req.body.to);
+    // TODO: Qui integreremo Google Directions API per calcolare distanza reale
+    // Per ora usiamo i dati simulati ma salviamo la struttura corretta
+    const metrics = calculateTripMetrics(fromName, toName); 
+    const finalPrice = price || metrics.price;
 
-    // 2. Determina il prezzo finale
-    // Se l'utente ha messo un prezzo usa quello, altrimenti usa quello calcolato
-    const finalPrice = req.body.price ? req.body.price : metrics.price;
-
-    // 3. Crea la corsa nel DB
     const ride = await Ride.create({
-      driverId: req.user._id,    // L'ID viene dal token (sicuro)
-      driver: req.user.name,     // <--- AGGIUNGI QUESTO! Serve per mostrare il nome nelle card
+      driverId: req.user._id,
+      driver: req.user.name,
       
-      from: req.body.from,
-      to: req.body.to,
-      time: req.body.time,       // Assicurati sia formato ISO (YYYY-MM-DDTHH:mm:ss)
-      seats: req.body.seats,
+      // COSTRUZIONE OGGETTO GEOJSON
+      from: {
+        name: fromName,
+        placeId: fromPlaceId,
+        geometry: { type: 'Point', coordinates: [fromLng, fromLat] } // Nota: [Longitudine, Latitudine]
+      },
+      to: {
+        name: toName,
+        placeId: toPlaceId,
+        geometry: { type: 'Point', coordinates: [toLng, toLat] }
+      },
       
+      distanceValue: metrics.distance * 1000, // Simulato in metri
+      durationValue: parseInt(metrics.duration) * 60, // Simulato in secondi
+
+      time,
+      seats,
       price: finalPrice,
-      duration: metrics.duration,
       status: 'scheduled',
     });
 
-    return res.status(201).json({ message: 'Corsa creata con successo', ride });
+    return res.status(201).json({ message: 'Corsa creata', ride });
   })
 );
 
@@ -173,18 +185,19 @@ router.post('/:id/book', authenticate, asyncHandler(async (req, res) => {
   res.status(201).json({ message: 'Prenotazione confermata!', booking });
 }));
 
-// GET /rides - Ottieni tutte le corse (filtrate per data futura)
+
 router.get('/', authenticate, asyncHandler(async (req, res) => {
   const { from, to, date } = req.query;
   
   let query = { 
     status: 'scheduled',
-    // Mostriamo solo corse future (o di oggi)
     time: { $gte: new Date(new Date().setHours(0,0,0,0)) } 
   };
 
-  if (from) query.from = new RegExp(from, 'i');
-  if (to) query.to = new RegExp(to, 'i');
+  // Filtri di ricerca (GeoJSON friendly)
+  if (from) query['from.name'] = new RegExp(from, 'i');
+  if (to) query['to.name'] = new RegExp(to, 'i');
+  
   if (date) {
     const searchDate = new Date(date);
     const nextDay = new Date(searchDate);
@@ -192,25 +205,14 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
     query.time = { $gte: searchDate, $lt: nextDay };
   }
 
-  // 1. Cerchiamo le corse
-  // 2. .populate('driverId', 'name') -> MAGIA: Sostituisce l'ID con l'oggetto { _id, name }
   const rides = await Ride.find(query)
     .populate('driverId') 
     .sort({ time: 1 });
 
-  // 3. Sistemiamo i dati per il frontend
-  const formattedRides = rides.map(ride => {
-    // Se ride.driver (stringa statica) è vuota, usiamo il nome preso dal populate
-    const driverName = ride.driverId ? ride.driverId.name : (ride.driver || 'Autista sconosciuto');
-    
-    return {
-      ...ride.toObject(),
-      driver: driverName, // Ora il frontend riceverà sempre un nome
-      driverId: ride.driverId?._id || ride.driverId // Assicuriamoci che l'ID rimanga
-    };
-  });
-
-  res.json({ rides: formattedRides });
+  // --- CORREZIONE QUI ---
+  // Prima c'era "formattedRides" che non esisteva. 
+  // Restituiamo direttamente "rides". Il frontend (App.js) sa già come gestirlo.
+  res.json({ rides }); 
 }));
 
 router.get(

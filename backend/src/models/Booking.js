@@ -1,5 +1,22 @@
 import mongoose from 'mongoose';
 
+// 1. Lo stesso schema "Location" che hai messo in Ride.js
+const locationSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  placeId: { type: String },
+  geometry: {
+    type: { 
+      type: String, 
+      enum: ['Point'], 
+      default: 'Point' 
+    },
+    coordinates: { 
+      type: [Number], // [Lng, Lat]
+      default: [0, 0] 
+    }
+  }
+}, { _id: false });
+
 const bookingSchema = new mongoose.Schema(
   {
     ride: {
@@ -20,16 +37,11 @@ const bookingSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    from: {
-      type: String,
-      required: true,
-      trim: true,
-    },
-    to: {
-      type: String,
-      required: true,
-      trim: true,
-    },
+    
+    // 2. Aggiorniamo from/to per usare il nuovo schema
+    from: { type: locationSchema, required: true },
+    to:   { type: locationSchema, required: true },
+
     time: {
       type: Date,
       required: true,

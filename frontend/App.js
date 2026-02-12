@@ -17,6 +17,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
+import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import {
   user as mockUser,
   rewards as mockRewards,
@@ -28,6 +29,7 @@ import {
 
 const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
+const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -464,6 +466,9 @@ const formatReportDate = value => {
 };
 
 const normalizeRide = ride => {
+  const fromLabel = typeof ride.from === 'object' && ride.from.name ? ride.from.name : ride.from;
+  const toLabel = typeof ride.to === 'object' && ride.to.name ? ride.to.name : ride.to;
+
   const passengers = Array.isArray(ride.passengers)
     ? ride.passengers.reduce((sum, passenger) => sum + (passenger.seats || 0), 0)
     : 0;
@@ -491,8 +496,8 @@ const normalizeRide = ride => {
 
   return {
     id: ride._id || ride.id,
-    from: ride.from,
-    to: ride.to,
+    from: fromLabel,
+    to: toLabel,
     date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '',
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
     rawDate: isValidDate ? dateObj : new Date(0),
@@ -506,20 +511,28 @@ const normalizeRide = ride => {
   };
 };
 
+// Cerca questa funzione in App.js e sostituiscila
 const normalizeBooking = booking => {
-  // Gestione Data sicura per le prenotazioni
+  // Gestione Data sicura
   const rawTime = booking.time || booking.ride?.time;
   const dateObj = new Date(rawTime);
   const isValidDate = !Number.isNaN(dateObj.getTime());
 
+  // --- FIX AGGIUNTO: Gestione Nomi Luoghi (GeoJSON) ---
+  const fromLabel = typeof booking.from === 'object' && booking.from.name ? booking.from.name : booking.from;
+  const toLabel = typeof booking.to === 'object' && booking.to.name ? booking.to.name : booking.to;
+  // ----------------------------------------------------
+
   return {
     id: booking._id || booking.id,
-    rideId: booking.ride?._id || booking.ride, // ID della ride collegata
-    from: booking.from,
-    to: booking.to,
+    rideId: booking.ride?._id || booking.ride,
+    
+    from: fromLabel, // <--- Usa la variabile calcolata
+    to: toLabel,     // <--- Usa la variabile calcolata
+    
     date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : formatDate(booking.time),
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : formatTime(booking.time),
-    rawDate: isValidDate ? dateObj : new Date(0), // <--- FONDAMENTALE
+    rawDate: isValidDate ? dateObj : new Date(0),
     pickup: booking.pickup || booking.meetingPoint,
     status: booking.status,
     driver: booking.driverName || booking.driver,
@@ -773,9 +786,15 @@ export default function App() {
   const [modalVisible, setModalVisible] = useState(false);
   const [newRide, setNewRide] = useState({
     from: '',
+    fromLat: null, // Nuovo
+    fromLng: null, // Nuovo
+    fromPlaceId: '', // Nuovo
     to: '',
-    date: '', // Formato YYYY-MM-DD
-    time: '', // Formato HH:mm
+    toLat: null, // Nuovo
+    toLng: null, // Nuovo
+    toPlaceId: '', // Nuovo
+    date: '', 
+    time: '',
     seats: '3',
     price: '5'
   });
@@ -789,59 +808,84 @@ export default function App() {
   // Serve per capire se l'utente ha premuto "Cerca" almeno una volta
   const [searchHasRun, setSearchHasRun] = useState(false);
 
-  // AGGIUNTA: Gestione del redirect OAuth al caricamento (Web & Deep Link)
+  // GESTIONE DEEP LINKING (Login OAuth)
   useEffect(() => {
-    const checkUrlForToken = async () => {
-      let initialUrl = null;
+    // Funzione unica per gestire l'URL (chiamata sia all'avvio che al resume)
+    const handleDeepLink = async (url) => {
+      if (!url) return;
 
-      // 1. Ottieni l'URL iniziale (funziona sia su Web window.location che Native deep link)
-      if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined') {
-          initialUrl = window.location.href;
+      console.log("Deep link intercettato:", url);
+
+      try {
+        // Parsing dell'URL per estrarre i parametri
+        // Su mobile l'URL sarà tipo: trentingo://auth/oauth/callback?accessToken=...
+        // Su web sarà tipo: http://localhost:8081?accessToken=...
+        
+        // Creiamo un oggetto URL (funziona su Web e RN recenti) o usiamo regex fallback
+        const queryParams = {};
+        
+        if (Platform.OS === 'web') {
+           const urlObj = new URL(url);
+           urlObj.searchParams.forEach((val, key) => { queryParams[key] = val; });
+        } else {
+           // Fallback manuale per schemi custom su mobile se URL() fallisce
+           const queryString = url.split('?')[1];
+           if (queryString) {
+             queryString.split('&').forEach(param => {
+               const [key, value] = param.split('=');
+               if (key) queryParams[key] = decodeURIComponent(value || '');
+             });
+           }
         }
-      } else {
-        initialUrl = await Linking.getInitialURL();
-      }
 
-      if (initialUrl) {
-        // 2. Estrai i parametri
-        // Gestione semplice per Web e Native
-        const urlParams = new URL(initialUrl, 'http://dummy'); // base dummy per evitare errori su url relativi
-        const searchParams = urlParams.searchParams;
-
-        // Se l'URL contiene # invece di ?, gestiamo anche quello (alcuni flussi oauth usano hash)
-        // Ma il tuo backend Auth.js usa searchParams (?), quindi:
-
-        const accessToken = searchParams.get('accessToken');
-        const refreshToken = searchParams.get('refreshToken');
-        const provider = searchParams.get('provider');
-        const error = searchParams.get('error');
+        const accessToken = queryParams['accessToken'];
+        const refreshToken = queryParams['refreshToken'];
+        const error = queryParams['error'];
 
         if (error) {
           setAuthError(decodeURIComponent(error));
+          Alert.alert("Errore Login", decodeURIComponent(error));
           return;
         }
 
         if (accessToken) {
-          // 3. Login automatico
-          console.log("Token trovato nell'URL, eseguo login...");
+          console.log("Token trovato, eseguo login...");
           await handleAuthSuccess({
             token: accessToken,
             refreshToken,
-            // Opzionale: chiamare /me qui per riempire i dati utente subito
           });
 
-          // 4. Pulizia URL (solo Web) per non lasciare il token visibile
+          // Pulizia URL su Web per estetica
           if (Platform.OS === 'web' && window.history && window.history.replaceState) {
             const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
             window.history.replaceState({}, document.title, cleanUrl);
           }
         }
+      } catch (err) {
+        console.error("Errore parsing deep link:", err);
       }
     };
 
-    checkUrlForToken();
-  }, []); // Esegue solo al mount
+    // 1. Controllo all'avvio dell'app (Cold Start)
+    const checkInitialUrl = async () => {
+      const initialUrl = await Linking.getInitialURL();
+      if (initialUrl) {
+        handleDeepLink(initialUrl);
+      }
+    };
+    
+    checkInitialUrl();
+
+    // 2. Ascoltatore per quando l'app è in background e viene riaperta dal browser (Warm Start)
+    const subscription = Linking.addEventListener('url', (event) => {
+      handleDeepLink(event.url);
+    });
+
+    return () => {
+      // Pulizia ascoltatore quando il componente viene smontato
+      subscription.remove();
+    };
+  }, []); // Dipendenze vuote: esegui solo al mount
   const idleTimerRef = useRef(null);
 
   useEffect(() => {
@@ -1467,14 +1511,22 @@ export default function App() {
     setFormStatus({ loading: true, error: '', success: '' });
 
     try {
-      // Costruiamo la data ISO combinando data e ora
       const isoDateTime = new Date(`${newRide.date}T${newRide.time}:00`).toISOString();
 
       await apiFetch('/rides', {
         method: 'POST',
         body: JSON.stringify({
-          from: newRide.from,
-          to: newRide.to,
+          // Inviamo i dati strutturati per il GeoJSON del backend
+          fromName: newRide.from,
+          fromLat: newRide.fromLat,
+          fromLng: newRide.fromLng,
+          fromPlaceId: newRide.fromPlaceId,
+          
+          toName: newRide.to,
+          toLat: newRide.toLat,
+          toLng: newRide.toLng,
+          toPlaceId: newRide.toPlaceId,
+
           time: isoDateTime,
           seats: parseInt(newRide.seats),
           price: parseFloat(newRide.price),
@@ -1484,7 +1536,7 @@ export default function App() {
 
       setModalVisible(false);
       setActionMessage('Corsa pubblicata con successo!');
-      loadData(); // Ricarica la lista viaggi
+      loadData(); 
     } catch (error) {
       console.error("Errore creazione corsa:", error);
       setFormStatus({ loading: false, error: error.message, success: '' });
@@ -1631,14 +1683,21 @@ export default function App() {
   // --- INIZIO BLOCCO LOGICA VIAGGI ---
   
   // 1. Uniamo i viaggi da Autista e da Passeggero
-  const myScheduledTrips = useMemo(() => {
+    // A. I viaggi dove guido io
+    const myScheduledTrips = useMemo(() => {
     const now = new Date();
-    // Impostiamo l'inizio della giornata (00:00) per non nascondere i viaggi di oggi già passati
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
     // A. I viaggi dove guido io
-    const myDriverTrips = rides
-      .filter(r => r.driverId === user._id)
+    const myDriverTrips =  rides
+      .filter(r => {
+        // --- FIX GUIDATORE ---
+        // Gestiamo il caso in cui driverId sia un oggetto popolato O una stringa
+        const rDriverId = r.driverId && r.driverId._id ? r.driverId._id : r.driverId;
+        
+        // Confrontiamo le stringhe
+        return String(rDriverId) === String(user._id);
+      })
       .map(r => ({ ...r, myRole: 'driver' }));
 
     // B. I viaggi che ho prenotato
@@ -1676,24 +1735,28 @@ export default function App() {
     
     return rides.filter(ride => {
       // 1. Escludi se sono io l'autista
-      if (ride.driverId === user._id) return false;
+      // --- FIX: Gestione ID Popolato vs Stringa ---
+      const rDriverId = ride.driverId && ride.driverId._id 
+        ? ride.driverId._id 
+        : ride.driverId;
+
+      if (String(rDriverId) === String(user._id)) return false; 
+      // -------------------------------------------
 
       // 2. Escludi se ho già una prenotazione per questa corsa
-      // (Controlliamo se l'ID della corsa è presente nei miei bookings)
       const alreadyBooked = bookings.some(b => 
         (b.rideId === ride.id) || (b.rideId === ride._id)
       );
       if (alreadyBooked) return false;
 
-      // 3. Escludi viaggi nel passato (Opzionale, ma consigliato)
-      // Usiamo rawDate se disponibile, altrimenti parsiamo al volo
+      // 3. Escludi viaggi nel passato
       const rideDate = ride.rawDate || new Date(ride.time);
       if (rideDate < now) return false;
 
       return true;
     });
   }, [rides, bookings, user._id]);
-
+  
   const pushReportNotification = useCallback((ticketCode, message) => {
     const notification = {
       id: `report-notification-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -2607,58 +2670,50 @@ function HomeScreen({
           // Chiave unica sicura (usa index come fallback)
           const uniqueKey = `${trip.myRole}-${trip.id || index}`;
 
-          return (
-            <TouchableOpacity
-              key={uniqueKey}
-              style={[
-                styles.tripCard,
-                isPast && { backgroundColor: '#f8fafc', opacity: 0.6 } // Stile "disabilitato" ma cliccabile
-              ]}
-              onPress={() => onSelectRide(trip)}
-              activeOpacity={0.7}
-            >
-              {/* ORARIO */}
-              <View style={styles.tripTime}>
-                <Text style={[styles.tripTimeText, isPast && { color: '#94a3b8' }]}>
-                  {trip.time}
-                </Text>
-                <Text style={{ fontSize: 12, color: isPast ? '#94a3b8' : '#64748b', fontWeight: '600' }}>
-                  {trip.date}
-                </Text>
-              </View>
+          // App.js -> Dentro HomeScreen -> nextTrips.map(...)
 
-              {/* DETTAGLI CENTRALI */}
-              <View style={styles.tripDetails}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                  {/* Badge Ruolo */}
-                  <View style={{
-                    backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe',
-                    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6
-                  }}>
-                    <Text style={{
-                      fontSize: 10, fontWeight: 'bold',
-                      color: isDriver ? '#166534' : '#0369a1'
-                    }}>
-                      {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
-                    </Text>
-                  </View>
-                  {isPast && <Text style={{ fontSize: 10, color: '#94a3b8', fontWeight: 'bold' }}>(CONCLUSO)</Text>}
-                </View>
+return (
+  <TouchableOpacity
+    key={uniqueKey}
+    style={[styles.tripCard, isPast && { opacity: 0.6 }]}
+    onPress={() => onSelectRide(trip)}
+  >
+    {/* ORARIO (Invariato) */}
+    <View style={styles.tripTime}>
+      <Text style={styles.tripTimeText}>{trip.time}</Text>
+      <Text style={{ fontSize: 12, color: '#64748b' }}>{trip.date}</Text>
+    </View>
 
-                <Text style={[styles.tripRoute, isPast && { color: '#64748b' }]}>{trip.from}</Text>
-                <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
-                <Text style={[styles.tripRoute, isPast && { color: '#64748b' }]}>{trip.to}</Text>
-              </View>
+    {/* DETTAGLI CENTRALI */}
+    <View style={styles.tripDetails}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+        {/* Badge Ruolo (Invariato) */}
+        <View style={{ backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe', paddingHorizontal: 6, borderRadius: 4 }}>
+           <Text style={{ fontSize: 10, fontWeight: 'bold', color: isDriver ? '#166534' : '#0369a1' }}>
+             {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
+           </Text>
+        </View>
+      </View>
 
-              {/* PREZZO E FRECCIA */}
-              <View style={styles.tripMeta}>
-                <Text style={[styles.price, isPast && { color: '#94a3b8' }]}>
-                  {trip.price}
-                </Text>
-                <Text style={{ fontSize: 22, color: '#cbd5e1', marginTop: 2 }}>›</Text>
-              </View>
-            </TouchableOpacity>
-          );
+      <Text style={styles.tripRoute}>{trip.from}</Text>
+      <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
+      <Text style={styles.tripRoute}>{trip.to}</Text>
+      
+      {/* --- AGGIUNGI QUESTO PEZZO PER VEDERE IL NOME --- */}
+      {!isDriver && (
+        <Text style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+          Con: <Text style={{ fontWeight: '600', color: '#334155' }}>{trip.driver}</Text>
+        </Text>
+      )}
+      {/* ----------------------------------------------- */}
+    </View>
+
+    {/* PREZZO (Invariato) */}
+    <View style={styles.tripMeta}>
+      <Text style={styles.price}>{trip.price}</Text>
+    </View>
+  </TouchableOpacity>
+);
         })}
       </View>
     </ScrollView>
