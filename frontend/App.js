@@ -4007,6 +4007,7 @@ function RewardsScreen({
   const [now, setNow] = useState(Date.now());
   const [activeTierPopup, setActiveTierPopup] = useState(null);
   const [tierClaimingKey, setTierClaimingKey] = useState('');
+  const [dismissedTierPopupKeys, setDismissedTierPopupKeys] = useState([]);
 
   useEffect(() => {
     if (!activeRewardRedemptions.length) {
@@ -4020,13 +4021,26 @@ function RewardsScreen({
   useEffect(() => {
     if (!claimableTiers.length) {
       setActiveTierPopup(null);
+      setDismissedTierPopupKeys([]);
       return;
     }
 
-    if (!activeTierPopup?.key || !claimableTiers.some(tier => tier.key === activeTierPopup.key)) {
-      setActiveTierPopup(claimableTiers[0]);
+    const visibleClaimableTiers = claimableTiers.filter(
+      tier => !dismissedTierPopupKeys.includes(tier.key)
+    );
+
+    if (!visibleClaimableTiers.length) {
+      setActiveTierPopup(null);
+      return;
     }
-  }, [activeTierPopup?.key, claimableTiers]);
+
+    if (
+      !activeTierPopup?.key ||
+      !visibleClaimableTiers.some(tier => tier.key === activeTierPopup.key)
+    ) {
+      setActiveTierPopup(visibleClaimableTiers[0]);
+    }
+  }, [activeTierPopup?.key, claimableTiers, dismissedTierPopupKeys]);
 
   const claimTierPopupBonus = async () => {
     if (!activeTierPopup?.key || tierClaimingKey) {
@@ -4036,6 +4050,7 @@ function RewardsScreen({
     setTierClaimingKey(activeTierPopup.key);
     try {
       await onClaimTierBonus(activeTierPopup.key);
+      setDismissedTierPopupKeys(prev => [...new Set([...prev, activeTierPopup.key])]);
       setActiveTierPopup(null);
     } catch (error) {
       const message = error?.message || 'Impossibile riscattare il bonus tier.';
