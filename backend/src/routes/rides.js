@@ -20,7 +20,9 @@ const RIDE_RANKING_WEIGHTS = {
 };
 
 const COLD_START_NEUTRAL_RATING_SCORE = 0.75;
-const DEFAULT_LUGGAGE_SURCHARGE_EUR = 2;
+const DEFAULT_LUGGAGE_SURCHARGE_EUR = 1.5;
+const DEFAULT_LUGGAGE_SURCHARGE_DRIVER_EUR = 1;
+const DEFAULT_LUGGAGE_SURCHARGE_SERVICE_FEE_EUR = 0.5;
 const DEFAULT_FUEL_COST_PER_KM_EUR = 0.18;
 const DEFAULT_TOLL_COST_PER_MOTORWAY_KM_EUR = 0.09;
 const DEFAULT_TOLL_FIXED_ACCESS_EUR = 1;
@@ -226,6 +228,8 @@ function computeBookingPricing({ ride, seats, luggage, specialRequestSurcharge =
   const baseAmount = roundCurrency(seatUnitPrice * seats);
   const luggageSurchargeUnitPrice = DEFAULT_LUGGAGE_SURCHARGE_EUR;
   const luggageSurchargeAmount = roundCurrency(luggageSurchargeUnitPrice * luggage);
+  const luggageSurchargeDriverAmount = roundCurrency(DEFAULT_LUGGAGE_SURCHARGE_DRIVER_EUR * luggage);
+  const luggageSurchargeServiceFeeAmount = roundCurrency(DEFAULT_LUGGAGE_SURCHARGE_SERVICE_FEE_EUR * luggage);
   const specialRequestSurchargeAmount = roundCurrency(specialRequestSurcharge);
   const totalAmount = roundCurrency(baseAmount + luggageSurchargeAmount + specialRequestSurchargeAmount);
 
@@ -234,6 +238,8 @@ function computeBookingPricing({ ride, seats, luggage, specialRequestSurcharge =
     baseAmount,
     luggageSurchargeUnitPrice,
     luggageSurchargeAmount,
+    luggageSurchargeDriverAmount,
+    luggageSurchargeServiceFeeAmount,
     specialRequestSurchargeAmount,
     totalAmount,
   };

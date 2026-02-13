@@ -34,8 +34,20 @@ const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
 const REVIEW_REMINDER_WINDOW_HOURS = 72;
 const DRIVER_RECENT_REVIEWS_LIMIT = 5;
-const DEFAULT_LUGGAGE_SURCHARGE_EUR = 2;
+const DEFAULT_LUGGAGE_SURCHARGE_EUR = 1.5;
 const LUGGAGE_POLICY_TEXT = 'Ogni passeggero ha diritto a portare uno zaino. Se vuoi aggiungere una valigia (max 55x40x20 cm) e previsto un piccolo sovrapprezzo.';
+const WEB_DATE_INPUT_STYLE = {
+  width: '100%',
+  height: 42,
+  backgroundColor: '#f7f9fb',
+  borderRadius: 12,
+  border: '1px solid #e2e8f0',
+  color: '#0f172a',
+  fontWeight: 600,
+  fontSize: 14,
+  boxSizing: 'border-box',
+  padding: '0 12px',
+};
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -253,6 +265,62 @@ const showDialog = (title, message) => {
   }
   Alert.alert(title, message);
 };
+
+function DateInputWithPicker({
+  value,
+  onChangeText,
+  placeholder = 'YYYY-MM-DD',
+  inputStyle,
+}) {
+  const webDateInputRef = useRef(null);
+
+  if (Platform.OS === 'web') {
+    const openCalendar = () => {
+      const input = webDateInputRef.current;
+      if (!input) {
+        return;
+      }
+      if (typeof input.showPicker === 'function') {
+        input.showPicker();
+        return;
+      }
+      input.focus();
+      input.click();
+    };
+
+    return (
+      <View>
+        <View style={styles.webDateInputRow}>
+          <View style={styles.webDateInputGrow}>
+            <input
+              ref={webDateInputRef}
+              type="date"
+              value={value || ''}
+              onChange={(event) => onChangeText(event.target.value)}
+              placeholder={placeholder}
+              style={WEB_DATE_INPUT_STYLE}
+              aria-label="Data viaggio"
+            />
+          </View>
+          <TouchableOpacity style={styles.webDateButton} onPress={openCalendar}>
+            <Text style={styles.webDateButtonText}>Calendario</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.webDateHint}>Puoi anche digitare il giorno manualmente.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <TextInput
+      value={value}
+      onChangeText={onChangeText}
+      placeholder={placeholder}
+      placeholderTextColor="#7a7f87"
+      style={inputStyle || styles.inputField}
+    />
+  );
+}
 
 const buildGoogleMapsDirectionsUrl = ({
   origin,
@@ -3587,10 +3655,11 @@ export default function App() {
             <View style={styles.row}>
               <View style={styles.col}>
                 <Text style={styles.label}>Data (YYYY-MM-DD)</Text>
-                <TextInput
-                  style={styles.inputField}
+                <DateInputWithPicker
                   value={newRide.date}
                   onChangeText={(t) => setNewRide({ ...newRide, date: t })}
+                  inputStyle={styles.inputField}
+                  placeholder="Es. 2026-03-04"
                 />
               </View>
               <View style={styles.col}>
@@ -4256,12 +4325,11 @@ function SearchScreen({
         <View style={styles.inlineInputs}>
           <View style={[styles.formGroup, { flex: 1 }]}>
             <Text style={styles.formLabel}>Data (YYYY-MM-DD)</Text>
-            <TextInput
+            <DateInputWithPicker
               value={formState.date}
               onChangeText={text => onFormChange('date', text)}
               placeholder="Es. 2026-03-04"
-              placeholderTextColor="#7a7f87"
-              style={styles.inputField}
+              inputStyle={styles.inputField}
             />
           </View>
         </View>
@@ -6143,6 +6211,32 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     color: '#0f172a',
     fontWeight: '600'
+  },
+  webDateInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  webDateInputGrow: {
+    flex: 1,
+  },
+  webDateButton: {
+    backgroundColor: '#e5f5ec',
+    borderWidth: 1,
+    borderColor: '#b7e7cc',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  webDateButtonText: {
+    color: '#0a8f4b',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  webDateHint: {
+    marginTop: 4,
+    color: '#64748b',
+    fontSize: 12,
   },
   autocompletePanel: {
     marginTop: 6,

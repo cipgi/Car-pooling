@@ -46,6 +46,8 @@ const bookingPricingSchema = new mongoose.Schema(
     baseAmount: { type: Number, default: 0, min: 0 },
     luggageSurchargeUnitPrice: { type: Number, default: 0, min: 0 },
     luggageSurchargeAmount: { type: Number, default: 0, min: 0 },
+    luggageSurchargeDriverAmount: { type: Number, default: 0, min: 0 },
+    luggageSurchargeServiceFeeAmount: { type: Number, default: 0, min: 0 },
     specialRequestSurchargeAmount: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, default: 0, min: 0 },
   },
