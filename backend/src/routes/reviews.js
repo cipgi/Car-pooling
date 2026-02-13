@@ -4,10 +4,12 @@ import Joi from 'joi';
 import Booking from '../models/Booking.js';
 import Review from '../models/Review.js';
 import Ride from '../models/Ride.js';
+import User from '../models/User.js';
 import { authenticate } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { REVIEW_SCORING_POLICY, refreshDriverReviewAggregates } from '../services/reviewAggregates.js';
 
 const router = express.Router();
 
@@ -40,6 +42,35 @@ const moderationSchema = Joi.object({
 const reviewIdParamsSchema = Joi.object({
   id: objectIdSchema.required(),
 });
+
+async function withReviewAggregateSync(work) {
+  let session;
+
+  try {
+    session = await mongoose.startSession();
+    let payload;
+    await session.withTransaction(async () => {
+      payload = await work(session);
+    });
+    return payload;
+  } catch (error) {
+    if (!session) {
+      throw error;
+    }
+
+    const isTransactionUnsupported =
+      error?.codeName === 'IllegalOperation' ||
+      String(error?.message || '').includes('Transaction numbers are only allowed on a replica set member');
+
+    if (!isTransactionUnsupported) {
+      throw error;
+    }
+
+    return work(null);
+  } finally {
+    await session?.endSession();
+  }
+}
 
 function toReviewDto(review) {
   return {
@@ -96,14 +127,24 @@ router.post(
     }
 
     try {
-      const review = await Review.create({
-        rideId: booking.ride,
-        bookingId: booking._id,
-        reviewerId: req.user._id,
-        revieweeId: ride.driverId,
-        rating: req.body.rating,
-        comment: req.body.comment,
-        status: 'published',
+      const review = await withReviewAggregateSync(async session => {
+        const [createdReview] = await Review.create(
+          [
+            {
+              rideId: booking.ride,
+              bookingId: booking._id,
+              reviewerId: req.user._id,
+              revieweeId: ride.driverId,
+              rating: req.body.rating,
+              comment: req.body.comment,
+              status: 'published',
+            },
+          ],
+          session ? { session } : undefined
+        );
+
+        await refreshDriverReviewAggregates(ride.driverId, session);
+        return createdReview;
       });
 
       return res.status(201).json({ review: toReviewDto(review) });
@@ -125,17 +166,14 @@ router.get(
     const limit = Number(req.query.limit);
     const skip = (page - 1) * limit;
 
-    const [total, reviews, ratingAgg] = await Promise.all([
+    const [total, reviews, driver] = await Promise.all([
       Review.countDocuments({ revieweeId: req.params.driverId, status: 'published' }),
       Review.find({ revieweeId: req.params.driverId, status: 'published' })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .populate('reviewerId', 'name role'),
-      Review.aggregate([
-        { $match: { revieweeId: new mongoose.Types.ObjectId(req.params.driverId), status: 'published' } },
-        { $group: { _id: null, averageRating: { $avg: '$rating' } } },
-      ]),
+      User.findById(req.params.driverId).select('driverRatingAvg driverRatingCount driverTrustScore').lean(),
     ]);
 
     const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
@@ -145,7 +183,12 @@ router.get(
       pagination: { page, limit, total, totalPages },
       summary: {
         totalReviews: total,
-        averageRating: ratingAgg[0]?.averageRating ? Number(ratingAgg[0].averageRating.toFixed(2)) : null,
+        averageRating:
+          (driver?.driverRatingCount || 0) >= REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT
+            ? driver?.driverRatingAvg || null
+            : null,
+        averageRatingVisible: (driver?.driverRatingCount || 0) >= REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT,
+        trustScore: driver?.driverTrustScore ?? REVIEW_SCORING_POLICY.TRUST_NEUTRAL_SCORE,
       },
     });
   })
@@ -214,9 +257,12 @@ router.patch(
       return res.status(409).json({ message: 'Nessuna modifica di moderazione da applicare' });
     }
 
-    review.status = req.body.status;
-    review.moderationReason = req.body.moderationReason || null;
-    await review.save();
+    await withReviewAggregateSync(async session => {
+      review.status = req.body.status;
+      review.moderationReason = req.body.moderationReason || null;
+      await review.save(session ? { session } : undefined);
+      await refreshDriverReviewAggregates(review.revieweeId, session);
+    });
 
     return res.json({ review: toReviewDto(review) });
   })
