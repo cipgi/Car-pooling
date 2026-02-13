@@ -77,12 +77,45 @@ async function ensureRideParticipant(rideId, userId) {
   return { ride, allowed: Boolean(booking) };
 }
 
-// Funzione Mock per calcolare prezzo e durata (in futuro userà Google Maps API)
-const calculateTripMetrics = (from, to) => {
+async function calculateTripMetrics(fromName, toName, fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
+  // Default generici in caso di errore
+  let metrics = { price: 2.50, distanceValue: 10000, durationValue: 1200 };
+
+  if (!GOOGLE_PLACES_API_KEY) return metrics;
   
-  // Default generico
-  return { price: 2.50, duration: '20 min', distance: 10 };
-};
+  try {
+    // Usiamo il Place ID se disponibile, altrimenti le coordinate
+    let origin = fromPlaceId ? `place_id:${fromPlaceId}` : `${fromLat},${fromLng}`;
+    let destination = toPlaceId ? `place_id:${toPlaceId}` : `${toLat},${toLng}`;
+    
+    const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin}&destination=${destination}&key=${GOOGLE_PLACES_API_KEY}`;
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (data.status === 'OK' && data.routes && data.routes.length > 0) {
+      const leg = data.routes[0].legs[0];
+      const distanceMeters = leg.distance.value;
+      const durationSeconds = leg.duration.value;
+      
+      // ALGORITMO PREZZO: €0.15 al km. Minimo fisso €1.00.
+      const distanceKm = distanceMeters / 1000;
+      let price = distanceKm * 0.15;
+      price = Math.max(1.00, price);
+
+      metrics = {
+        price: parseFloat(price.toFixed(2)),
+        distanceValue: distanceMeters,
+        durationValue: durationSeconds
+      };
+    } else {
+      console.error("Directions API non ha trovato percorsi:", data.status);
+    }
+  } catch (err) {
+    console.error("Errore fetch Google Directions:", err);
+  }
+
+  return metrics;
+}
 
 // Funzione helper per scaricare le coordinate da un Place ID
 async function fetchCoordinates(placeId) {
@@ -115,38 +148,18 @@ router.post(
       time, seats, price 
     } = req.body;
 
-    // 1. RECUPERO COORDINATE PARTENZA (Se mancano)
-    if ((!fromLat || !fromLng) && fromPlaceId) {
-      console.log(`Recupero coordinate per partenza: ${fromName} (${fromPlaceId})`);
-      const coords = await fetchCoordinates(fromPlaceId);
-      if (coords) {
-        fromLat = coords.lat;
-        fromLng = coords.lng;
-      }
-    }
+    // ... (Mantieni invariati i blocchi di RECUPERO COORDINATE 1, 2 e 3) ...
 
-    // 2. RECUPERO COORDINATE ARRIVO (Se mancano)
-    if ((!toLat || !toLng) && toPlaceId) {
-      console.log(`Recupero coordinate per arrivo: ${toName} (${toPlaceId})`);
-      const coords = await fetchCoordinates(toPlaceId);
-      if (coords) {
-        toLat = coords.lat;
-        toLng = coords.lng;
-      }
-    }
-
-    // 3. Fallback di sicurezza (Se fallisce anche Google, usiamo Trento/Povo per non crashare)
     if (!fromLat || !fromLng) { fromLat = 46.06748; fromLng = 11.12118; }
     if (!toLat || !toLng)     { toLat = 46.06642; toLng = 11.14966; }
 
-    // --- Calcolo Metriche ---
-    const metrics = calculateTripMetrics(fromName, toName); 
+    // --- MODIFICA QUI: Chiamata alla nuova funzione asincrona ---
+    const metrics = await calculateTripMetrics(fromName, toName, fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId); 
     const finalPrice = price || metrics.price;
 
     const ride = await Ride.create({
       driverId: req.user._id,
       driver: req.user.name,
-      
       from: {
         name: fromName,
         placeId: fromPlaceId,
@@ -157,9 +170,9 @@ router.post(
         placeId: toPlaceId,
         geometry: { type: 'Point', coordinates: [toLng, toLat] }
       },
-      
-      distanceValue: metrics.distance * 1000,
-      durationValue: parseInt(metrics.duration) * 60,
+      // Usiamo i dati reali di Google!
+      distanceValue: metrics.distanceValue,
+      durationValue: metrics.durationValue,
       time,
       seats,
       price: finalPrice,

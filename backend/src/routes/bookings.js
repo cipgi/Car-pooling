@@ -44,7 +44,8 @@ router.get(
     // 1. Qui avviene il collegamento tra le tabelle
     const bookings = await Booking.find({ passengerId: req.user._id })
       .sort({ time: 1 }) 
-      .populate('driverId'); // <--- VA A PRENDERE IL NOME DALLA TABELLA USERS
+      .populate('driverId') // <--- VA A PRENDERE IL NOME DALLA TABELLA USERS
+      .populate('ride');
 
     // 2. Trasformiamo il risultato per il frontend
     const formattedBookings = bookings.map(b => {

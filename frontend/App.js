@@ -619,6 +619,7 @@ const normalizeBooking = booking => {
     driver: booking.driverName || booking.driver,
     driverId: booking.driverId,
     price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
+    distanceValue: booking.ride?.distanceValue || 0,
   };
 };
 
@@ -1184,19 +1185,43 @@ export default function App() {
     }
 
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
-      const inferredProfileSettings = profileSettingsFromLegacyPreferences(profileResult.value.user.preferences);
+      const userPayload = profileResult.value.user;
+      const inferredProfileSettings = profileSettingsFromLegacyPreferences(userPayload.preferences);
       const activeProfileSettings = hasCustomProfileSettings(profileSettings)
         ? profileSettings
         : inferredProfileSettings;
       if (!hasCustomProfileSettings(profileSettings)) {
         setProfileSettings(activeProfileSettings);
       }
+
+      // --- NUOVO: CALCOLO STATISTICHE DINAMICHE ---
+      // 1. Quanti viaggi ho fatto io come autista?
+      const driverTripsCount = normalizedRides.filter(r => {
+        const rDriverId = r.driverId && r.driverId._id ? r.driverId._id : r.driverId;
+        return String(rDriverId) === String(userPayload._id);
+      }).length;
+
+      // 2. Quanti viaggi ho fatto come passeggero?
+      const passengerTripsCount = normalizedBookings.length;
+      
+      // 3. Calcolo CO2 (Solo se passeggero, perché hai evitato di prendere l'auto)
+      let co2Saved = 0;
+      normalizedBookings.forEach(b => {
+        const distM = b.distanceValue || 10000; // Valore di default se l'API non ha calcolato
+        co2Saved += (distM / 1000) * 0.12; // 0.12 kg di CO2 risparmiata al km
+      });
+
       setUser(prev => ({
         ...fallbackUser,
         ...prev,
-        ...profileResult.value.user,
+        ...userPayload,
         bio: activeProfileSettings.bio,
         preferences: buildPreferenceChips(activeProfileSettings),
+        stats: {
+          ...(userPayload.stats || {}), // Tieni il livello e punti attuali
+          trips: driverTripsCount + passengerTripsCount, 
+          co2SavedKg: parseFloat(co2Saved.toFixed(1))
+        }
       }));
       setDriverVerification(profileResult.value.driverVerification || null);
     }
@@ -1204,7 +1229,7 @@ export default function App() {
     if (rewardsResult.status === 'fulfilled') {
       setRewards(prev => mergeRewardsState(prev, rewardsResult.value));
     } else {
-      setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
+      setDataError(prev =Università degli studi di Trento> prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
     }
 
     const firstBooking = normalizedBookings[0];
@@ -1802,33 +1827,24 @@ export default function App() {
       if (!Number.isInteger(seats) || seats < 1) {
         throw new Error('Inserisci un numero di posti valido.');
       }
-      const computedPrice = calculatePrice({
-        fromPlaceId: newRide.fromPlaceId,
-        toPlaceId: newRide.toPlaceId,
-        fromName: newRide.from,
-        toName: newRide.to,
-      });
 
       console.log("LOLOL")
 
       await apiFetch('/rides', {
         method: 'POST',
         body: JSON.stringify({
-          // Inviamo i dati strutturati per il GeoJSON del backend
           fromName: newRide.from,
           fromLat: newRide.fromLat,
           fromLng: newRide.fromLng,
           fromPlaceId: newRide.fromPlaceId,
-          
           toName: newRide.to,
           toLat: newRide.toLat,
           toLng: newRide.toLng,
           toPlaceId: newRide.toPlaceId,
-
           time: isoDateTime,
           seats,
-          price: computedPrice,
           status: 'scheduled'
+          // price: RIMOSSO! Lasciamo che sia il backend a calcolarlo
         })
       });
 
