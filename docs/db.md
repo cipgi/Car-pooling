@@ -160,7 +160,7 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 
 **Vincoli applicativi e di integrità**
 - `UNIQUE (ride_id, reviewer_id, reviewee_id)` per impedire recensioni duplicate tra gli stessi utenti sulla stessa corsa.
-- Review consentita solo se `booking.status = 'completed'`.
+- Review consentita solo se `ride.status = 'completed'` (viaggio effettivamente completato).
 - Review consentita solo se `reviewer_id = bookings.passenger_id` (passeggero effettivo della corsa).
 
 ### 2.10 `reports`

@@ -205,7 +205,7 @@ db.email_verification_tokens.createIndex({ user_id: 1, expires_at: 1 });
   }
 });
 
-// Vincoli applicativi: recensione valida solo se bookings.status = "completed"
+// Vincoli applicativi: recensione valida solo se rides.status = "completed"
 // e se reviewer_id coincide con bookings.passenger_id (passeggero effettivo della corsa).
 db.reviews.createIndex({ ride_id: 1, reviewer_id: 1, reviewee_id: 1 }, { unique: true });
 db.reviews.createIndex({ reviewee_id: 1, status: 1, created_at: -1 });
