@@ -1709,63 +1709,66 @@ export default function App() {
         : demoProfileSettings;
       const savedTermsAccepted = await storage.getItem(TERMS_ACCEPTED_KEY);
 
-    setUseMockData(true);
-    setAuthError('');
-    setAuthToken('demo-mock-token');
-    setRefreshToken(null);
-    setTermsAccepted(savedTermsAccepted === 'true');
-    setTermsReady(true);
-    setProfileSettings(activeProfileSettings);
-    setUser(prev => ({
-      ...fallbackUser,
-      ...mockUser,
-      ...prev,
-      bio: activeProfileSettings.bio,
-      preferences: buildPreferenceChips(activeProfileSettings),
-    }));
-    setDriverVerification(null);
-    setRides(mockNextTrips.map(normalizeRide));
-    setBookings(
-      mockRideRequests.map((request, index) => {
-        const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
-        const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
-        return {
-          ...request,
-          id: request.id || `mock-booking-${index + 1}`,
-          rideId: request.rideId || fallbackRide?.id || null,
-          from: request.from || labelFrom || fallbackRide?.from || 'Trento',
-          to: request.to || labelTo || fallbackRide?.to || 'Povo',
-          date: request.date || 'Oggi',
-          time: request.time || '14:00',
-        };
-      })
-    );
-    setRewards({
-      balance: Number(mockRewards?.balance || 0),
-      status: mockRewards?.status || 'Bronze',
-      historyLink: mockRewards?.historyLink || 'Vedi Storico',
-      items: normalizeRewardItems(mockRewards?.items),
-      history: normalizeRewardHistoryItems(mockRewards?.history),
-      tierProgress: deriveTierProgress({
-        totalAccumulatedPoints: Number(mockRewards?.balance || 0),
-        currentTier: mockRewards?.status || 'Bronzo',
-      }),
-    });
-    setChatMessages(mockChatMessages);
-    setChatTarget({
-      rideId: mockNextTrips[0]?.id || null,
-      bookingId: mockRideRequests[0]?.id || null,
-    });
-    setReportForm(DEFAULT_REPORT_FORM);
-    setReportFormStatus({ loading: false, error: '', success: '' });
-    setReports([]);
-    setReportNotifications([]);
-    reportStatusCacheRef.current = {};
-    await storage.setItem('authToken', 'demo-mock-token');
-    await storage.setItem(AUTH_MODE_KEY, 'demo');
-    await storage.removeItem('refreshToken');
-    setLastActiveAt(Date.now());
-    setActiveTab('home');
+      setUseMockData(true);
+      setAuthToken('demo-mock-token');
+      setRefreshToken(null);
+      setTermsAccepted(savedTermsAccepted === 'true');
+      setTermsReady(true);
+      setProfileSettings(activeProfileSettings);
+      setUser(prev => ({
+        ...fallbackUser,
+        ...mockUser,
+        ...prev,
+        bio: activeProfileSettings.bio,
+        preferences: buildPreferenceChips(activeProfileSettings),
+      }));
+      setDriverVerification(null);
+      setRides(mockNextTrips.map(normalizeRide));
+      setBookings(
+        mockRideRequests.map((request, index) => {
+          const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
+          const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
+          return {
+            ...request,
+            id: request.id || `mock-booking-${index + 1}`,
+            rideId: request.rideId || fallbackRide?.id || null,
+            from: request.from || labelFrom || fallbackRide?.from || 'Trento',
+            to: request.to || labelTo || fallbackRide?.to || 'Povo',
+            date: request.date || 'Oggi',
+            time: request.time || '14:00',
+          };
+        })
+      );
+      setRewards({
+        balance: Number(mockRewards?.balance || 0),
+        status: mockRewards?.status || 'Bronze',
+        historyLink: mockRewards?.historyLink || 'Vedi Storico',
+        items: normalizeRewardItems(mockRewards?.items),
+        history: normalizeRewardHistoryItems(mockRewards?.history),
+        tierProgress: deriveTierProgress({
+          totalAccumulatedPoints: Number(mockRewards?.balance || 0),
+          currentTier: mockRewards?.status || 'Bronzo',
+        }),
+      });
+      setChatMessages(mockChatMessages);
+      setChatTarget({
+        rideId: mockNextTrips[0]?.id || null,
+        bookingId: mockRideRequests[0]?.id || null,
+      });
+      setReportForm(DEFAULT_REPORT_FORM);
+      setReportFormStatus({ loading: false, error: '', success: '' });
+      setReports([]);
+      setReportNotifications([]);
+      reportStatusCacheRef.current = {};
+      await storage.setItem('authToken', 'demo-mock-token');
+      await storage.setItem(AUTH_MODE_KEY, 'demo');
+      await storage.removeItem('refreshToken');
+      setLastActiveAt(Date.now());
+      setActiveTab('home');
+      setAuthError(error.message || 'Backend demo non disponibile: attivata modalita mock locale.');
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   const handleLogout = useCallback(async () => {
