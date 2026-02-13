@@ -629,6 +629,59 @@ const resolveEntityId = value => {
   return value;
 };
 
+const computeAdditionalRequestTotals = (requests = []) => {
+  const source = Array.isArray(requests) ? requests : [];
+
+  return source.reduce((acc, item) => {
+    const amount = Number(item?.surchargeAmount || 0);
+    const safeAmount = Number.isFinite(amount) ? Number(amount.toFixed(2)) : 0;
+    const status = String(item?.status || '');
+
+    acc.totalAmount = Number((acc.totalAmount + safeAmount).toFixed(2));
+
+    if (status === 'accepted') {
+      acc.acceptedUnpaidAmount = Number((acc.acceptedUnpaidAmount + safeAmount).toFixed(2));
+      acc.acceptedUnpaidCount += 1;
+    }
+
+    if (status === 'paid') {
+      acc.paidAmount = Number((acc.paidAmount + safeAmount).toFixed(2));
+      acc.paidCount += 1;
+    }
+
+    if (status === 'surcharge_proposed') {
+      acc.pendingDecisionAmount = Number((acc.pendingDecisionAmount + safeAmount).toFixed(2));
+      acc.pendingDecisionCount += 1;
+    }
+
+    return acc;
+  }, {
+    totalAmount: 0,
+    acceptedUnpaidAmount: 0,
+    acceptedUnpaidCount: 0,
+    paidAmount: 0,
+    paidCount: 0,
+    pendingDecisionAmount: 0,
+    pendingDecisionCount: 0,
+  });
+};
+
+const normalizeAdditionalRequest = (request = {}, index = 0) => {
+  const surchargeAmount = Number(request?.surchargeAmount || 0);
+
+  return {
+    id: request?._id || request?.id || `additional-request-${index + 1}`,
+    passengerSummary: request?.passengerSummary || '',
+    driverSummary: request?.driverSummary || '',
+    surchargeAmount: Number.isFinite(surchargeAmount) ? surchargeAmount : 0,
+    status: request?.status || 'submitted',
+    createdAt: request?.createdAt || null,
+    proposedAt: request?.proposedAt || null,
+    passengerDecisionAt: request?.passengerDecisionAt || null,
+    paidAt: request?.paidAt || null,
+  };
+};
+
 const normalizeRide = ride => {
   const fromLocation = typeof ride.from === 'object' ? ride.from : { name: ride.from };
   const toLocation = typeof ride.to === 'object' ? ride.to : { name: ride.to };
@@ -704,6 +757,20 @@ const normalizeBooking = booking => {
   const rideId = booking.ride?._id || booking.ride;
   const specialRequest = booking.specialRequest || {};
   const pricing = booking.pricing || {};
+  const additionalRequests = Array.isArray(booking.additionalRequests)
+    ? booking.additionalRequests.map((item, index) => normalizeAdditionalRequest(item, index))
+    : [];
+  const additionalRequestTotals = booking.additionalRequestTotals
+    ? {
+        totalAmount: Number(booking.additionalRequestTotals.totalAmount || 0),
+        acceptedUnpaidAmount: Number(booking.additionalRequestTotals.acceptedUnpaidAmount || 0),
+        acceptedUnpaidCount: Number(booking.additionalRequestTotals.acceptedUnpaidCount || 0),
+        paidAmount: Number(booking.additionalRequestTotals.paidAmount || 0),
+        paidCount: Number(booking.additionalRequestTotals.paidCount || 0),
+        pendingDecisionAmount: Number(booking.additionalRequestTotals.pendingDecisionAmount || 0),
+        pendingDecisionCount: Number(booking.additionalRequestTotals.pendingDecisionCount || 0),
+      }
+    : computeAdditionalRequestTotals(additionalRequests);
   const rideStatus = booking.ride?.status || null;
   const rawBookingStatus = booking.status;
   const displayStatus = rideStatus === 'completed' && rawBookingStatus === 'confirmed'
@@ -735,6 +802,9 @@ const normalizeBooking = booking => {
     specialRequestText: specialRequest.text || '',
     specialRequestStatus: specialRequest.status || 'none',
     specialRequestSurchargeAmount: Number(specialRequest.surchargeAmount || 0),
+    additionalRequests,
+    additionalRequestTotals,
+    viewerRole: booking.viewerRole || null,
     fromPlaceId: fromLocation?.placeId || booking.ride?.from?.placeId || '',
     toPlaceId: toLocation?.placeId || booking.ride?.to?.placeId || '',
     mapsUrl: buildGoogleMapsDirectionsUrl({
@@ -975,6 +1045,7 @@ export default function App() {
   const [user, setUser] = useState(fallbackUser);
   const [rides, setRides] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [chatBookings, setChatBookings] = useState([]);
   const [rewards, setRewards] = useState({
     balance: 0,
     status: 'Bronze',
@@ -1328,14 +1399,14 @@ export default function App() {
       }));
       setRides(normalizedRides);
       setBookings(normalizedBookings);
+      setChatBookings(normalizedBookings);
       setRewards(getDefaultRewardsState());
       setChatMessages(mockChatMessages);
       setDriverVerification(null);
 
-      if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
+      if (!chatTarget?.bookingId && normalizedBookings[0]?.id) {
         setChatTarget({
-          rideId: normalizedBookings[0]?.rideId || normalizedRides[0]?.id,
-          bookingId: normalizedBookings[0]?.id || null,
+          bookingId: normalizedBookings[0]?.id,
         });
       }
 
@@ -1343,9 +1414,10 @@ export default function App() {
       return;
     }
 
-    const [ridesResult, bookingsResult, profileResult, rewardsResult, myReviewsResult] = await Promise.allSettled([
+    const [ridesResult, bookingsResult, chatBookingsResult, profileResult, rewardsResult, myReviewsResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
+      apiFetch('/bookings/mine?scope=chat'),
       apiFetch('/auth/me'),
       apiFetch('/rewards'),
       reviewsClient.getMyReviews(),
@@ -1353,6 +1425,7 @@ export default function App() {
 
     let normalizedRides = [];
     let normalizedBookings = [];
+    let normalizedChatBookings = [];
 
     if (ridesResult.status === 'fulfilled') {
       const ridesData = ridesResult.value?.rides ?? ridesResult.value ?? [];
@@ -1385,6 +1458,15 @@ export default function App() {
     } else {
       setBookings([]);
       setDataError(prev => prev || bookingsResult.reason?.message || 'Impossibile caricare le prenotazioni');
+    }
+
+    if (chatBookingsResult.status === 'fulfilled') {
+      const chatData = chatBookingsResult.value?.bookings ?? chatBookingsResult.value ?? [];
+      normalizedChatBookings = Array.isArray(chatData) ? chatData.map(normalizeBooking) : [];
+      setChatBookings(normalizedChatBookings);
+    } else {
+      setChatBookings([]);
+      setDataError(prev => prev || chatBookingsResult.reason?.message || 'Impossibile caricare le chat prenotazioni');
     }
 
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
@@ -1435,11 +1517,9 @@ export default function App() {
       setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
     }
 
-    const firstBooking = normalizedBookings[0];
-    const firstRide = normalizedRides[0];
-
-    if (!chatTarget && (firstBooking?.rideId || firstRide?.id)) {
-      setChatTarget({ rideId: firstBooking?.rideId || firstRide?.id, bookingId: firstBooking?.id || null });
+    const firstChatBooking = normalizedChatBookings[0] || normalizedBookings[0];
+    if (!chatTarget?.bookingId && firstChatBooking?.id) {
+      setChatTarget({ bookingId: firstChatBooking.id });
     }
 
     setDataLoading(false);
@@ -1486,13 +1566,16 @@ export default function App() {
   }, [rewards?.balance, rewards?.status]);
 
   useEffect(() => {
-    if (!chatTarget && (bookings[0] || rides[0])) {
-      setChatTarget({ rideId: bookings[0]?.rideId || rides[0]?.id, bookingId: bookings[0]?.id || null });
+    if (!chatTarget?.bookingId && (chatBookings[0] || bookings[0])) {
+      const first = chatBookings[0] || bookings[0];
+      if (first?.id) {
+        setChatTarget({ bookingId: first.id });
+      }
     }
-  }, [bookings, rides, chatTarget]);
+  }, [bookings, chatBookings, chatTarget]);
 
   const fetchChatMessages = useCallback(async () => {
-    if (!chatTarget?.rideId) {
+    if (!chatTarget?.bookingId) {
       return;
     }
 
@@ -1504,8 +1587,7 @@ export default function App() {
     setChatError('');
     setChatLoading(true);
     try {
-      const query = chatTarget.bookingId ? `?bookingId=${chatTarget.bookingId}` : '';
-      const payload = await apiFetch(`/rides/${chatTarget.rideId}/messages${query}`);
+      const payload = await apiFetch(`/bookings/${chatTarget.bookingId}/messages`);
       setChatMessages(Array.isArray(payload) ? payload : []);
     } catch (error) {
       setChatError(error.message || 'Impossibile caricare i messaggi');
@@ -1519,7 +1601,7 @@ export default function App() {
       return undefined;
     }
 
-    if (activeTab !== 'chat' || !authToken || !chatTarget?.rideId) {
+    if (activeTab !== 'chat' || !authToken || !chatTarget?.bookingId) {
       return undefined;
     }
 
@@ -1634,21 +1716,23 @@ export default function App() {
     }));
     setDriverVerification(null);
     setRides(mockNextTrips.map(normalizeRide));
-    setBookings(
-      mockRideRequests.map((request, index) => {
-        const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
-        const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
-        return {
-          ...request,
-          id: request.id || `mock-booking-${index + 1}`,
-          rideId: request.rideId || fallbackRide?.id || null,
-          from: request.from || labelFrom || fallbackRide?.from || 'Trento',
-          to: request.to || labelTo || fallbackRide?.to || 'Povo',
-          date: request.date || 'Oggi',
-          time: request.time || '14:00',
-        };
-      })
-    );
+    const mockBookings = mockRideRequests.map((request, index) => {
+      const [labelFrom, labelTo] = (request.label || '').split('→').map(value => value?.trim());
+      const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
+      return {
+        ...request,
+        id: request.id || `mock-booking-${index + 1}`,
+        rideId: request.rideId || fallbackRide?.id || null,
+        from: request.from || labelFrom || fallbackRide?.from || 'Trento',
+        to: request.to || labelTo || fallbackRide?.to || 'Povo',
+        date: request.date || 'Oggi',
+        time: request.time || '14:00',
+        additionalRequests: [],
+        additionalRequestTotals: computeAdditionalRequestTotals([]),
+      };
+    });
+    setBookings(mockBookings);
+    setChatBookings(mockBookings);
     setRewards({
       balance: Number(mockRewards?.balance || 0),
       status: mockRewards?.status || 'Bronze',
@@ -1662,8 +1746,7 @@ export default function App() {
     });
     setChatMessages(mockChatMessages);
     setChatTarget({
-      rideId: mockNextTrips[0]?.id || null,
-      bookingId: mockRideRequests[0]?.id || null,
+      bookingId: mockBookings[0]?.id || null,
     });
     setReportForm(DEFAULT_REPORT_FORM);
     setReportFormStatus({ loading: false, error: '', success: '' });
@@ -1688,6 +1771,7 @@ export default function App() {
     setTermsReady(true);
     setUseMockData(false);
     setBookings([]);
+    setChatBookings([]);
     setRides([]);
     setRewards({
       balance: 0,
@@ -2214,7 +2298,6 @@ export default function App() {
         date: 'Oggi',
         time: ride.time || '14:00',
         pickup: 'Punto di incontro da definire',
-        status: 'In attesa di conferma',
         driver: ride.driver || 'Autista demo',
         price: ride.price || '€2.50',
         rideId: ride.id,
@@ -2228,8 +2311,12 @@ export default function App() {
             }
           : { text: '', status: 'none', surchargeAmount: 0 },
         status: requestOptions.specialRequest ? 'pending_special_request' : 'confirmed',
+        additionalRequests: [],
+        additionalRequestTotals: computeAdditionalRequestTotals([]),
       };
       setBookings(prev => [entry, ...prev]);
+      setChatBookings(prev => [entry, ...prev]);
+      setChatTarget({ bookingId: entry.id });
       setActionMessage('Richiesta di prenotazione inviata (demo).');
       return true;
     }
@@ -2248,7 +2335,7 @@ export default function App() {
       const seats = Number(requestOptions.seats || 1);
       const luggage = Number(requestOptions.luggage || 0);
       const specialRequest = String(requestOptions.specialRequest || '').trim();
-      await apiFetch(`/rides/${targetRideId}/book`, {
+      const payload = await apiFetch(`/rides/${targetRideId}/book`, {
         method: 'POST',
         body: JSON.stringify({
           seats,
@@ -2256,6 +2343,10 @@ export default function App() {
           specialRequest,
         })
       });
+      const createdBookingId = payload?.booking?._id || payload?.booking?.id || null;
+      if (createdBookingId) {
+        setChatTarget({ bookingId: createdBookingId });
+      }
       if (specialRequest) {
         setActionMessage('Richiesta speciale inviata al driver. Controlla la chat per la risposta.');
       } else {
@@ -2800,7 +2891,7 @@ export default function App() {
   }, [activeTab, authToken, fetchUserReports, useMockData]);
 
   const handleSendChatMessage = async () => {
-    if (!chatTarget?.rideId || !chatInput.trim()) {
+    if (!chatTarget?.bookingId || !chatInput.trim()) {
       return;
     }
 
@@ -2825,14 +2916,9 @@ export default function App() {
 
     setChatError('');
     try {
-      const body = { text: chatInput.trim() };
-      if (chatTarget.bookingId) {
-        body.bookingId = chatTarget.bookingId;
-      }
-
-      const response = await apiFetch(`/rides/${chatTarget.rideId}/messages`, {
+      const response = await apiFetch(`/bookings/${chatTarget.bookingId}/messages`, {
         method: 'POST',
-        body: JSON.stringify(body)
+        body: JSON.stringify({ text: chatInput.trim() })
       });
 
       setChatMessages(prev => [...prev, response]);
@@ -2903,6 +2989,245 @@ export default function App() {
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
       setChatError(error.message || 'Impossibile inviare la risposta al supplemento.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
+  const updateBookingCollections = useCallback((bookingId, updater) => {
+    if (!bookingId || typeof updater !== 'function') {
+      return;
+    }
+
+    const applyUpdater = items => items.map(item => (
+      String(item.id) === String(bookingId) ? updater(item) : item
+    ));
+
+    setBookings(prev => applyUpdater(prev));
+    setChatBookings(prev => applyUpdater(prev));
+  }, []);
+
+  const handleCreateAdditionalRequest = async ({ bookingId, summary }) => {
+    const normalizedSummary = String(summary || '').trim();
+    if (!bookingId || !normalizedSummary) {
+      return;
+    }
+
+    if (useMockData) {
+      const now = new Date().toISOString();
+      const requestId = `additional-request-demo-${Date.now()}`;
+      updateBookingCollections(bookingId, (booking) => {
+        const nextRequests = [
+          ...(Array.isArray(booking.additionalRequests) ? booking.additionalRequests : []),
+          {
+            id: requestId,
+            passengerSummary: normalizedSummary,
+            driverSummary: '',
+            surchargeAmount: 0,
+            status: 'submitted',
+            createdAt: now,
+            proposedAt: null,
+            passengerDecisionAt: null,
+            paidAt: null,
+          },
+        ];
+
+        return {
+          ...booking,
+          additionalRequests: nextRequests,
+          additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
+        };
+      });
+      setChatMessages(prev => [
+        ...prev,
+        {
+          id: `msg-additional-request-${Date.now()}`,
+          sender: { _id: user?._id || user?.id || 'demo-passenger', name: user?.name || 'Passeggero demo' },
+          booking: bookingId,
+          type: 'additional_request_submitted',
+          text: `Nuova richiesta extra: ${normalizedSummary}`,
+          metadata: {
+            bookingId,
+            additionalRequestId: requestId,
+            passengerSummary: normalizedSummary,
+            status: 'submitted',
+          },
+          timestamp: now,
+        },
+      ]);
+      setActionMessage('Richiesta extra inviata al driver (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per inviare richieste extra.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      const payload = await apiFetch(`/bookings/${bookingId}/additional-requests`, {
+        method: 'POST',
+        body: JSON.stringify({ summary: normalizedSummary }),
+      });
+      setActionMessage(payload?.message || 'Richiesta extra inviata al driver.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile inviare la richiesta extra.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
+  const handleDriverAdditionalRequestProposal = async ({ bookingId, requestId, summary, surchargeAmount }) => {
+    const normalizedSummary = String(summary || '').trim();
+    const parsedSurcharge = Number(surchargeAmount || 0);
+    if (!bookingId || !requestId || !normalizedSummary || !Number.isFinite(parsedSurcharge) || parsedSurcharge <= 0) {
+      return;
+    }
+
+    if (useMockData) {
+      const now = new Date().toISOString();
+      updateBookingCollections(bookingId, (booking) => {
+        const nextRequests = (Array.isArray(booking.additionalRequests) ? booking.additionalRequests : []).map((item) => {
+          if (String(item.id) !== String(requestId)) {
+            return item;
+          }
+
+          return {
+            ...item,
+            driverSummary: normalizedSummary,
+            surchargeAmount: parsedSurcharge,
+            status: 'surcharge_proposed',
+            proposedAt: now,
+          };
+        });
+
+        return {
+          ...booking,
+          additionalRequests: nextRequests,
+          additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
+        };
+      });
+      setActionMessage('Proposta supplemento inviata (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per proporre supplementi.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      const payload = await apiFetch(`/bookings/${bookingId}/additional-requests/${requestId}/proposal`, {
+        method: 'POST',
+        body: JSON.stringify({
+          summary: normalizedSummary,
+          surchargeAmount: parsedSurcharge,
+        }),
+      });
+      setActionMessage(payload?.message || 'Proposta inviata al passeggero.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile inviare la proposta di supplemento.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
+  const handlePassengerAdditionalRequestResponse = async ({ bookingId, requestId, accept }) => {
+    if (!bookingId || !requestId || typeof accept !== 'boolean') {
+      return;
+    }
+
+    if (useMockData) {
+      const now = new Date().toISOString();
+      updateBookingCollections(bookingId, (booking) => {
+        const nextRequests = (Array.isArray(booking.additionalRequests) ? booking.additionalRequests : []).map((item) => {
+          if (String(item.id) !== String(requestId)) {
+            return item;
+          }
+
+          return {
+            ...item,
+            status: accept ? 'accepted' : 'rejected',
+            passengerDecisionAt: now,
+          };
+        });
+
+        return {
+          ...booking,
+          additionalRequests: nextRequests,
+          additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
+        };
+      });
+      setActionMessage(accept ? 'Supplemento accettato (demo).' : 'Supplemento rifiutato (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per rispondere ai supplementi.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      const payload = await apiFetch(`/bookings/${bookingId}/additional-requests/${requestId}/passenger-response`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      });
+      setActionMessage(payload?.message || (accept ? 'Supplemento accettato.' : 'Supplemento rifiutato.'));
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile inviare la risposta al supplemento.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
+  const handlePayAcceptedAdditionalRequests = async ({ bookingId }) => {
+    if (!bookingId) {
+      return;
+    }
+
+    if (useMockData) {
+      const now = new Date().toISOString();
+      updateBookingCollections(bookingId, (booking) => {
+        const nextRequests = (Array.isArray(booking.additionalRequests) ? booking.additionalRequests : []).map((item) => (
+          item.status === 'accepted'
+            ? { ...item, status: 'paid', paidAt: now }
+            : item
+        ));
+
+        return {
+          ...booking,
+          additionalRequests: nextRequests,
+          additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
+        };
+      });
+      setActionMessage('Pagamento supplementi completato (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per procedere al pagamento.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      const payload = await apiFetch(`/bookings/${bookingId}/additional-requests/pay`, {
+        method: 'POST',
+      });
+      setActionMessage(payload?.message || 'Pagamento supplementi completato.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile completare il pagamento dei supplementi.');
     } finally {
       setChatActionLoading(false);
     }
@@ -3128,14 +3453,17 @@ export default function App() {
     ];
   }, [bookings, rides, useMockData]);
 
-  const activeChatRide = useMemo(
-    () => rides.find(ride => ride.id === chatTarget?.rideId),
-    [rides, chatTarget]
-  );
-
   const activeChatBooking = useMemo(
-    () => bookings.find(booking => booking.id === chatTarget?.bookingId),
-    [bookings, chatTarget]
+    () => {
+      if (!chatTarget?.bookingId) {
+        return null;
+      }
+
+      return chatBookings.find(booking => String(booking.id) === String(chatTarget.bookingId))
+        || bookings.find(booking => String(booking.id) === String(chatTarget.bookingId))
+        || null;
+    },
+    [bookings, chatBookings, chatTarget]
   );
 
   const profileUser = useMemo(() => ({
@@ -3272,25 +3600,25 @@ export default function App() {
             inputValue={chatInput}
             onChangeInput={setChatInput}
             routeLabel={
-              activeChatRide
-                ? `${activeChatRide.from} → ${activeChatRide.to}`
-                : activeChatBooking
-                  ? `${activeChatBooking.from} → ${activeChatBooking.to}`
-                  : 'Chat corsa'
+              activeChatBooking
+                ? `${activeChatBooking.from} → ${activeChatBooking.to}`
+                : 'Chat prenotazione'
             }
             bookingStatus={
               activeChatBooking
                 ? getStatusProps(activeChatBooking.status)
-                : activeChatRide?.status
-                  ? getStatusProps(activeChatRide.status)
-                  : null
+                : null
             }
-            availableBookings={bookings}
+            availableBookings={chatBookings}
             onChangeTarget={setChatTarget}
             activeBookingId={chatTarget?.bookingId}
-            activeRideId={chatTarget?.rideId}
+            activeBooking={activeChatBooking}
             onDriverSpecialRequestDecision={handleDriverSpecialRequestDecision}
             onPassengerSpecialRequestResponse={handlePassengerSpecialRequestResponse}
+            onCreateAdditionalRequest={handleCreateAdditionalRequest}
+            onDriverAdditionalRequestProposal={handleDriverAdditionalRequestProposal}
+            onPassengerAdditionalRequestResponse={handlePassengerAdditionalRequestResponse}
+            onPayAcceptedAdditionalRequests={handlePayAcceptedAdditionalRequests}
             actionLoading={chatActionLoading}
             user={user}
           />
@@ -4786,15 +5114,44 @@ function ChatScreen({
   availableBookings = [],
   onChangeTarget,
   activeBookingId,
-  activeRideId,
+  activeBooking,
   onDriverSpecialRequestDecision,
   onPassengerSpecialRequestResponse,
+  onCreateAdditionalRequest,
+  onDriverAdditionalRequestProposal,
+  onPassengerAdditionalRequestResponse,
+  onPayAcceptedAdditionalRequests,
   actionLoading,
   user
 }) {
   const [driverReasons, setDriverReasons] = useState({});
   const [driverSurcharges, setDriverSurcharges] = useState({});
+  const [newAdditionalRequestSummary, setNewAdditionalRequestSummary] = useState('');
+  const [driverAdditionalSummaries, setDriverAdditionalSummaries] = useState({});
+  const [driverAdditionalSurcharges, setDriverAdditionalSurcharges] = useState({});
   const currentUserId = resolveEntityId(user?._id || user?.id);
+  const resolvedActiveBookingId = activeBooking?.id || activeBooking?.bookingId || activeBookingId || null;
+  const activeBookingDriverId = resolveEntityId(activeBooking?.driverId);
+  const activeBookingPassengerId = resolveEntityId(activeBooking?.passengerId);
+  const isCurrentUserDriverForActiveBooking = Boolean(
+    currentUserId
+    && activeBookingDriverId
+    && String(activeBookingDriverId) === String(currentUserId)
+  );
+  const isCurrentUserPassengerForActiveBooking = Boolean(
+    currentUserId
+    && activeBookingPassengerId
+    && String(activeBookingPassengerId) === String(currentUserId)
+  );
+  const additionalRequests = Array.isArray(activeBooking?.additionalRequests) ? activeBooking.additionalRequests : [];
+  const additionalRequestTotals = activeBooking?.additionalRequestTotals
+    || computeAdditionalRequestTotals(additionalRequests);
+
+  useEffect(() => {
+    setDriverAdditionalSummaries({});
+    setDriverAdditionalSurcharges({});
+    setNewAdditionalRequestSummary('');
+  }, [resolvedActiveBookingId]);
 
   const getBookingIdFromMessage = useCallback((msg) => {
     if (!msg) {
@@ -4810,8 +5167,21 @@ function ChatScreen({
     if (type === 'special_request_notification') return 'Richiesta speciale';
     if (type === 'special_request_driver_decision') return 'Decisione driver';
     if (type === 'special_request_passenger_decision') return 'Risposta passeggero';
+    if (type === 'additional_request_submitted') return 'Richiesta extra';
+    if (type === 'additional_request_surcharge_proposed') return 'Proposta supplemento';
+    if (type === 'additional_request_passenger_decision') return 'Decisione passeggero';
+    if (type === 'additional_request_payment') return 'Pagamento supplementi';
     if (type === 'system') return 'Sistema';
     return '';
+  };
+
+  const getAdditionalRequestStatusLabel = (status) => {
+    if (status === 'submitted') return 'In attesa proposta driver';
+    if (status === 'surcharge_proposed') return 'In attesa decisione passeggero';
+    if (status === 'accepted') return 'Accettata';
+    if (status === 'rejected') return 'Rifiutata';
+    if (status === 'paid') return 'Pagata';
+    return 'N/D';
   };
 
   return (
@@ -4825,13 +5195,13 @@ function ChatScreen({
         {availableBookings?.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
             {availableBookings.map(booking => {
-              const isActive = booking.id === activeBookingId || booking.rideId === activeRideId;
+              const isActive = String(booking.id) === String(activeBookingId);
               const statusProps = getStatusProps(booking.status);
               return (
                 <TouchableOpacity
                   key={booking.id}
                   style={[styles.bookingPill, isActive ? styles.bookingPillActive : null]}
-                  onPress={() => onChangeTarget({ rideId: booking.rideId, bookingId: booking.id })}
+                  onPress={() => onChangeTarget({ bookingId: booking.id })}
                 >
                   <Text style={styles.pillTitle}>{`${booking.from} → ${booking.to}`}</Text>
                   <Text style={styles.subtleText}>{booking.date} · {booking.time}</Text>
@@ -4842,19 +5212,171 @@ function ChatScreen({
           </ScrollView>
         ) : null}
 
+        {resolvedActiveBookingId ? (
+          <View style={styles.additionalRequestPanel}>
+            <Text style={styles.summaryLabel}>Richieste extra sulla prenotazione</Text>
+            <Text style={styles.subtleText}>
+              Qui concordate servizi extra e relativi supplementi.
+            </Text>
+
+            {isCurrentUserPassengerForActiveBooking ? (
+              <View style={styles.additionalRequestCreateWrap}>
+                <TextInput
+                  style={[styles.inputField, styles.specialRequestCompactInput]}
+                  placeholder="Nuova richiesta extra (es. fermata aggiuntiva, bagaglio speciale)"
+                  placeholderTextColor="#6b7280"
+                  value={newAdditionalRequestSummary}
+                  onChangeText={setNewAdditionalRequestSummary}
+                />
+                <TouchableOpacity
+                  style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                  onPress={() => {
+                    const summary = newAdditionalRequestSummary.trim();
+                    if (!summary) {
+                      showDialog('Richiesta mancante', 'Inserisci il dettaglio della richiesta extra.');
+                      return;
+                    }
+                    onCreateAdditionalRequest({ bookingId: resolvedActiveBookingId, summary });
+                    setNewAdditionalRequestSummary('');
+                  }}
+                  disabled={actionLoading}
+                >
+                  <Text style={styles.ctaText}>Invia richiesta extra</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {!additionalRequests.length ? (
+              <Text style={styles.subtleText}>Nessuna richiesta extra presente.</Text>
+            ) : null}
+
+            {additionalRequests.map((request) => {
+              const requestId = request.id;
+              const surchargeValue = Number(request.surchargeAmount || 0);
+              const driverDraftSummary = driverAdditionalSummaries[requestId] || request.driverSummary || request.passengerSummary;
+              const driverDraftSurcharge = driverAdditionalSurcharges[requestId] || String(surchargeValue || '');
+
+              return (
+                <View key={requestId} style={styles.additionalRequestCard}>
+                  <View style={styles.cardHeader}>
+                    <Text style={styles.summaryLabel}>Richiesta #{String(requestId).slice(-6)}</Text>
+                    <Text style={[styles.badge, styles.badgePending]}>
+                      {getAdditionalRequestStatusLabel(request.status)}
+                    </Text>
+                  </View>
+                  <Text style={styles.subtleText}>Passeggero: {request.passengerSummary || 'N/D'}</Text>
+                  {request.driverSummary ? (
+                    <Text style={styles.subtleText}>Driver: {request.driverSummary}</Text>
+                  ) : null}
+                  {surchargeValue > 0 ? (
+                    <Text style={styles.subtleText}>Supplemento: €{surchargeValue.toFixed(2)}</Text>
+                  ) : null}
+
+                  {isCurrentUserDriverForActiveBooking && request.status === 'submitted' ? (
+                    <View style={styles.specialRequestActions}>
+                      <TextInput
+                        style={[styles.inputField, styles.specialRequestCompactInput]}
+                        placeholder="Riepilogo proposta driver"
+                        placeholderTextColor="#6b7280"
+                        value={driverDraftSummary}
+                        onChangeText={(value) => setDriverAdditionalSummaries(prev => ({ ...prev, [requestId]: value }))}
+                      />
+                      <View style={styles.inlineInputs}>
+                        <TextInput
+                          style={[styles.inputField, styles.specialRequestCompactInput, { flex: 1 }]}
+                          placeholder="Supplemento (€)"
+                          placeholderTextColor="#6b7280"
+                          keyboardType="numeric"
+                          value={driverDraftSurcharge}
+                          onChangeText={(value) => setDriverAdditionalSurcharges(prev => ({ ...prev, [requestId]: value }))}
+                        />
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                          onPress={() => {
+                            const normalizedSummary = String(driverDraftSummary || '').trim();
+                            const parsedAmount = Number.parseFloat(String(driverDraftSurcharge || '0').replace(',', '.'));
+                            if (!normalizedSummary) {
+                              showDialog('Riepilogo mancante', 'Inserisci il riepilogo della proposta.');
+                              return;
+                            }
+                            if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+                              showDialog('Importo non valido', 'Inserisci un supplemento maggiore di zero.');
+                              return;
+                            }
+                            onDriverAdditionalRequestProposal({
+                              bookingId: resolvedActiveBookingId,
+                              requestId,
+                              summary: normalizedSummary,
+                              surchargeAmount: parsedAmount,
+                            });
+                          }}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Invia proposta</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {isCurrentUserPassengerForActiveBooking && request.status === 'surcharge_proposed' ? (
+                    <View style={styles.inlineInputs}>
+                      <TouchableOpacity
+                        style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                        onPress={() => onPassengerAdditionalRequestResponse({
+                          bookingId: resolvedActiveBookingId,
+                          requestId,
+                          accept: false,
+                        })}
+                        disabled={actionLoading}
+                      >
+                        <Text style={styles.ctaText}>x</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                        onPress={() => onPassengerAdditionalRequestResponse({
+                          bookingId: resolvedActiveBookingId,
+                          requestId,
+                          accept: true,
+                        })}
+                        disabled={actionLoading}
+                      >
+                        <Text style={styles.ctaText}>v</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+
+            {isCurrentUserPassengerForActiveBooking
+            && Number(additionalRequestTotals.acceptedUnpaidAmount || 0) > 0 ? (
+              <TouchableOpacity
+                style={[styles.ctaButton, styles.fullWidthButton, actionLoading && styles.disabledButton]}
+                onPress={() => onPayAcceptedAdditionalRequests({ bookingId: resolvedActiveBookingId })}
+                disabled={actionLoading}
+              >
+                <Text style={styles.ctaText}>
+                  Procedi pagamento supplementi (€{Number(additionalRequestTotals.acceptedUnpaidAmount || 0).toFixed(2)})
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
         {loading ? <ActivityIndicator color="#0a8f4b" style={{ marginVertical: 8 }} /> : null}
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
         {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
 
         {messages.map((msg, index) => {
           const author = msg.sender?.name || msg.author || msg.sender?.email || 'Utente';
-          const isSelf = user?._id && (msg.sender?._id === user._id || msg.sender === user._id);
+          const senderId = resolveEntityId(msg.sender);
+          const isSelf = Boolean(currentUserId && senderId && String(senderId) === String(currentUserId));
           const messageId = msg._id || msg.id || `msg-${index}`;
           const bookingId = getBookingIdFromMessage(msg);
           const linkedBooking = availableBookings.find(booking => (
             String(booking.id) === String(bookingId)
             || String(booking.bookingId) === String(bookingId)
-          ));
+          )) || (activeBooking && String(activeBooking.id) === String(bookingId) ? activeBooking : null);
           const bookingDriverId = resolveEntityId(linkedBooking?.driverId);
           const bookingPassengerId = resolveEntityId(linkedBooking?.passengerId);
           const isCurrentUserDriverForBooking = Boolean(
@@ -6025,6 +6547,27 @@ const styles = StyleSheet.create({
   },
   messageText: { color: '#111827', marginBottom: 6 },
   messageTime: { color: '#6b7280', fontSize: 12, textAlign: 'right' },
+  additionalRequestPanel: {
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+    padding: 12,
+    gap: 8,
+  },
+  additionalRequestCreateWrap: {
+    gap: 8,
+    marginBottom: 4,
+  },
+  additionalRequestCard: {
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    padding: 10,
+    gap: 6,
+  },
   specialRequestActions: {
     marginTop: 4,
     marginBottom: 6,

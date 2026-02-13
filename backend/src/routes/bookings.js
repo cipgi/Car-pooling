@@ -30,9 +30,60 @@ const passengerSpecialRequestResponseSchema = Joi.object({
   accept: Joi.boolean().required(),
 });
 
+const additionalRequestCreateSchema = Joi.object({
+  summary: Joi.string().trim().min(3).max(500).required(),
+});
+
+const additionalRequestProposalSchema = Joi.object({
+  summary: Joi.string().trim().min(3).max(500).required(),
+  surchargeAmount: Joi.number().greater(0).required(),
+});
+
+const additionalRequestDecisionSchema = Joi.object({
+  accept: Joi.boolean().required(),
+});
+
 function roundCurrency(value) {
   const normalized = Number(value || 0);
   return Math.max(0, Number(normalized.toFixed(2)));
+}
+
+function getAdditionalRequestTotals(additionalRequests = []) {
+  const source = Array.isArray(additionalRequests) ? additionalRequests : [];
+
+  const totals = source.reduce((acc, item) => {
+    const amount = roundCurrency(item?.surchargeAmount || 0);
+    const status = String(item?.status || '');
+
+    acc.totalAmount = roundCurrency(acc.totalAmount + amount);
+
+    if (status === 'accepted') {
+      acc.acceptedUnpaidAmount = roundCurrency(acc.acceptedUnpaidAmount + amount);
+      acc.acceptedUnpaidCount += 1;
+    }
+
+    if (status === 'paid') {
+      acc.paidAmount = roundCurrency(acc.paidAmount + amount);
+      acc.paidCount += 1;
+    }
+
+    if (status === 'surcharge_proposed') {
+      acc.pendingDecisionAmount = roundCurrency(acc.pendingDecisionAmount + amount);
+      acc.pendingDecisionCount += 1;
+    }
+
+    return acc;
+  }, {
+    totalAmount: 0,
+    acceptedUnpaidAmount: 0,
+    acceptedUnpaidCount: 0,
+    paidAmount: 0,
+    paidCount: 0,
+    pendingDecisionAmount: 0,
+    pendingDecisionCount: 0,
+  });
+
+  return totals;
 }
 
 function isBookingConfirmed(booking) {
@@ -128,17 +179,31 @@ router.get(
   asyncHandler(async (req, res) => {
     await syncCompletedRides();
 
-    const bookings = await Booking.find({ passengerId: req.user._id })
+    const scope = String(req.query.scope || '').toLowerCase();
+    const filter = scope === 'chat'
+      ? { $or: [{ passengerId: req.user._id }, { driverId: req.user._id }] }
+      : { passengerId: req.user._id };
+
+    const bookings = await Booking.find(filter)
       .sort({ time: 1 })
       .populate('driverId')
+      .populate('passengerId', 'name email')
       .populate('ride');
 
     const formattedBookings = bookings.map((booking) => {
       const bookingObject = booking.toObject();
+      const viewerRole = booking.passengerId.toString() === req.user._id.toString()
+        ? 'passenger'
+        : 'driver';
+      const additionalRequestTotals = getAdditionalRequestTotals(bookingObject.additionalRequests);
+
       return {
         ...bookingObject,
         driver: booking.driverId ? booking.driverId.name : 'Autista',
         driverId: booking.driverId ? booking.driverId._id : booking.driverId,
+        passengerId: booking.passengerId ? booking.passengerId._id : booking.passengerId,
+        viewerRole,
+        additionalRequestTotals,
       };
     });
 
@@ -200,6 +265,258 @@ router.post(
     const populated = await message.populate('sender', 'name email');
 
     return res.status(201).json(populated);
+  })
+);
+
+router.post(
+  '/:bookingId/additional-requests',
+  authenticate,
+  requireIdentityVerified,
+  validate(additionalRequestCreateSchema),
+  asyncHandler(async (req, res) => {
+    const { bookingId } = req.params;
+    const { summary } = req.body;
+
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (booking.passengerId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il passeggero puo inviare richieste aggiuntive' });
+    }
+
+    if (booking.status === 'cancelled') {
+      return res.status(409).json({ message: 'Prenotazione annullata: richieste aggiuntive non disponibili' });
+    }
+
+    if (!Array.isArray(booking.additionalRequests)) {
+      booking.additionalRequests = [];
+    }
+
+    const now = new Date();
+    booking.additionalRequests.push({
+      passengerSummary: summary,
+      driverSummary: '',
+      surchargeAmount: 0,
+      status: 'submitted',
+      createdAt: now,
+    });
+    await booking.save();
+
+    const createdRequest = booking.additionalRequests[booking.additionalRequests.length - 1];
+    const requestId = createdRequest?._id;
+
+    await Message.create({
+      ride: booking.ride,
+      booking: booking._id,
+      sender: req.user._id,
+      text: `Nuova richiesta extra: ${summary}`,
+      type: 'additional_request_submitted',
+      metadata: {
+        bookingId: booking._id,
+        additionalRequestId: requestId,
+        passengerSummary: summary,
+        status: 'submitted',
+      },
+      timestamp: now,
+    });
+
+    return res.status(201).json({
+      message: 'Richiesta extra inviata al driver.',
+      additionalRequest: createdRequest,
+      additionalRequestTotals: getAdditionalRequestTotals(booking.additionalRequests),
+    });
+  })
+);
+
+router.post(
+  '/:bookingId/additional-requests/:requestId/proposal',
+  authenticate,
+  requireIdentityVerified,
+  requireRole('driver'),
+  validate(additionalRequestProposalSchema),
+  asyncHandler(async (req, res) => {
+    const { bookingId, requestId } = req.params;
+    const { summary, surchargeAmount } = req.body;
+
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (booking.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il driver puo proporre un supplemento' });
+    }
+
+    if (!Array.isArray(booking.additionalRequests)) {
+      booking.additionalRequests = [];
+    }
+
+    const additionalRequest = booking.additionalRequests.id(requestId);
+    if (!additionalRequest) {
+      return res.status(404).json({ message: 'Richiesta extra non trovata' });
+    }
+
+    if (additionalRequest.status !== 'submitted') {
+      return res.status(409).json({ message: 'La richiesta extra non e in stato proponibile' });
+    }
+
+    const roundedSurcharge = roundCurrency(surchargeAmount);
+    if (!Number.isFinite(roundedSurcharge) || roundedSurcharge <= 0) {
+      return res.status(400).json({ message: 'Inserisci un importo valido maggiore di zero' });
+    }
+
+    const now = new Date();
+    additionalRequest.driverSummary = summary;
+    additionalRequest.surchargeAmount = roundedSurcharge;
+    additionalRequest.status = 'surcharge_proposed';
+    additionalRequest.proposedAt = now;
+    await booking.save();
+
+    await Message.create({
+      ride: booking.ride,
+      booking: booking._id,
+      sender: req.user._id,
+      text: `Proposta extra: ${summary} (supplemento €${roundedSurcharge.toFixed(2)})`,
+      type: 'additional_request_surcharge_proposed',
+      metadata: {
+        bookingId: booking._id,
+        additionalRequestId: additionalRequest._id,
+        passengerSummary: additionalRequest.passengerSummary,
+        driverSummary: summary,
+        surchargeAmount: roundedSurcharge,
+        status: 'surcharge_proposed',
+      },
+      timestamp: now,
+    });
+
+    return res.json({
+      message: 'Proposta inviata al passeggero.',
+      additionalRequest,
+      additionalRequestTotals: getAdditionalRequestTotals(booking.additionalRequests),
+    });
+  })
+);
+
+router.post(
+  '/:bookingId/additional-requests/:requestId/passenger-response',
+  authenticate,
+  requireIdentityVerified,
+  validate(additionalRequestDecisionSchema),
+  asyncHandler(async (req, res) => {
+    const { bookingId, requestId } = req.params;
+    const { accept } = req.body;
+
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (booking.passengerId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il passeggero puo rispondere al supplemento' });
+    }
+
+    if (!Array.isArray(booking.additionalRequests)) {
+      booking.additionalRequests = [];
+    }
+
+    const additionalRequest = booking.additionalRequests.id(requestId);
+    if (!additionalRequest) {
+      return res.status(404).json({ message: 'Richiesta extra non trovata' });
+    }
+
+    if (additionalRequest.status !== 'surcharge_proposed') {
+      return res.status(409).json({ message: 'Nessun supplemento in attesa per questa richiesta extra' });
+    }
+
+    const now = new Date();
+    additionalRequest.status = accept ? 'accepted' : 'rejected';
+    additionalRequest.passengerDecisionAt = now;
+    await booking.save();
+
+    await Message.create({
+      ride: booking.ride,
+      booking: booking._id,
+      sender: req.user._id,
+      text: accept
+        ? 'Supplemento accettato dal passeggero.'
+        : 'Supplemento rifiutato dal passeggero.',
+      type: 'additional_request_passenger_decision',
+      metadata: {
+        bookingId: booking._id,
+        additionalRequestId: additionalRequest._id,
+        decision: accept ? 'accepted' : 'rejected',
+        surchargeAmount: roundCurrency(additionalRequest.surchargeAmount || 0),
+        status: additionalRequest.status,
+      },
+      timestamp: now,
+    });
+
+    return res.json({
+      message: accept ? 'Supplemento accettato.' : 'Supplemento rifiutato.',
+      additionalRequest,
+      additionalRequestTotals: getAdditionalRequestTotals(booking.additionalRequests),
+    });
+  })
+);
+
+router.post(
+  '/:bookingId/additional-requests/pay',
+  authenticate,
+  requireIdentityVerified,
+  asyncHandler(async (req, res) => {
+    const { bookingId } = req.params;
+
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
+
+    if (booking.passengerId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il passeggero puo procedere al pagamento dei supplementi' });
+    }
+
+    if (!Array.isArray(booking.additionalRequests)) {
+      booking.additionalRequests = [];
+    }
+
+    const acceptedRequests = booking.additionalRequests.filter(item => item.status === 'accepted');
+    if (!acceptedRequests.length) {
+      return res.status(409).json({ message: 'Nessun supplemento accettato da pagare' });
+    }
+
+    const totalPaidAmount = roundCurrency(
+      acceptedRequests.reduce((sum, item) => sum + Number(item.surchargeAmount || 0), 0)
+    );
+    const now = new Date();
+
+    acceptedRequests.forEach((item) => {
+      item.status = 'paid';
+      item.paidAt = now;
+    });
+    await booking.save();
+
+    await Message.create({
+      ride: booking.ride,
+      booking: booking._id,
+      sender: req.user._id,
+      text: `Pagamento supplementi completato: €${totalPaidAmount.toFixed(2)}.`,
+      type: 'additional_request_payment',
+      metadata: {
+        bookingId: booking._id,
+        paidRequestCount: acceptedRequests.length,
+        totalPaidAmount,
+      },
+      timestamp: now,
+    });
+
+    return res.json({
+      message: 'Pagamento supplementi completato (simulato).',
+      paidRequestCount: acceptedRequests.length,
+      totalPaidAmount,
+      additionalRequestTotals: getAdditionalRequestTotals(booking.additionalRequests),
+    });
   })
 );
 
