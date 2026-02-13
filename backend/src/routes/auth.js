@@ -38,6 +38,7 @@ const ALLOWED_DRIVER_DOC_MIME_TYPES = new Set([
   'image/jpeg',
 ]);
 const DRIVER_VERIFICATION_ACTIVE_STATUSES = ['submitted', 'in_review'];
+const UNITN_EMAIL_DOMAINS = ['@unitn.it', '@studenti.unitn.it'];
 
 function normalizeDriverVerificationStatus(status) {
   if (status === 'denied') {
@@ -597,11 +598,11 @@ async function resolveUserFromProfile(provider, profile, role) {
     throw new Error('email_non_verificata_provider');
   }
 
-  const allowedDomains = ['@unitn.it', '@studenti.unitn.it'];
   const normalizedEmail = effectiveEmail.toLowerCase();
-  const allowedDomain = allowedDomains.some((domain) =>
+  const allowedDomain = UNITN_EMAIL_DOMAINS.some((domain) =>
     normalizedEmail.endsWith(domain)
   );
+  const shouldAutoVerifyFromGoogle = provider === 'google' && allowedDomain;
 
   if (!allowedDomain) {
     throw new Error('dominio_non_consentito');
@@ -628,6 +629,12 @@ async function resolveUserFromProfile(provider, profile, role) {
       providerId,
       emailVerifiedAt: new Date(),
     };
+
+    if (shouldAutoVerifyFromGoogle) {
+      createPayload.identityStatus = 'verified';
+      createPayload.identityProvider = 'unitn';
+      createPayload.identityVerifiedAt = new Date();
+    }
 
     if (universityId) {
       createPayload.universityId = universityId;
@@ -675,6 +682,18 @@ async function resolveUserFromProfile(provider, profile, role) {
     user.emailVerifiedAt = new Date();
     user.verificationTokenHash = undefined;
     user.verificationExpiresAt = undefined;
+  }
+
+  if (shouldAutoVerifyFromGoogle) {
+    if (user.identityStatus !== 'verified') {
+      user.identityStatus = 'verified';
+    }
+    if (user.identityProvider !== 'unitn') {
+      user.identityProvider = 'unitn';
+    }
+    if (!user.identityVerifiedAt) {
+      user.identityVerifiedAt = new Date();
+    }
   }
 
   await user.save();

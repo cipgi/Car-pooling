@@ -4711,7 +4711,7 @@ function ChatScreen({
 }) {
   const [driverReasons, setDriverReasons] = useState({});
   const [driverSurcharges, setDriverSurcharges] = useState({});
-  const userRole = String(user?.role || '').toLowerCase();
+  const currentUserId = resolveEntityId(user?._id || user?.id);
 
   const getBookingIdFromMessage = useCallback((msg) => {
     if (!msg) {
@@ -4772,14 +4772,28 @@ function ChatScreen({
             String(booking.id) === String(bookingId)
             || String(booking.bookingId) === String(bookingId)
           ));
+          const bookingDriverId = resolveEntityId(linkedBooking?.driverId);
+          const bookingPassengerId = resolveEntityId(linkedBooking?.passengerId);
+          const isCurrentUserDriverForBooking = Boolean(
+            currentUserId
+            && bookingDriverId
+            && String(bookingDriverId) === String(currentUserId)
+          );
+          const isCurrentUserPassengerForBooking = Boolean(
+            currentUserId
+            && bookingPassengerId
+            && String(bookingPassengerId) === String(currentUserId)
+          );
           const decision = msg.metadata?.decision;
-          const isDriverSpecialRequest = userRole === 'driver'
+          const isDriverSpecialRequest = Boolean(linkedBooking)
+            && isCurrentUserDriverForBooking
             && msg.type === 'special_request_notification'
-            && (!linkedBooking || linkedBooking.specialRequestStatus === 'pending_driver_review');
-          const isPassengerSurchargeRequest = userRole === 'passenger'
+            && linkedBooking.specialRequestStatus === 'pending_driver_review';
+          const isPassengerSurchargeRequest = Boolean(linkedBooking)
+            && isCurrentUserPassengerForBooking
             && msg.type === 'special_request_driver_decision'
             && decision === 'surcharge_proposed'
-            && (!linkedBooking || linkedBooking.specialRequestStatus === 'surcharge_proposed');
+            && linkedBooking.specialRequestStatus === 'surcharge_proposed';
 
           return (
             <View
