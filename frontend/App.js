@@ -1292,7 +1292,7 @@ export default function App() {
     if (rewardsResult.status === 'fulfilled') {
       setRewards(prev => mergeRewardsState(prev, rewardsResult.value));
     } else {
-      setDataError(prev =Università degli studi di Trento> prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
+      setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
     }
 
     const firstBooking = normalizedBookings[0];
@@ -4027,7 +4027,7 @@ function RewardsScreen({
 
   useEffect(() => {
     if (!activeRewardRedemptions.length) {
-      return undefined;
+      return;
     }
 
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -4037,7 +4037,7 @@ function RewardsScreen({
   useEffect(() => {
     if (!claimableTiers.length) {
       setActiveTierPopup(null);
-      setDismissedTierPopupKeys([]);
+      setDismissedTierPopupKeys(prev => (prev.length ? [] : prev));
       return;
     }
 
