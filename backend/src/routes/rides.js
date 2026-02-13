@@ -2,12 +2,16 @@ import express from 'express';
 import Joi from 'joi';
 import Booking from '../models/Booking.js';
 import Message from '../models/Message.js';
+import RequestedTrip from '../models/RequestedTrip.js';
 import Ride from '../models/Ride.js';
 import User from '../models/User.js';
 import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { sendBookingCreatedEmails } from '../services/notifications.js';
+import {
+  sendBookingCreatedEmails,
+  sendRequestedTripMatchEmail,
+} from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
 
@@ -55,6 +59,16 @@ const rideQuerySchema = Joi.object({
   date: Joi.date().iso(),
   seats: Joi.number().integer().min(1),
   luggage: Joi.number().integer().min(0),
+});
+
+const requestNotificationSchema = Joi.object({
+  from: Joi.string().trim().required(),
+  to: Joi.string().trim().required(),
+  date: Joi.date().iso().required(),
+  fromPlaceId: Joi.string().trim().allow(''),
+  toPlaceId: Joi.string().trim().allow(''),
+  seats: Joi.number().integer().min(1).default(1),
+  luggage: Joi.number().integer().min(0).default(0),
 });
 
 const bookingSchema = Joi.object({
@@ -285,6 +299,103 @@ function buildGoogleMapsDirectionsUrl({ origin, destination, originPlaceId, dest
   }
 
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+function normalizeRouteName(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function getDayBounds(dateValue) {
+  const date = new Date(dateValue);
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+function requestMatchesRide(request, ride) {
+  if (!request || !ride) {
+    return false;
+  }
+
+  const requestFromPlaceId = sanitizePlaceId(request?.from?.placeId);
+  const requestToPlaceId = sanitizePlaceId(request?.to?.placeId);
+  const rideFromPlaceId = sanitizePlaceId(ride?.from?.placeId);
+  const rideToPlaceId = sanitizePlaceId(ride?.to?.placeId);
+
+  const fromMatches = requestFromPlaceId && rideFromPlaceId
+    ? requestFromPlaceId === rideFromPlaceId
+    : normalizeRouteName(request?.from?.name) === normalizeRouteName(ride?.from?.name);
+
+  const toMatches = requestToPlaceId && rideToPlaceId
+    ? requestToPlaceId === rideToPlaceId
+    : normalizeRouteName(request?.to?.name) === normalizeRouteName(ride?.to?.name);
+
+  const seatsNeeded = Number(request?.seats || 1);
+  const luggageNeeded = Number(request?.luggage || 0);
+  const seatsAvailable = Number(ride?.seats || 0);
+  const luggageAvailable = Number(ride?.luggage || 0);
+
+  return fromMatches
+    && toMatches
+    && seatsAvailable >= seatsNeeded
+    && luggageAvailable >= luggageNeeded;
+}
+
+async function notifyMatchingRequestedTrips(ride) {
+  if (!ride || ride.status !== 'scheduled') {
+    return;
+  }
+
+  const { start, end } = getDayBounds(ride.time);
+  const candidateRequests = await RequestedTrip.find({
+    status: 'active',
+    date: { $gte: start, $lt: end },
+  }).populate('userId', 'name email');
+
+  if (!candidateRequests.length) {
+    return;
+  }
+
+  await Promise.all(candidateRequests.map(async (request) => {
+    if (!requestMatchesRide(request, ride)) {
+      return;
+    }
+
+    const alreadyNotified = request.notifiedRideIds.some(
+      notifiedRideId => notifiedRideId?.toString() === ride._id.toString()
+    );
+    if (alreadyNotified) {
+      return;
+    }
+
+    if (!request.userId?.email) {
+      request.notifiedRideIds.push(ride._id);
+      request.lastNotifiedAt = new Date();
+      request.status = 'matched';
+      await request.save();
+      return;
+    }
+
+    try {
+      await sendRequestedTripMatchEmail({
+        requestedTrip: request,
+        ride,
+        requester: request.userId,
+      });
+      request.notifiedRideIds.push(ride._id);
+      request.lastNotifiedAt = new Date();
+      request.status = 'matched';
+      await request.save();
+    } catch (error) {
+      console.error('Invio email match viaggio richiesto fallito', {
+        requestedTripId: request._id.toString(),
+        rideId: ride._id.toString(),
+        error: error.message,
+      });
+    }
+  }));
 }
 
 async function ensureRideParticipant(rideId, userId) {
@@ -532,6 +643,13 @@ router.post(
 
     ride.shareLink = buildRideShareLink(req, ride._id.toString());
     await ride.save();
+
+    void notifyMatchingRequestedTrips(ride).catch((error) => {
+      console.error('Errore notifica viaggi richiesti', {
+        rideId: ride._id.toString(),
+        error: error.message,
+      });
+    });
 
     return res.status(201).json({
       message: 'Corsa creata',
@@ -926,13 +1044,69 @@ router.post(
 router.post(
   '/request-notification',
   authenticate,
+  validate(requestNotificationSchema),
   asyncHandler(async (req, res) => {
-    const { from, to, date } = req.body;
+    const {
+      from,
+      to,
+      date,
+      fromPlaceId,
+      toPlaceId,
+      seats,
+      luggage,
+    } = req.body;
 
-    console.log(`[NOTIFICA] L'utente ${req.user.name} vuole notifiche per: ${from} -> ${to} il ${date}`);
+    const { start } = getDayBounds(date);
+    const cleanFromPlaceId = sanitizePlaceId(fromPlaceId) || '';
+    const cleanToPlaceId = sanitizePlaceId(toPlaceId) || '';
+
+    const existingQuery = {
+      userId: req.user._id,
+      date: start,
+      status: { $in: ['active', 'matched'] },
+    };
+
+    if (cleanFromPlaceId && cleanToPlaceId) {
+      existingQuery['from.placeId'] = cleanFromPlaceId;
+      existingQuery['to.placeId'] = cleanToPlaceId;
+    } else {
+      existingQuery['from.name'] = from;
+      existingQuery['to.name'] = to;
+    }
+
+    const existingRequest = await RequestedTrip.findOne(existingQuery).sort({ createdAt: -1 });
+
+    let requestedTrip;
+    if (existingRequest) {
+      existingRequest.from.name = from;
+      existingRequest.to.name = to;
+      existingRequest.seats = seats;
+      existingRequest.luggage = luggage;
+      existingRequest.status = 'active';
+      existingRequest.notifiedRideIds = [];
+      existingRequest.lastNotifiedAt = null;
+      requestedTrip = await existingRequest.save();
+    } else {
+      requestedTrip = await RequestedTrip.create({
+        userId: req.user._id,
+        from: {
+          name: from,
+          placeId: cleanFromPlaceId,
+        },
+        to: {
+          name: to,
+          placeId: cleanToPlaceId,
+        },
+        date: start,
+        seats,
+        luggage,
+        status: 'active',
+      });
+    }
 
     return res.status(201).json({
-      message: 'Notifica attivata! Ti avviseremo appena sara disponibile un passaggio.'
+      message: 'Richiesta salvata. Ti avviseremo via email quando sara disponibile un viaggio compatibile.',
+      requestedTrip,
     });
   })
 );

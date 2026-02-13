@@ -204,3 +204,24 @@ Il team TrentinGO`;
     html,
   });
 }
+
+export async function sendRequestedTripMatchEmail({ requestedTrip, ride, requester }) {
+  if (!requester?.email) {
+    return;
+  }
+
+  const fromLabel = requestedTrip?.from?.name || ride?.from?.name || 'Partenza';
+  const toLabel = requestedTrip?.to?.name || ride?.to?.name || 'Destinazione';
+  const routeLabel = fullRouteLabel({ from: fromLabel, to: toLabel });
+  const rideTime = formatRideTime(ride?.time);
+  const driverName = ride?.driver || 'Autista';
+  const seats = Number(requestedTrip?.seats || 1);
+  const luggage = Number(requestedTrip?.luggage || 0);
+
+  await sendEmail({
+    to: requester.email,
+    subject: 'Nuovo viaggio disponibile per la tua richiesta',
+    text: `Ciao ${safeName(requester)}, e disponibile un viaggio che corrisponde alla tua richiesta.\nAutista: ${driverName}\nPercorso: ${routeLabel}\nPartenza: ${rideTime}\nPosti richiesti: ${seats}\nValigie richieste: ${luggage}`,
+    html: `<p>Ciao ${safeName(requester)},</p><p>e disponibile un viaggio che corrisponde alla tua richiesta.</p><ul><li><strong>Autista:</strong> ${driverName}</li><li><strong>Percorso:</strong> ${routeLabel}</li><li><strong>Partenza:</strong> ${rideTime}</li><li><strong>Posti richiesti:</strong> ${seats}</li><li><strong>Valigie richieste:</strong> ${luggage}</li></ul>`,
+  });
+}

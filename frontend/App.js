@@ -2504,13 +2504,28 @@ export default function App() {
       return;
     }
 
+    const seatsRequested = Number.parseInt(formState.seats, 10);
+    const luggageRequested = Number.parseInt(formState.luggage, 10);
+    if (!Number.isInteger(seatsRequested) || seatsRequested < 1) {
+      Alert.alert('Attenzione', 'Inserisci un numero posti valido prima di attivare la notifica.');
+      return;
+    }
+    if (!Number.isInteger(luggageRequested) || luggageRequested < 0) {
+      Alert.alert('Attenzione', 'Inserisci un numero valigie valido prima di attivare la notifica.');
+      return;
+    }
+
     try {
       await apiFetch('/rides/request-notification', {
         method: 'POST',
         body: JSON.stringify({
           from: formState.from,
           to: formState.to,
-          date: formState.date
+          date: formState.date,
+          fromPlaceId: formState.fromPlaceId,
+          toPlaceId: formState.toPlaceId,
+          seats: seatsRequested,
+          luggage: luggageRequested,
         })
       });
       Alert.alert("Fatto!", "Ti invieremo una notifica appena un autista pubblicherà questa tratta.");
