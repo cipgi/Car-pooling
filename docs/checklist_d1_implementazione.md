@@ -22,6 +22,7 @@ Questo documento riassume lo stato dei requisiti del D1 confrontandoli con l'imp
 | RF9 - Report/Ticket | Implementato | Creazione ticket, elenco personale e aggiornamento stato lato admin. |
 | RF12 - Registrazione come autista | Implementato | Invio documenti per verifica e workflow verso operatore. |
 | RF15 - Selezione viaggio | Implementato | Ricerca e prenotazione corsa presenti. |
+| RF16 - Valutazione viaggio/autista | Implementato | Endpoint recensioni, moderazione, aggregati rating/autista e ranking corse documentati. |
 
 ### RF parzialmente implementati
 
@@ -46,7 +47,6 @@ Questo documento riassume lo stato dei requisiti del D1 confrontandoli con l'imp
 
 | Requisito | Stato | Note |
 |---|---|---|
-| RF16 - Valutazione viaggio/autista | Non implementato | Sistema recensioni/rating non presente. |
 | RF18 - Pagamento | Non implementato | Integrazione pagamenti (Stripe/PayPal/GPay, escrow) non presente. |
 | RF21 - Banner informativi/pubblicitari | Non implementato | Funzionalità non trovata. |
 | RF23 - Bot informativo | Non implementato | Funzionalità non trovata. |
@@ -97,6 +97,6 @@ Questo documento riassume lo stato dei requisiti del D1 confrontandoli con l'imp
 
 1. Completare identità e onboarding autista (RF3, RF12, RNF19).
 2. Implementare pagamenti end-to-end (RF18, RNF14).
-3. Completare reputazione e gamification avanzata (RF16, RF24).
+3. Completare gamification avanzata e classifica autisti (RF24).
 4. Portare la chat a conformità D1 (RF6).
 5. Consolidare compliance e qualità trasversale (RF11, RNF8, RNF9, RNF10).
