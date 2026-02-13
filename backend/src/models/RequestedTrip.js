@@ -11,10 +11,12 @@ const requestedTripSchema = new mongoose.Schema(
     from: {
       name: { type: String, required: true, trim: true },
       placeId: { type: String, trim: true, default: '' },
+      city: { type: String, trim: true, default: '' },
     },
     to: {
       name: { type: String, required: true, trim: true },
       placeId: { type: String, trim: true, default: '' },
+      city: { type: String, trim: true, default: '' },
     },
     date: {
       type: Date,
@@ -52,8 +54,8 @@ const requestedTripSchema = new mongoose.Schema(
 );
 
 requestedTripSchema.index(
-  { userId: 1, 'from.placeId': 1, 'to.placeId': 1, date: 1, status: 1 },
-  { name: 'requested_trip_lookup_idx' }
+  { userId: 1, 'from.city': 1, 'to.city': 1, date: 1, status: 1 },
+  { name: 'requested_trip_city_lookup_idx' }
 );
 
 const RequestedTrip = mongoose.model('RequestedTrip', requestedTripSchema);

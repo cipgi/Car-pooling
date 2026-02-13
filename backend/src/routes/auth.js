@@ -719,6 +719,51 @@ router.post(
 );
 
 router.post(
+  '/demo-guest',
+  asyncHandler(async (_req, res) => {
+    const guestEmail = 'guest.demo@unitn.it';
+    const guestProvider = 'google';
+    const guestProviderId = 'demo-guest-user';
+
+    let user = await User.findOne({
+      $or: [
+        { email: guestEmail },
+        { provider: guestProvider, providerId: guestProviderId },
+      ],
+    });
+
+    if (!user) {
+      user = await User.create({
+        email: guestEmail,
+        password: `demo-guest-${Date.now()}`,
+        name: 'Guest Demo',
+        role: 'passenger',
+        provider: guestProvider,
+        providerId: guestProviderId,
+        emailVerifiedAt: new Date(),
+        identityStatus: 'verified',
+        identityProvider: 'unitn',
+        identityVerifiedAt: new Date(),
+      });
+    } else {
+      user.email = guestEmail;
+      user.name = user.name || 'Guest Demo';
+      user.role = user.role || 'passenger';
+      user.provider = guestProvider;
+      user.providerId = guestProviderId;
+      user.emailVerifiedAt = user.emailVerifiedAt || new Date();
+      user.identityStatus = 'verified';
+      user.identityProvider = 'unitn';
+      user.identityVerifiedAt = user.identityVerifiedAt || new Date();
+      await user.save();
+    }
+
+    const tokens = await issueTokens(user._id);
+    return res.json({ user, ...tokens, mode: 'demo-guest' });
+  })
+);
+
+router.post(
   '/refresh',
   asyncHandler(async (req, res) => {
     const { refreshToken } = req.body;

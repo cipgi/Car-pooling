@@ -158,6 +158,62 @@ function roundCurrency(value) {
   return Math.max(0, Number(normalized.toFixed(2)));
 }
 
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeLocationText(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isStreetLikeToken(token) {
+  const normalized = normalizeLocationText(token);
+  return normalized.startsWith('via ')
+    || normalized.startsWith('viale ')
+    || normalized.startsWith('piazza ')
+    || normalized.startsWith('corso ')
+    || normalized.startsWith('strada ')
+    || normalized.startsWith('vicolo ')
+    || normalized.startsWith('largo ');
+}
+
+function isAdministrativeToken(rawToken) {
+  const token = String(rawToken || '').trim();
+  const normalized = token.toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  if (normalized === 'italia' || normalized === 'italy') {
+    return true;
+  }
+  return /^[A-Z]{2}$/.test(token);
+}
+
+function extractCityToken(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+
+  const chunks = raw.split(',').map(chunk => chunk.trim()).filter(Boolean);
+  if (!chunks.length) {
+    return normalizeLocationText(raw);
+  }
+
+  if (chunks.length >= 2 && isStreetLikeToken(chunks[0])) {
+    return normalizeLocationText(chunks[1]);
+  }
+
+  for (const chunk of chunks) {
+    if (isAdministrativeToken(chunk)) {
+      continue;
+    }
+    return normalizeLocationText(chunk);
+  }
+
+  return normalizeLocationText(chunks[0]);
+}
+
 function toRadians(value) {
   return (Number(value || 0) * Math.PI) / 180;
 }
@@ -319,17 +375,17 @@ function requestMatchesRide(request, ride) {
     return false;
   }
 
-  const requestFromPlaceId = sanitizePlaceId(request?.from?.placeId);
-  const requestToPlaceId = sanitizePlaceId(request?.to?.placeId);
-  const rideFromPlaceId = sanitizePlaceId(ride?.from?.placeId);
-  const rideToPlaceId = sanitizePlaceId(ride?.to?.placeId);
+  const requestFromCity = normalizeRouteName(request?.from?.city) || extractCityToken(request?.from?.name);
+  const requestToCity = normalizeRouteName(request?.to?.city) || extractCityToken(request?.to?.name);
+  const rideFromCity = extractCityToken(ride?.from?.name);
+  const rideToCity = extractCityToken(ride?.to?.name);
 
-  const fromMatches = requestFromPlaceId && rideFromPlaceId
-    ? requestFromPlaceId === rideFromPlaceId
+  const fromMatches = requestFromCity && rideFromCity
+    ? requestFromCity === rideFromCity
     : normalizeRouteName(request?.from?.name) === normalizeRouteName(ride?.from?.name);
 
-  const toMatches = requestToPlaceId && rideToPlaceId
-    ? requestToPlaceId === rideToPlaceId
+  const toMatches = requestToCity && rideToCity
+    ? requestToCity === rideToCity
     : normalizeRouteName(request?.to?.name) === normalizeRouteName(ride?.to?.name);
 
   const seatsNeeded = Number(request?.seats || 1);
@@ -859,11 +915,13 @@ router.get(
     };
 
     if (from) {
-      query['from.name'] = new RegExp(from, 'i');
+      const fromCity = extractCityToken(from) || normalizeLocationText(from);
+      query['from.name'] = new RegExp(escapeRegExp(fromCity), 'i');
     }
 
     if (to) {
-      query['to.name'] = new RegExp(to, 'i');
+      const toCity = extractCityToken(to) || normalizeLocationText(to);
+      query['to.name'] = new RegExp(escapeRegExp(toCity), 'i');
     }
 
     if (typeof seats === 'number') {
@@ -1059,6 +1117,8 @@ router.post(
     const { start } = getDayBounds(date);
     const cleanFromPlaceId = sanitizePlaceId(fromPlaceId) || '';
     const cleanToPlaceId = sanitizePlaceId(toPlaceId) || '';
+    const fromCity = extractCityToken(from);
+    const toCity = extractCityToken(to);
 
     const existingQuery = {
       userId: req.user._id,
@@ -1066,7 +1126,10 @@ router.post(
       status: { $in: ['active', 'matched'] },
     };
 
-    if (cleanFromPlaceId && cleanToPlaceId) {
+    if (fromCity && toCity) {
+      existingQuery['from.city'] = fromCity;
+      existingQuery['to.city'] = toCity;
+    } else if (cleanFromPlaceId && cleanToPlaceId) {
       existingQuery['from.placeId'] = cleanFromPlaceId;
       existingQuery['to.placeId'] = cleanToPlaceId;
     } else {
@@ -1079,7 +1142,9 @@ router.post(
     let requestedTrip;
     if (existingRequest) {
       existingRequest.from.name = from;
+      existingRequest.from.city = fromCity;
       existingRequest.to.name = to;
+      existingRequest.to.city = toCity;
       existingRequest.seats = seats;
       existingRequest.luggage = luggage;
       existingRequest.status = 'active';
@@ -1092,10 +1157,12 @@ router.post(
         from: {
           name: from,
           placeId: cleanFromPlaceId,
+          city: fromCity,
         },
         to: {
           name: to,
           placeId: cleanToPlaceId,
+          city: toCity,
         },
         date: start,
         seats,
