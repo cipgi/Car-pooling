@@ -7,6 +7,7 @@ import bookingRoutes from './routes/bookings.js';
 import reportRoutes from './routes/reports.js';
 import rewardsRoutes from './routes/rewards.js';
 import rideRoutes from './routes/rides.js';
+import reviewRoutes from './routes/reviews.js';
 import swaggerDocument from './swagger.js';
 import cors from 'cors';
 
@@ -40,6 +41,7 @@ async function start() {
   app.use('/rides', rideRoutes);
   app.use('/bookings', bookingRoutes);
   app.use('/reports', reportRoutes);
+  app.use('/reviews', reviewRoutes);
   app.use('/rewards', rewardsRoutes);
 
   app.use((req, res) => {

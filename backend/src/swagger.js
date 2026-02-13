@@ -178,6 +178,53 @@ const swaggerDocument = {
           refreshToken: { type: 'string' },
         },
       },
+      Review: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          rideId: { type: 'string' },
+          bookingId: { type: 'string' },
+          reviewer: {
+            type: 'object',
+            nullable: true,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string', nullable: true },
+              role: { type: 'string', nullable: true },
+            },
+          },
+          revieweeId: { type: 'string' },
+          rating: { type: 'integer', minimum: 1, maximum: 5 },
+          comment: { type: 'string' },
+          status: { type: 'string', enum: ['published', 'flagged', 'removed', 'pending'] },
+          moderationReason: { type: 'string', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      ReviewCreateInput: {
+        type: 'object',
+        required: ['bookingId', 'rating'],
+        properties: {
+          bookingId: { type: 'string' },
+          rating: { type: 'integer', minimum: 1, maximum: 5 },
+          comment: { type: 'string', maxLength: 4000, example: 'Autista puntuale e molto gentile.' },
+        },
+      },
+      ReviewFlagInput: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', maxLength: 500, example: 'Contenuto offensivo' },
+        },
+      },
+      ReviewModerationInput: {
+        type: 'object',
+        required: ['status'],
+        properties: {
+          status: { type: 'string', enum: ['published', 'flagged', 'removed', 'pending'] },
+          moderationReason: { type: 'string', maxLength: 500, example: 'Violazione policy contenuti' },
+        },
+      },
       ErrorResponse: {
         type: 'object',
         properties: {
@@ -383,6 +430,126 @@ const swaggerDocument = {
               },
             },
           },
+        },
+      },
+    },
+
+    '/reviews': {
+      post: {
+        summary: 'Crea una recensione post-viaggio',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ReviewCreateInput' },
+              examples: {
+                default: {
+                  value: { bookingId: '65f1c4d3a7f7a9d8c0b12345', rating: 5, comment: 'Viaggio ottimo, consigliato!' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Recensione creata', content: { 'application/json': { schema: { type: 'object', properties: { review: { $ref: '#/components/schemas/Review' } } } } } },
+          403: { description: 'Non autorizzato a recensire la prenotazione', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          404: { description: 'Prenotazione o corsa non trovata', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Recensione duplicata o viaggio non completato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/reviews/driver/{driverId}': {
+      get: {
+        summary: 'Elenca recensioni pubbliche di un driver con paginazione',
+        parameters: [
+          { name: 'driverId', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },
+        ],
+        responses: {
+          200: {
+            description: 'Recensioni trovate',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    items: { type: 'array', items: { $ref: '#/components/schemas/Review' } },
+                    pagination: { type: 'object' },
+                    summary: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/reviews/mine': {
+      get: {
+        summary: 'Recensioni date e ricevute dell\'utente autenticato',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: {
+            description: 'Recensioni utente',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    given: { type: 'array', items: { $ref: '#/components/schemas/Review' } },
+                    received: { type: 'array', items: { $ref: '#/components/schemas/Review' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/reviews/{id}/flag': {
+      post: {
+        summary: 'Segnala una recensione',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ReviewFlagInput' },
+              examples: { default: { value: { reason: 'Contenuto inappropriato' } } },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Recensione segnalata', content: { 'application/json': { schema: { type: 'object', properties: { review: { $ref: '#/components/schemas/Review' } } } } } },
+          404: { description: 'Recensione non trovata', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Recensione già segnalata o rimossa', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/reviews/{id}/moderation': {
+      patch: {
+        summary: 'Modera una recensione (admin/help desk)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ReviewModerationInput' },
+              examples: {
+                remove: { value: { status: 'removed', moderationReason: 'Violazione delle linee guida' } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Moderazione applicata', content: { 'application/json': { schema: { type: 'object', properties: { review: { $ref: '#/components/schemas/Review' } } } } } },
+          403: { description: 'Accesso negato', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          404: { description: 'Recensione non trovata', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+          409: { description: 'Nessuna modifica da applicare', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
