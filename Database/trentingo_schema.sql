@@ -187,28 +187,20 @@ db.email_verification_tokens.createIndex({ user_id: 1, expires_at: 1 });
   validator: {
     $jsonSchema: {
       bsonType: "object",
-      required: ["ride_id", "booking_id", "reviewer_id", "reviewee_id", "rating", "status", "created_at", "updated_at"],
+      required: ["ride_id", "reviewer_id", "reviewee_id", "rating", "status", "created_at"],
       properties: {
         _id: { bsonType: "string", description: "UUID string" },
         ride_id: { bsonType: "string", description: "rides._id" },
-        booking_id: { bsonType: "string", description: "bookings._id" },
         reviewer_id: { bsonType: "string", description: "users._id" },
         reviewee_id: { bsonType: "string", description: "users._id" },
         rating: { bsonType: "int", minimum: 1, maximum: 5 },
         comment: { bsonType: "string" },
-        status: { enum: ["published", "flagged", "removed", "pending"] },
-        moderation_reason: { bsonType: "string" },
-        created_at: { bsonType: "date" },
-        updated_at: { bsonType: "date" }
+        status: { enum: ["published", "flagged", "removed"] },
+        created_at: { bsonType: "date" }
       }
     }
   }
 });
-
-// Vincoli applicativi: recensione valida solo se bookings.status = "completed"
-// e se reviewer_id coincide con bookings.passenger_id (passeggero effettivo della corsa).
-db.reviews.createIndex({ ride_id: 1, reviewer_id: 1, reviewee_id: 1 }, { unique: true });
-db.reviews.createIndex({ reviewee_id: 1, status: 1, created_at: -1 });
 
 // Reports
  db.createCollection("reports", {
