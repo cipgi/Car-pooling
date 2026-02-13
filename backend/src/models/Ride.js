@@ -1,23 +1,21 @@
 import mongoose from 'mongoose';
 
-// 1. Nuovo Schema per la Posizione (GeoJSON)
 const locationSchema = new mongoose.Schema({
-  name: { type: String, required: true }, // Es: "Trento - Piazza Duomo"
-  placeId: { type: String },              // ID univoco di Google Maps
+  name: { type: String, required: true },
+  placeId: { type: String },
   geometry: {
-    type: { 
-      type: String, 
-      enum: ['Point'], 
-      default: 'Point' 
+    type: {
+      type: String,
+      enum: ['Point'],
+      default: 'Point'
     },
-    coordinates: { 
-      type: [Number], // Importante: [Longitudine, Latitudine]
-      default: [0, 0] 
+    coordinates: {
+      type: [Number],
+      default: [0, 0]
     }
   }
 }, { _id: false });
 
-// 2. Schema Passeggeri (INVARIATO)
 const passengerSchema = new mongoose.Schema(
   {
     passenger: {
@@ -30,6 +28,11 @@ const passengerSchema = new mongoose.Schema(
       required: true,
       min: 1,
     },
+    luggage: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     booking: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Booking',
@@ -38,7 +41,23 @@ const passengerSchema = new mongoose.Schema(
   { _id: false }
 );
 
-// 3. Schema Corsa (AGGIORNATO)
+const pricingBreakdownSchema = new mongoose.Schema(
+  {
+    distanceKm: { type: Number, default: 0, min: 0 },
+    motorwayDistanceKm: { type: Number, default: 0, min: 0 },
+    fuelCost: { type: Number, default: 0, min: 0 },
+    tollCost: { type: Number, default: 0, min: 0 },
+    baseTripCost: { type: Number, default: 0, min: 0 },
+    serviceFeeRate: { type: Number, default: 0, min: 0 },
+    minimumServiceFeeAmount: { type: Number, default: 0, min: 0 },
+    serviceFeeAmount: { type: Number, default: 0, min: 0 },
+    grossTripCost: { type: Number, default: 0, min: 0 },
+    splitPeopleCount: { type: Number, default: 1, min: 1 },
+    pricePerPerson: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
 const rideSchema = new mongoose.Schema(
   {
     driverId: {
@@ -47,20 +66,18 @@ const rideSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    driver: { type: String }, // Cache del nome autista
-    
-    // --- MODIFICA PRINCIPALE ---
+    driver: { type: String },
     from: { type: locationSchema, required: true },
     to:   { type: locationSchema, required: true },
-    
-    // Campi per l'algoritmo di prezzo
-    distanceValue: { type: Number }, // Distanza in metri
-    durationValue: { type: Number }, // Durata in secondi
-    // ---------------------------
+    distanceValue: { type: Number, default: 0, min: 0 },
+    durationValue: { type: Number, default: 0, min: 0 },
 
     time: { type: Date, required: true },
     seats: { type: Number, required: true, min: 1 },
+    luggage: { type: Number, required: true, min: 0, default: 0 },
     price: { type: Number, required: true, min: 0 },
+    pricing: { type: pricingBreakdownSchema, default: () => ({}) },
+    shareLink: { type: String, trim: true },
     
     status: {
       type: String,
@@ -76,13 +93,18 @@ const rideSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Indici per la ricerca veloce su mappa
 rideSchema.index({ 'from.geometry': '2dsphere' });
 rideSchema.index({ 'to.geometry': '2dsphere' });
+rideSchema.index({ status: 1, time: 1, seats: 1, luggage: 1 });
 
 rideSchema.methods.availableSeats = function availableSeats() {
   const takenSeats = this.passengers.reduce((sum, passenger) => sum + passenger.seats, 0);
   return this.seats - takenSeats;
+};
+
+rideSchema.methods.availableLuggage = function availableLuggage() {
+  const takenLuggage = this.passengers.reduce((sum, passenger) => sum + (passenger.luggage || 0), 0);
+  return this.luggage - takenLuggage;
 };
 
 const Ride = mongoose.model('Ride', rideSchema);

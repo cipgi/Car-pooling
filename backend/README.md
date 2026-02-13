@@ -62,11 +62,14 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 - `POST /auth/refresh`: rigenera i token usando un refresh token valido.
 - `POST /auth/logout`: revoca la sessione corrente o quella associata a un refresh token.
 - `GET /auth/me`: restituisce il profilo dell'utente autenticato (Authorization: `Bearer <access_token>`).
-- `POST /rides`: crea una corsa (ruolo `driver`).
-- `GET /rides?from&to&date`: ricerca corse disponibili.
+- `POST /rides`: crea una corsa (campi principali + `luggage`, calcolo prezzo automatico con fee servizio).
+- `GET /rides?from&to&date&seats&luggage`: ricerca corse disponibili filtrando anche posti/valigie richiesti.
+- `GET /rides/public/:rideId`: link pubblico dettagli corsa.
 - `GET /rides/places/autocomplete?input`: suggerimenti indirizzi da Google Places.
-- `POST /rides/:id/book`: prenota una corsa (ruolo `passenger`).
+- `POST /rides/:id/book`: prenota una corsa (`seats`, `luggage`, `specialRequest` opzionale).
 - `GET /bookings/mine`: elenca le prenotazioni dell'utente autenticato (ruolo `passenger`).
+- `POST /bookings/:bookingId/special-request/driver-decision`: il driver accetta/rifiuta/propone sovrapprezzo per richieste speciali.
+- `POST /bookings/:bookingId/special-request/passenger-response`: il passeggero accetta/rifiuta il sovrapprezzo.
 - `PATCH /bookings/:id/status`: aggiorna lo stato di una prenotazione (ruolo `driver`).
 - `POST /reviews`: crea una recensione post-viaggio (ruolo `passenger`).
 - `GET /reviews/driver/:driverId`: elenco recensioni pubbliche di un driver.

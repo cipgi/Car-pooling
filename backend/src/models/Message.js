@@ -25,6 +25,22 @@ const messageSchema = new mongoose.Schema(
       trim: true,
       maxlength: 2000,
     },
+    type: {
+      type: String,
+      enum: [
+        'chat',
+        'system',
+        'special_request_notification',
+        'special_request_driver_decision',
+        'special_request_passenger_decision',
+      ],
+      default: 'chat',
+      index: true,
+    },
+    metadata: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     timestamp: {
       type: Date,
       default: Date.now,
@@ -35,6 +51,7 @@ const messageSchema = new mongoose.Schema(
 );
 
 messageSchema.index({ ride: 1, timestamp: 1 });
+messageSchema.index({ booking: 1, type: 1, timestamp: 1 });
 
 const Message = mongoose.model('Message', messageSchema);
 

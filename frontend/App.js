@@ -34,6 +34,8 @@ const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
 const REVIEW_REMINDER_WINDOW_HOURS = 72;
 const DRIVER_RECENT_REVIEWS_LIMIT = 5;
+const DEFAULT_LUGGAGE_SURCHARGE_EUR = 2;
+const LUGGAGE_POLICY_TEXT = 'Ogni passeggero ha diritto a portare uno zaino. Se vuoi aggiungere una valigia (max 55x40x20 cm) e previsto un piccolo sovrapprezzo.';
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -549,87 +551,149 @@ const formatReportDate = value => {
   return formatDate(value);
 };
 
+const resolveEntityId = value => {
+  if (!value) {
+    return null;
+  }
+  if (typeof value === 'object') {
+    return value._id || value.id || null;
+  }
+  return value;
+};
+
 const normalizeRide = ride => {
-  const fromLabel = typeof ride.from === 'object' && ride.from.name ? ride.from.name : ride.from;
-  const toLabel = typeof ride.to === 'object' && ride.to.name ? ride.to.name : ride.to;
+  const fromLocation = typeof ride.from === 'object' ? ride.from : { name: ride.from };
+  const toLocation = typeof ride.to === 'object' ? ride.to : { name: ride.to };
+  const fromLabel = fromLocation?.name || 'Partenza';
+  const toLabel = toLocation?.name || 'Destinazione';
 
-  const passengers = Array.isArray(ride.passengers)
-    ? ride.passengers.reduce((sum, passenger) => sum + (passenger.seats || 0), 0)
-    : 0;
-  const seatsLeft = typeof ride.seats === 'number' ? Math.max(ride.seats - passengers, 0) : ride.seatsLeft;
+  const seatsLeft = typeof ride.seats === 'number'
+    ? Math.max(ride.seats, 0)
+    : Math.max(Number(ride.seatsLeft || 0), 0);
+  const luggageLeft = typeof ride.luggage === 'number'
+    ? Math.max(ride.luggage, 0)
+    : Math.max(Number(ride.luggageLeft || 0), 0);
 
-  // Gestione Data sicura
   const dateObj = new Date(ride.time);
   const isValidDate = !Number.isNaN(dateObj.getTime());
-  
-  // --- FIX NOME AUTISTA (Questo è il pezzo che ti mancava!) ---
+
   let driverName = 'Autista';
-  
-  // 1. Cerca nell'oggetto driverId (quello popolato dal backend)
   if (ride.driverId && typeof ride.driverId === 'object' && ride.driverId.name) {
-      driverName = ride.driverId.name;
-  }
-  // 2. Fallback sul vecchio campo driver se è un oggetto
-  else if (ride.driver && typeof ride.driver === 'object' && ride.driver.name) {
-      driverName = ride.driver.name;
-  }
-  // 3. Fallback se è solo una stringa
-  else if (ride.driver && typeof ride.driver === 'string') {
-      driverName = ride.driver;
+    driverName = ride.driverId.name;
+  } else if (ride.driver && typeof ride.driver === 'object' && ride.driver.name) {
+    driverName = ride.driver.name;
+  } else if (ride.driver && typeof ride.driver === 'string') {
+    driverName = ride.driver;
   }
 
+  const priceValue = typeof ride.price === 'number'
+    ? ride.price
+    : Number.parseFloat(String(ride.price || '').replace(/[^0-9.,-]/g, '').replace(',', '.'));
+  const resolvedPrice = Number.isFinite(priceValue) ? `€${priceValue.toFixed(2)}` : ride.price;
+
+  const rideId = ride._id || ride.id;
+  const mapsUrl = ride.mapsUrl || buildGoogleMapsDirectionsUrl({
+    origin: fromLabel,
+    destination: toLabel,
+    originPlaceId: fromLocation?.placeId,
+    destinationPlaceId: toLocation?.placeId,
+  });
+
   return {
-    id: ride._id || ride.id,
+    id: rideId,
     from: fromLabel,
     to: toLabel,
     date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '',
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
     rawDate: isValidDate ? dateObj : new Date(0),
     duration: ride.duration,
-    driver: driverName, // <--- Ora userà il nome corretto
+    driver: driverName,
     driverId: ride.driverId,
     rating: ride.rating,
     seatsLeft,
-    price: typeof ride.price === 'number' ? `€${ride.price.toFixed(2)}` : ride.price,
+    luggageLeft,
+    seatsRequestedDefault: 1,
+    luggageRequestedDefault: 0,
+    fromPlaceId: fromLocation?.placeId || '',
+    toPlaceId: toLocation?.placeId || '',
+    mapsUrl,
+    shareLink: ride.shareLink || '',
+    priceValue: Number.isFinite(priceValue) ? priceValue : 0,
+    price: resolvedPrice,
+    pricing: ride.pricing || null,
     status: ride.status,
   };
 };
 
-// Cerca questa funzione in App.js e sostituiscila
 const normalizeBooking = booking => {
-  // Gestione Data sicura
   const rawTime = booking.time || booking.ride?.time;
   const dateObj = new Date(rawTime);
   const isValidDate = !Number.isNaN(dateObj.getTime());
-
-  // --- FIX AGGIUNTO: Gestione Nomi Luoghi (GeoJSON) ---
-  const fromLabel = typeof booking.from === 'object' && booking.from.name ? booking.from.name : booking.from;
-  const toLabel = typeof booking.to === 'object' && booking.to.name ? booking.to.name : booking.to;
-  // ----------------------------------------------------
+  const fromLocation = typeof booking.from === 'object' ? booking.from : { name: booking.from };
+  const toLocation = typeof booking.to === 'object' ? booking.to : { name: booking.to };
+  const fromLabel = fromLocation?.name || 'Partenza';
+  const toLabel = toLocation?.name || 'Destinazione';
+  const rideId = booking.ride?._id || booking.ride;
+  const specialRequest = booking.specialRequest || {};
+  const pricing = booking.pricing || {};
+  const rideStatus = booking.ride?.status || null;
+  const rawBookingStatus = booking.status;
+  const displayStatus = rideStatus === 'completed' && rawBookingStatus === 'confirmed'
+    ? 'completed'
+    : rawBookingStatus;
 
   return {
     id: booking._id || booking.id,
-    rideId: booking.ride?._id || booking.ride,
-    
-    from: fromLabel, // <--- Usa la variabile calcolata
-    to: toLabel,     // <--- Usa la variabile calcolata
-    
+    rideId,
+    from: fromLabel,
+    to: toLabel,
     date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : formatDate(booking.time),
     time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : formatTime(booking.time),
     rawDate: isValidDate ? dateObj : new Date(0),
     pickup: booking.pickup || booking.meetingPoint,
-    status: booking.status,
+    status: displayStatus,
+    rideStatus,
     driver: booking.driverName || booking.driver,
-    driverId: booking.driverId,
+    driverId: resolveEntityId(booking.driverId),
+    passengerId: resolveEntityId(booking.passengerId),
     reviewStatus: booking.reviewStatus || booking.review?.status || null,
     bookingId: booking._id || booking.id,
     price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
+    priceValue: Number(booking.price || pricing.totalAmount || 0),
+    pricing,
+    seats: Number(booking.seats || 1),
+    luggage: Number(booking.luggage || 0),
+    specialRequest,
+    specialRequestText: specialRequest.text || '',
+    specialRequestStatus: specialRequest.status || 'none',
+    specialRequestSurchargeAmount: Number(specialRequest.surchargeAmount || 0),
+    fromPlaceId: fromLocation?.placeId || booking.ride?.from?.placeId || '',
+    toPlaceId: toLocation?.placeId || booking.ride?.to?.placeId || '',
+    mapsUrl: buildGoogleMapsDirectionsUrl({
+      origin: fromLabel,
+      destination: toLabel,
+      originPlaceId: fromLocation?.placeId || booking.ride?.from?.placeId,
+      destinationPlaceId: toLocation?.placeId || booking.ride?.to?.placeId,
+    }),
+    shareLink: booking.ride?.shareLink || booking.shareLink || '',
     distanceValue: booking.ride?.distanceValue || 0,
   };
 };
 
 const getStatusProps = status => {
   const normalized = (status || '').toLowerCase();
+  if (normalized === 'completed') {
+    return { label: 'Terminato', style: [styles.badge, styles.badgeNeutral] };
+  }
+
+  if (normalized === 'pending_special_request') {
+    return { label: 'In attesa richiesta speciale', style: [styles.badge, styles.badgePending] };
+  }
+
+  if (normalized === 'pending') {
+    return { label: 'In attesa', style: [styles.badge, styles.badgePending] };
+  }
+
   if (normalized === 'confirmed') {
     return { label: 'Confermato', style: [styles.badge, styles.badgeSuccess] };
   }
@@ -864,6 +928,7 @@ export default function App() {
     date: '',
     time: '',
     seats: '1',
+    luggage: '0',
   });
   const [formStatus, setFormStatus] = useState({ loading: false, error: '', success: '' });
   const [chatMessages, setChatMessages] = useState([]);
@@ -871,6 +936,7 @@ export default function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [chatActionLoading, setChatActionLoading] = useState(false);
   const [profileSettings, setProfileSettings] = useState(DEFAULT_PROFILE_SETTINGS);
   const [profileHistory, setProfileHistory] = useState([]);
   const [activeRewardRedemptions, setActiveRewardRedemptions] = useState([]);
@@ -898,10 +964,16 @@ export default function App() {
     date: '',
     time: '',
     seats: '3',
+    luggage: '0',
   });
   // Stato per il recap acquisto
   const [bookingModalVisible, setBookingModalVisible] = useState(false);
   const [selectedRide, setSelectedRide] = useState(null);
+  const [bookingRequest, setBookingRequest] = useState({
+    seats: '1',
+    luggage: '0',
+    specialRequest: '',
+  });
   const [driverReviewsSummary, setDriverReviewsSummary] = useState({});
   const [driverRecentReviews, setDriverRecentReviews] = useState({});
   const [driverReviewsLoading, setDriverReviewsLoading] = useState(false);
@@ -1825,6 +1897,10 @@ export default function App() {
     setIsBurgerMenuOpen(false);
   }, [activeTab]);
 
+  const showLuggagePolicyInfo = useCallback(() => {
+    showDialog('Info valigie', LUGGAGE_POLICY_TEXT);
+  }, []);
+
   const handleProposeRide = async () => {
     if (useMockData) {
       const demoRide = normalizeRide({
@@ -1836,6 +1912,7 @@ export default function App() {
         driver: user.name || 'Autista demo',
         rating: 4.8,
         seats: 3,
+        luggage: 2,
         price: 2.5,
       });
       setRides(prev => [demoRide, ...prev]);
@@ -1863,26 +1940,23 @@ export default function App() {
       date: now.toISOString().split('T')[0], // YYYY-MM-DD
       time: now.toTimeString().slice(0, 5),  // HH:mm
       seats: '3',
+      luggage: '0',
     });
+    setFormStatus({ loading: false, error: '', success: '' });
     clearNewRideSuggestions('from');
     clearNewRideSuggestions('to');
     setActiveNewRideAutocompleteField(null);
     setModalVisible(true);
   };
 
-  const calculatePrice = useCallback(() => 5, []);
-
   // 2. Invia i dati al backend
   const submitNewRide = async () => {
     setFormStatus({ loading: true, error: '', success: '' });
+    setActionMessage('');
 
     try {
       if (!newRide.from.trim() || !newRide.to.trim() || !newRide.date.trim() || !newRide.time.trim()) {
         throw new Error('Compila tutti i campi obbligatori.');
-      }
-
-      if (!newRide.fromSelected || !newRide.toSelected || !newRide.fromPlaceId || !newRide.toPlaceId) {
-        throw new Error('Seleziona partenza e destinazione dai suggerimenti disponibili.');
       }
 
       const isoDateTime = new Date(`${newRide.date}T${newRide.time}:00`).toISOString();
@@ -1890,8 +1964,10 @@ export default function App() {
       if (!Number.isInteger(seats) || seats < 1) {
         throw new Error('Inserisci un numero di posti valido.');
       }
-
-      console.log("LOLOL")
+      const luggage = Number.parseInt(newRide.luggage, 10);
+      if (!Number.isInteger(luggage) || luggage < 0) {
+        throw new Error('Inserisci un numero di valigie valido.');
+      }
 
       await apiFetch('/rides', {
         method: 'POST',
@@ -1906,18 +1982,30 @@ export default function App() {
           toPlaceId: newRide.toPlaceId,
           time: isoDateTime,
           seats,
+          luggage,
           status: 'scheduled'
-          // price: RIMOSSO! Lasciamo che sia il backend a calcolarlo
         })
       });
 
       setModalVisible(false);
-      setActionMessage('Corsa pubblicata con successo!');
+      const recapLines = [
+        `Tratta: ${newRide.from} -> ${newRide.to}`,
+        `Partenza: ${newRide.date} ${newRide.time}`,
+        `Posti: ${seats}`,
+        `Valigie: ${luggage}`,
+      ];
+      showDialog('Corsa pubblicata', recapLines.join('\n'));
+      setActionMessage('Corsa pubblicata con successo.');
       loadData(); 
     } catch (error) {
       console.error("Errore creazione corsa:", error);
-      setFormStatus({ loading: false, error: error.message, success: '' });
-      Alert.alert("Errore", error.message);
+      const backendDetails = Array.isArray(error?.payload?.details) && error.payload.details.length > 0
+        ? ` (${error.payload.details[0]})`
+        : '';
+      const errorMessage = `${error.message || 'Errore durante la creazione della corsa.'}${backendDetails}`;
+      setFormStatus({ loading: false, error: errorMessage, success: '' });
+      setActionMessage(errorMessage);
+      showDialog('Errore', errorMessage);
     } finally {
       setFormStatus(prev => ({ ...prev, loading: false }));
     }
@@ -1928,23 +2016,60 @@ export default function App() {
   // 1. Scatta quando premi "Seleziona" nella lista
   const handleSelectRide = (ride) => {
     setSelectedRide(ride);
+    const fallbackSeats = Number.parseInt(formState.seats, 10);
+    const fallbackLuggage = Number.parseInt(formState.luggage, 10);
+    setBookingRequest({
+      seats: Number.isInteger(fallbackSeats) && fallbackSeats > 0 ? String(fallbackSeats) : '1',
+      luggage: Number.isInteger(fallbackLuggage) && fallbackLuggage >= 0 ? String(fallbackLuggage) : '0',
+      specialRequest: '',
+    });
     setBookingModalVisible(true);
   };
 
-  // 2. Scatta quando premi "Conferma e Paga" nel modale
+  // 2. Scatta quando premi "Paga" (o invia richiesta speciale) nel modale
   const handleConfirmPurchase = async () => {
     if (!selectedRide) return;
 
-    // Chiude il modale subito per UX fluida
-    setBookingModalVisible(false);
+    const seats = Number.parseInt(bookingRequest.seats, 10);
+    const luggage = Number.parseInt(bookingRequest.luggage, 10);
+    const specialRequest = bookingRequest.specialRequest.trim();
 
-    // Usa la funzione esistente per chiamare il server
+    if (!Number.isInteger(seats) || seats < 1) {
+      setActionMessage('Inserisci un numero di posti valido.');
+      Alert.alert('Errore', 'Inserisci un numero di posti valido.');
+      return;
+    }
+
+    if (!Number.isInteger(luggage) || luggage < 0) {
+      setActionMessage('Inserisci un numero di valigie valido.');
+      Alert.alert('Errore', 'Inserisci un numero di valigie valido.');
+      return;
+    }
+
+    if (typeof selectedRide.seatsLeft === 'number' && seats > selectedRide.seatsLeft) {
+      setActionMessage('I posti richiesti superano la disponibilita della corsa.');
+      Alert.alert('Posti insufficienti', 'I posti richiesti superano la disponibilita della corsa.');
+      return;
+    }
+
+    if (typeof selectedRide.luggageLeft === 'number' && luggage > selectedRide.luggageLeft) {
+      setActionMessage('Le valigie richieste superano la disponibilita della corsa.');
+      Alert.alert('Bagagliaio insufficiente', 'Le valigie richieste superano la disponibilita della corsa.');
+      return;
+    }
+
     const rideId = selectedRide._id || selectedRide.id;
-    await handleBookRide(rideId);
+    const completed = await handleBookRide(rideId, {
+      seats,
+      luggage,
+      specialRequest,
+    });
 
-    setSelectedRide(null);
-    // Alert opzionale, handleBookRide gestisce già i messaggi di stato
-    // Alert.alert("Acquisto Completato", "Buon viaggio!"); 
+    if (completed) {
+      setBookingModalVisible(false);
+      setSelectedRide(null);
+      setBookingRequest({ seats: '1', luggage: '0', specialRequest: '' });
+    }
   };
 
   const handleOpenReviewCard = useCallback((trip) => {
@@ -2005,12 +2130,12 @@ export default function App() {
     }
   }, [pendingReviewTarget, reviewForm, useMockData, reviewsClient, deriveReviewModerationLabel, loadData]);
 
-  const handleBookRide = async rideId => {
+  const handleBookRide = async (rideId, requestOptions = {}) => {
     if (useMockData) {
       const ride = rides.find(item => item.id === rideId) || rides[0];
       if (!ride) {
         setActionMessage('Nessun viaggio disponibile da prenotare.');
-        return;
+        return false;
       }
 
       const entry = {
@@ -2025,31 +2150,55 @@ export default function App() {
         driver: ride.driver || 'Autista demo',
         price: ride.price || '€2.50',
         rideId: ride.id,
+        seats: Number(requestOptions.seats || 1),
+        luggage: Number(requestOptions.luggage || 0),
+        specialRequest: requestOptions.specialRequest
+          ? {
+              text: requestOptions.specialRequest,
+              status: 'pending_driver_review',
+              surchargeAmount: 0,
+            }
+          : { text: '', status: 'none', surchargeAmount: 0 },
+        status: requestOptions.specialRequest ? 'pending_special_request' : 'confirmed',
       };
       setBookings(prev => [entry, ...prev]);
       setActionMessage('Richiesta di prenotazione inviata (demo).');
-      return;
+      return true;
     }
 
     if (authToken && !isVerified) {
       setActionMessage('Completa la verifica del profilo per prenotare un passaggio.');
-      return;
+      return false;
     }
     const targetRideId = rideId || rides[0]?.id;
     if (!targetRideId) {
       setActionMessage('Nessun viaggio disponibile da prenotare.');
-      return;
+      return false;
     }
     setActionMessage('Invio prenotazione...');
     try {
+      const seats = Number(requestOptions.seats || 1);
+      const luggage = Number(requestOptions.luggage || 0);
+      const specialRequest = String(requestOptions.specialRequest || '').trim();
       await apiFetch(`/rides/${targetRideId}/book`, {
         method: 'POST',
-        body: JSON.stringify({ seats: 1 })
+        body: JSON.stringify({
+          seats,
+          luggage,
+          specialRequest,
+        })
       });
-      setActionMessage('Richiesta di prenotazione inviata.');
+      if (specialRequest) {
+        setActionMessage('Richiesta speciale inviata al driver. Controlla la chat per la risposta.');
+      } else {
+        setActionMessage('Prenotazione inviata e pronta per pagamento (mock).');
+      }
       loadData();
+      return true;
     } catch (error) {
       setActionMessage(`Errore prenotazione: ${error.message}`);
+      Alert.alert('Errore prenotazione', error.message || 'Impossibile completare la prenotazione.');
+      return false;
     }
   };
 
@@ -2171,9 +2320,7 @@ export default function App() {
     setActiveNewRideAutocompleteField(null);
   }, [clearNewRideSuggestions]);
 
-  // Modifica questa funzione dentro App()
   const handleSearchRides = async () => {
-    // 1. NUOVO CONTROLLO VALIDAZIONE
     if (useMockData) {
       setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
       return;
@@ -2197,6 +2344,18 @@ export default function App() {
       return;
     }
 
+    const seatsNeeded = Number.parseInt(formState.seats, 10);
+    if (!Number.isInteger(seatsNeeded) || seatsNeeded < 1) {
+      setFormStatus({ loading: false, error: 'Inserisci un numero posti valido.', success: '' });
+      return;
+    }
+
+    const luggageNeeded = Number.parseInt(formState.luggage, 10);
+    if (!Number.isInteger(luggageNeeded) || luggageNeeded < 0) {
+      setFormStatus({ loading: false, error: 'Inserisci un numero valigie valido.', success: '' });
+      return;
+    }
+
     setFormStatus({ loading: true, error: '', success: '' });
     setSearchHasRun(true);
     setSearchResults([]);
@@ -2206,6 +2365,8 @@ export default function App() {
       params.append('from', formState.from);
       params.append('to', formState.to);
       params.append('date', formState.date);
+      params.append('seats', String(seatsNeeded));
+      params.append('luggage', String(luggageNeeded));
 
       const response = await apiFetch(`/rides?${params.toString()}`);
 
@@ -2235,6 +2396,25 @@ export default function App() {
       destination: formState.to,
       originPlaceId: formState.fromPlaceId,
       destinationPlaceId: formState.toPlaceId,
+    });
+
+    try {
+      await Linking.openURL(routeUrl);
+    } catch (_error) {
+      Alert.alert('Errore', 'Impossibile aprire Google Maps in questo momento.');
+    }
+  };
+
+  const handleOpenSelectedRideInGoogleMaps = async () => {
+    if (!selectedRide) {
+      return;
+    }
+
+    const routeUrl = selectedRide.mapsUrl || buildGoogleMapsDirectionsUrl({
+      origin: selectedRide.from,
+      destination: selectedRide.to,
+      originPlaceId: selectedRide.fromPlaceId,
+      destinationPlaceId: selectedRide.toPlaceId,
     });
 
     try {
@@ -2579,6 +2759,72 @@ export default function App() {
     }
   };
 
+  const handleDriverSpecialRequestDecision = async ({ bookingId, decision, reason = '', surchargeAmount = 0 }) => {
+    if (!bookingId || !decision) {
+      return;
+    }
+
+    if (useMockData) {
+      setActionMessage('Decisione richiesta speciale salvata (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per gestire richieste speciali.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      await apiFetch(`/bookings/${bookingId}/special-request/driver-decision`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision,
+          reason,
+          surchargeAmount,
+        }),
+      });
+      setActionMessage('Decisione inviata al passeggero.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile aggiornare la richiesta speciale.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
+  const handlePassengerSpecialRequestResponse = async ({ bookingId, accept }) => {
+    if (!bookingId || typeof accept !== 'boolean') {
+      return;
+    }
+
+    if (useMockData) {
+      setActionMessage('Risposta al supplemento registrata (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per rispondere al supplemento.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      await apiFetch(`/bookings/${bookingId}/special-request/passenger-response`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      });
+      setActionMessage(accept ? 'Supplemento accettato.' : 'Supplemento rifiutato.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile inviare la risposta al supplemento.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
   const handleSaveProfileSettings = useCallback(async nextSettings => {
     const normalized = normalizeProfileSettings(nextSettings);
     const historyEntry = {
@@ -2857,6 +3103,14 @@ export default function App() {
   const selectedRideDriverId = selectedRide?.driverId?._id || selectedRide?.driverId;
   const selectedDriverSummary = selectedRideDriverId ? driverReviewsSummary[selectedRideDriverId] : null;
   const selectedDriverReviews = selectedRideDriverId ? (driverRecentReviews[selectedRideDriverId] || []) : [];
+  const bookingSeatsCount = Number.parseInt(bookingRequest.seats, 10);
+  const bookingLuggageCount = Number.parseInt(bookingRequest.luggage, 10);
+  const safeBookingSeatsCount = Number.isInteger(bookingSeatsCount) && bookingSeatsCount > 0 ? bookingSeatsCount : 1;
+  const safeBookingLuggageCount = Number.isInteger(bookingLuggageCount) && bookingLuggageCount >= 0 ? bookingLuggageCount : 0;
+  const selectedRideUnitPrice = Number(selectedRide?.priceValue || 0);
+  const estimatedBookingTotal = selectedRideUnitPrice
+    ? (selectedRideUnitPrice * safeBookingSeatsCount) + (safeBookingLuggageCount * DEFAULT_LUGGAGE_SURCHARGE_EUR)
+    : null;
 
   const restrictedTabs = [];
   const handleNavigateFromMenu = targetTab => {
@@ -2910,6 +3164,7 @@ export default function App() {
             formStatus={formStatus}
             onSelectRide={handleSelectRide}
             onOpenRouteInMaps={handleOpenRouteInGoogleMaps}
+            onShowLuggageInfo={showLuggagePolicyInfo}
             limitedAccess={limitedAccess}
           />
         );
@@ -2933,12 +3188,27 @@ export default function App() {
             onSend={handleSendChatMessage}
             inputValue={chatInput}
             onChangeInput={setChatInput}
-            routeLabel={activeChatRide ? `${activeChatRide.from} → ${activeChatRide.to}` : 'Chat corsa'}
-            bookingStatus={activeChatBooking ? getStatusProps(activeChatBooking.status) : null}
+            routeLabel={
+              activeChatRide
+                ? `${activeChatRide.from} → ${activeChatRide.to}`
+                : activeChatBooking
+                  ? `${activeChatBooking.from} → ${activeChatBooking.to}`
+                  : 'Chat corsa'
+            }
+            bookingStatus={
+              activeChatBooking
+                ? getStatusProps(activeChatBooking.status)
+                : activeChatRide?.status
+                  ? getStatusProps(activeChatRide.status)
+                  : null
+            }
             availableBookings={bookings}
             onChangeTarget={setChatTarget}
             activeBookingId={chatTarget?.bookingId}
             activeRideId={chatTarget?.rideId}
+            onDriverSpecialRequestDecision={handleDriverSpecialRequestDecision}
+            onPassengerSpecialRequestResponse={handlePassengerSpecialRequestResponse}
+            actionLoading={chatActionLoading}
             user={user}
           />
         );
@@ -3333,13 +3603,32 @@ export default function App() {
               </View>
             </View>
 
-            <Text style={styles.label}>Posti</Text>
-            <TextInput
-              style={styles.inputField}
-              keyboardType="numeric"
-              value={newRide.seats}
-              onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
-            />
+            <View style={styles.row}>
+              <View style={styles.col}>
+                <Text style={styles.label}>Posti disponibili</Text>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.seats}
+                  onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
+                />
+              </View>
+              <View style={styles.col}>
+                <View style={styles.infoLabelRow}>
+                  <Text style={styles.label}>Numero valigie</Text>
+                  <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
+                    <Text style={styles.infoIconText}>i</Text>
+                  </TouchableOpacity>
+                </View>
+                <TextInput
+                  style={styles.inputField}
+                  keyboardType="numeric"
+                  value={newRide.luggage}
+                  onChangeText={(t) => setNewRide({ ...newRide, luggage: t })}
+                />
+              </View>
+            </View>
+            {formStatus.error ? <Text style={styles.errorText}>{formStatus.error}</Text> : null}
 
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -3390,7 +3679,7 @@ export default function App() {
                   </View>
                 </View>
 
-                {/* 2. Dettagli Specifici (Data, Ora, Autista) */}
+                {/* 2. Dettagli Specifici */}
                 <View style={{ backgroundColor: '#f8fafc', padding: 15, borderRadius: 10, gap: 8 }}>
                   <View style={styles.row}>
                     <Text style={{ color: '#64748b' }}>Data:</Text>
@@ -3416,6 +3705,14 @@ export default function App() {
                     <Text style={{ color: '#64748b' }}>Recensioni:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedDriverSummary?.totalReviews || 0}</Text>
                   </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Posti disponibili:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.seatsLeft ?? 0}</Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Valigie disponibili:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.luggageLeft ?? 0}</Text>
+                  </View>
                   {driverReviewsLoading ? <Text style={styles.subtleText}>Caricamento recensioni...</Text> : null}
                   {driverReviewsError ? <Text style={styles.errorText}>{driverReviewsError}</Text> : null}
                   {selectedDriverReviews.length > 0 ? (
@@ -3429,11 +3726,60 @@ export default function App() {
                       ))}
                     </View>
                   ) : null}
-                  <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Posti:</Text>
-                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>1 passeggero</Text>
-                  </View>
                 </View>
+
+                <View style={styles.inlineInputs}>
+                  <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary, { flex: 1 }]} onPress={handleOpenSelectedRideInGoogleMaps}>
+                    <Text style={[styles.ctaText, styles.ctaTextDark]}>Visualizza viaggio</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {!selectedRide?.viewOnly ? (
+                  <View style={{ marginTop: 14, gap: 8 }}>
+                    <View style={styles.row}>
+                      <View style={styles.col}>
+                        <Text style={styles.formLabelDark}>Posti da prenotare</Text>
+                        <TextInput
+                          style={styles.inputField}
+                          keyboardType="numeric"
+                          value={bookingRequest.seats}
+                          onChangeText={(value) => setBookingRequest(prev => ({ ...prev, seats: value }))}
+                        />
+                      </View>
+                      <View style={styles.col}>
+                        <View style={styles.infoLabelRow}>
+                          <Text style={styles.formLabelDark}>Numero valigie</Text>
+                          <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
+                            <Text style={styles.infoIconText}>i</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <TextInput
+                          style={styles.inputField}
+                          keyboardType="numeric"
+                          value={bookingRequest.luggage}
+                          onChangeText={(value) => setBookingRequest(prev => ({ ...prev, luggage: value }))}
+                        />
+                      </View>
+                    </View>
+                    <View>
+                      <Text style={styles.formLabelDark}>Richieste speciali (opzionale)</Text>
+                      <TextInput
+                        style={[styles.inputField, styles.specialRequestInput]}
+                        multiline
+                        numberOfLines={3}
+                        placeholder="Es. posso portare il cane?"
+                        placeholderTextColor="#7a7f87"
+                        value={bookingRequest.specialRequest}
+                        onChangeText={(value) => setBookingRequest(prev => ({ ...prev, specialRequest: value }))}
+                      />
+                    </View>
+                    {bookingRequest.specialRequest.trim() ? (
+                      <Text style={styles.subtleText}>
+                        Se inserisci una richiesta speciale il pagamento resta in attesa finche il driver non risponde in chat.
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 <View style={{ height: 1, backgroundColor: '#e2e8f0', marginVertical: 20 }} />
 
@@ -3441,38 +3787,44 @@ export default function App() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   <Text style={{ fontWeight: 'bold', fontSize: 16, color: '#334155' }}>Totale</Text>
                   <Text style={{ fontWeight: 'bold', fontSize: 26, color: '#0a8f4b' }}>
-                    {selectedRide.price}
+                    {estimatedBookingTotal !== null
+                      ? `€${estimatedBookingTotal.toFixed(2)}`
+                      : selectedRide.price}
                   </Text>
                 </View>
+                {!selectedRide?.viewOnly && safeBookingLuggageCount > 0 ? (
+                  <Text style={styles.subtleText}>
+                    Include supplemento valigie: €{(safeBookingLuggageCount * DEFAULT_LUGGAGE_SURCHARGE_EUR).toFixed(2)}
+                  </Text>
+                ) : null}
               </View>
             )}
 
             {/* AZIONI MODALE */}
             <View style={styles.modalActions}>
-              
-              {/* Se è viewOnly (cioè un mio viaggio), mostriamo solo "Chiudi" */}
               {selectedRide?.viewOnly ? (
-                 <TouchableOpacity 
-                   style={[styles.btn, styles.btnOutline]} 
-                   onPress={() => setBookingModalVisible(false)}
-                 >
-                   <Text style={styles.btnTextOutline}>Chiudi</Text>
-                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.btn, styles.btnOutline]}
+                  onPress={() => setBookingModalVisible(false)}
+                >
+                  <Text style={styles.btnTextOutline}>Chiudi</Text>
+                </TouchableOpacity>
               ) : (
-                /* Altrimenti mostriamo Annulla / Paga */
                 <>
-                  <TouchableOpacity 
-                    style={[styles.btn, styles.btnOutline]} 
+                  <TouchableOpacity
+                    style={[styles.btn, styles.btnOutline]}
                     onPress={() => setBookingModalVisible(false)}
                   >
                     <Text style={styles.btnTextOutline}>Annulla</Text>
                   </TouchableOpacity>
-                  
-                  <TouchableOpacity 
-                    style={[styles.btn, styles.btnPrimary]} 
+
+                  <TouchableOpacity
+                    style={[styles.btn, styles.btnPrimary]}
                     onPress={handleConfirmPurchase}
                   >
-                    <Text style={styles.btnTextPrimary}>Conferma e Paga</Text>
+                    <Text style={styles.btnTextPrimary}>
+                      {bookingRequest.specialRequest.trim() ? 'Invia richiesta' : 'Paga'}
+                    </Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -3696,6 +4048,7 @@ function SearchScreen({
   onSearch,
   onRequestNotification,
   onOpenRouteInMaps,
+  onShowLuggageInfo,
   searchHasRun,
   formStatus,
   onSelectRide,
@@ -3799,7 +4152,11 @@ function SearchScreen({
     && formState.fromPlaceId
     && formState.toPlaceId
   );
-  const canSearch = hasValidRouteSelection && formState.date.trim().length > 0;
+  const parsedSeats = Number.parseInt(formState.seats, 10);
+  const parsedLuggage = Number.parseInt(formState.luggage, 10);
+  const seatsAreValid = Number.isInteger(parsedSeats) && parsedSeats > 0;
+  const luggageIsValid = Number.isInteger(parsedLuggage) && parsedLuggage >= 0;
+  const canSearch = hasValidRouteSelection && formState.date.trim().length > 0 && seatsAreValid && luggageIsValid;
 
   const renderSuggestions = field => {
     if (activeAutocompleteField !== field) {
@@ -3909,6 +4266,36 @@ function SearchScreen({
           </View>
         </View>
 
+        <View style={styles.inlineInputs}>
+          <View style={[styles.formGroup, { flex: 1 }]}>
+            <Text style={styles.formLabel}>Posti richiesti</Text>
+            <TextInput
+              value={formState.seats}
+              onChangeText={text => onFormChange('seats', text)}
+              placeholder="1"
+              placeholderTextColor="#7a7f87"
+              keyboardType="numeric"
+              style={styles.inputField}
+            />
+          </View>
+          <View style={[styles.formGroup, { flex: 1 }]}>
+            <View style={styles.infoLabelRow}>
+              <Text style={styles.formLabel}>Numero valigie</Text>
+              <TouchableOpacity style={styles.infoIconButton} onPress={onShowLuggageInfo}>
+                <Text style={styles.infoIconText}>i</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              value={formState.luggage}
+              onChangeText={text => onFormChange('luggage', text)}
+              placeholder="0"
+              placeholderTextColor="#7a7f87"
+              keyboardType="numeric"
+              style={styles.inputField}
+            />
+          </View>
+        </View>
+
         {/* TASTO CERCA */}
         <TouchableOpacity
           style={[styles.ctaButton, styles.fullWidthButton, (!canSearch || formStatus.loading) && styles.disabledButton]}
@@ -3985,6 +4372,8 @@ function SearchScreen({
                 <Text style={styles.tripRoute}>{trip.from}</Text>
                 <Text style={styles.subtleText}>→ {trip.to}</Text>
                 <Text style={styles.subtleText}>{trip.driver || 'Autista'}</Text>
+                <Text style={styles.subtleText}>Posti disponibili: {trip.seatsLeft ?? 0}</Text>
+                <Text style={styles.subtleText}>Valigie disponibili: {trip.luggageLeft ?? 0}</Text>
               </View>
               <View style={styles.tripMeta}>
                 <Text style={styles.price}>{trip.price ?? '—'}</Text>
@@ -4315,8 +4704,33 @@ function ChatScreen({
   onChangeTarget,
   activeBookingId,
   activeRideId,
+  onDriverSpecialRequestDecision,
+  onPassengerSpecialRequestResponse,
+  actionLoading,
   user
 }) {
+  const [driverReasons, setDriverReasons] = useState({});
+  const [driverSurcharges, setDriverSurcharges] = useState({});
+  const userRole = String(user?.role || '').toLowerCase();
+
+  const getBookingIdFromMessage = useCallback((msg) => {
+    if (!msg) {
+      return null;
+    }
+    if (msg.booking && typeof msg.booking === 'object') {
+      return msg.booking._id || msg.booking.id || null;
+    }
+    return msg.booking || msg.metadata?.bookingId || null;
+  }, []);
+
+  const getMessageTypeLabel = (type) => {
+    if (type === 'special_request_notification') return 'Richiesta speciale';
+    if (type === 'special_request_driver_decision') return 'Decisione driver';
+    if (type === 'special_request_passenger_decision') return 'Risposta passeggero';
+    if (type === 'system') return 'Sistema';
+    return '';
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.card}>
@@ -4349,16 +4763,123 @@ function ChatScreen({
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
         {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
 
-        {messages.map(msg => {
+        {messages.map((msg, index) => {
           const author = msg.sender?.name || msg.author || msg.sender?.email || 'Utente';
           const isSelf = user?._id && (msg.sender?._id === user._id || msg.sender === user._id);
+          const messageId = msg._id || msg.id || `msg-${index}`;
+          const bookingId = getBookingIdFromMessage(msg);
+          const linkedBooking = availableBookings.find(booking => (
+            String(booking.id) === String(bookingId)
+            || String(booking.bookingId) === String(bookingId)
+          ));
+          const decision = msg.metadata?.decision;
+          const isDriverSpecialRequest = userRole === 'driver'
+            && msg.type === 'special_request_notification'
+            && (!linkedBooking || linkedBooking.specialRequestStatus === 'pending_driver_review');
+          const isPassengerSurchargeRequest = userRole === 'passenger'
+            && msg.type === 'special_request_driver_decision'
+            && decision === 'surcharge_proposed'
+            && (!linkedBooking || linkedBooking.specialRequestStatus === 'surcharge_proposed');
+
           return (
             <View
-              key={msg._id || msg.id}
+              key={messageId}
               style={[styles.messageBubble, isSelf ? styles.messageSelf : styles.messageOther]}
             >
               <Text style={styles.messageAuthor}>{author}</Text>
+              {msg.type && msg.type !== 'chat' ? (
+                <Text style={styles.messageTypeBadge}>{getMessageTypeLabel(msg.type)}</Text>
+              ) : null}
               <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+
+              {isDriverSpecialRequest && bookingId ? (
+                <View style={styles.specialRequestActions}>
+                  <TextInput
+                    style={[styles.inputField, styles.specialRequestCompactInput]}
+                    placeholder="Motivazione (obbligatoria se rifiuti)"
+                    placeholderTextColor="#6b7280"
+                    value={driverReasons[messageId] || ''}
+                    onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [messageId]: value }))}
+                  />
+                  <View style={styles.inlineInputs}>
+                    <TouchableOpacity
+                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                      onPress={() => onDriverSpecialRequestDecision({ bookingId, decision: 'accept' })}
+                      disabled={actionLoading}
+                    >
+                      <Text style={styles.ctaText}>Accetta</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                      onPress={() => {
+                        const reason = (driverReasons[messageId] || '').trim();
+                        if (!reason) {
+                          showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                          return;
+                        }
+                        onDriverSpecialRequestDecision({ bookingId, decision: 'reject', reason });
+                      }}
+                      disabled={actionLoading}
+                    >
+                      <Text style={styles.ctaText}>Rifiuta</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.inlineInputs}>
+                    <TextInput
+                      style={[styles.inputField, styles.specialRequestCompactInput, { flex: 1 }]}
+                      placeholder="Supplemento (€)"
+                      placeholderTextColor="#6b7280"
+                      keyboardType="numeric"
+                      value={driverSurcharges[messageId] || ''}
+                      onChangeText={(value) => setDriverSurcharges(prev => ({ ...prev, [messageId]: value }))}
+                    />
+                    <TouchableOpacity
+                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                      onPress={() => {
+                        const surchargeAmount = Number.parseFloat(driverSurcharges[messageId] || '0');
+                        if (!Number.isFinite(surchargeAmount) || surchargeAmount <= 0) {
+                          showDialog('Supplemento non valido', 'Inserisci un importo maggiore di zero.');
+                          return;
+                        }
+                        onDriverSpecialRequestDecision({
+                          bookingId,
+                          decision: 'accept_with_surcharge',
+                          reason: (driverReasons[messageId] || '').trim(),
+                          surchargeAmount,
+                        });
+                      }}
+                      disabled={actionLoading}
+                    >
+                      <Text style={styles.ctaText}>Accetta con supplemento</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
+
+              {isPassengerSurchargeRequest && bookingId ? (
+                <View style={styles.specialRequestActions}>
+                  <Text style={styles.subtleText}>
+                    Supplemento proposto: €{Number(msg.metadata?.surchargeAmount || 0).toFixed(2)}
+                  </Text>
+                  <View style={styles.inlineInputs}>
+                    <TouchableOpacity
+                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                      onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: true })}
+                      disabled={actionLoading}
+                    >
+                      <Text style={styles.ctaText}>Accetta supplemento</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                      onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: false })}
+                      disabled={actionLoading}
+                    >
+                      <Text style={styles.ctaText}>Rifiuta</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
+
               <Text style={styles.messageTime}>{formatTime(msg.timestamp || msg.createdAt || msg.time)}</Text>
             </View>
           );
@@ -5149,6 +5670,7 @@ const styles = StyleSheet.create({
   badgePending: { backgroundColor: '#fff7ed', color: '#c2410c' },
   badgeSuccess: { backgroundColor: '#ecfdf3', color: '#15803d' },
   badgeDanger: { backgroundColor: '#fef2f2', color: '#b91c1c' },
+  badgeNeutral: { backgroundColor: '#e2e8f0', color: '#334155' },
   reportBadgeOpen: { backgroundColor: '#e0f2fe', color: '#0c4a6e' },
   reportBadgeReview: { backgroundColor: '#fef9c3', color: '#854d0e' },
   reportBadgeClosed: { backgroundColor: '#ecfdf3', color: '#166534' },
@@ -5378,6 +5900,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14
   },
+  ctaDanger: { backgroundColor: '#b91c1c' },
   smallButton: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 8 },
   ctaSecondary: { backgroundColor: '#e5f5ec' },
   ctaTextDark: { color: '#0a8f4b' },
@@ -5392,8 +5915,28 @@ const styles = StyleSheet.create({
   messageSelf: { backgroundColor: '#e0f2fe', alignSelf: 'flex-end', maxWidth: '85%' },
   messageOther: { backgroundColor: '#f3f4f6', alignSelf: 'flex-start', maxWidth: '85%' },
   messageAuthor: { fontWeight: '700', marginBottom: 4, color: '#111827' },
+  messageTypeBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#dbeafe',
+    color: '#1d4ed8',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginBottom: 6,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   messageText: { color: '#111827', marginBottom: 6 },
   messageTime: { color: '#6b7280', fontSize: 12, textAlign: 'right' },
+  specialRequestActions: {
+    marginTop: 4,
+    marginBottom: 6,
+    gap: 6,
+  },
+  specialRequestCompactInput: {
+    minHeight: 42,
+    paddingVertical: 8,
+  },
   messageInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
   messageInput: { flex: 1 },
   inputStub: {
@@ -5548,8 +6091,33 @@ const styles = StyleSheet.create({
   formGroup: { marginTop: 10 },
   formLabel: { color: '#e5f5ec', fontWeight: '700', marginBottom: 4 },
   formLabelDark: { color: '#0f172a', fontWeight: '700', marginBottom: 4 },
+  infoLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  infoIconButton: {
+    width: 20,
+    height: 20,
+    borderRadius: 999,
+    backgroundColor: '#dcfce7',
+    borderWidth: 1,
+    borderColor: '#86efac',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoIconText: {
+    color: '#166534',
+    fontWeight: '800',
+    fontSize: 12,
+  },
   bioInput: {
     minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  specialRequestInput: {
+    minHeight: 82,
     textAlignVertical: 'top',
   },
   inputField: {

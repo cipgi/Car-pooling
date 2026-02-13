@@ -1,21 +1,56 @@
 import mongoose from 'mongoose';
 
-// 1. Lo stesso schema "Location" che hai messo in Ride.js
 const locationSchema = new mongoose.Schema({
   name: { type: String, required: true },
   placeId: { type: String },
   geometry: {
-    type: { 
-      type: String, 
-      enum: ['Point'], 
-      default: 'Point' 
+    type: {
+      type: String,
+      enum: ['Point'],
+      default: 'Point'
     },
-    coordinates: { 
-      type: [Number], // [Lng, Lat]
-      default: [0, 0] 
+    coordinates: {
+      type: [Number],
+      default: [0, 0]
     }
   }
 }, { _id: false });
+
+const specialRequestSchema = new mongoose.Schema(
+  {
+    text: { type: String, trim: true, maxlength: 500, default: '' },
+    status: {
+      type: String,
+      enum: [
+        'none',
+        'pending_driver_review',
+        'accepted',
+        'rejected',
+        'surcharge_proposed',
+        'surcharge_accepted',
+        'surcharge_rejected',
+      ],
+      default: 'none',
+    },
+    driverResponseReason: { type: String, trim: true, maxlength: 500, default: '' },
+    surchargeAmount: { type: Number, default: 0, min: 0 },
+    driverDecisionAt: { type: Date },
+    passengerDecisionAt: { type: Date },
+  },
+  { _id: false }
+);
+
+const bookingPricingSchema = new mongoose.Schema(
+  {
+    seatUnitPrice: { type: Number, default: 0, min: 0 },
+    baseAmount: { type: Number, default: 0, min: 0 },
+    luggageSurchargeUnitPrice: { type: Number, default: 0, min: 0 },
+    luggageSurchargeAmount: { type: Number, default: 0, min: 0 },
+    specialRequestSurchargeAmount: { type: Number, default: 0, min: 0 },
+    totalAmount: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
 
 const bookingSchema = new mongoose.Schema(
   {
@@ -38,7 +73,6 @@ const bookingSchema = new mongoose.Schema(
       index: true,
     },
     
-    // 2. Aggiorniamo from/to per usare il nuovo schema
     from: { type: locationSchema, required: true },
     to:   { type: locationSchema, required: true },
 
@@ -51,14 +85,27 @@ const bookingSchema = new mongoose.Schema(
       required: true,
       min: 1,
     },
+    luggage: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     price: {
       type: Number,
       required: true,
       min: 0,
     },
+    pricing: {
+      type: bookingPricingSchema,
+      default: () => ({}),
+    },
+    specialRequest: {
+      type: specialRequestSchema,
+      default: () => ({}),
+    },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'cancelled'],
+      enum: ['pending', 'pending_special_request', 'confirmed', 'cancelled'],
       default: 'pending',
       index: true,
     },

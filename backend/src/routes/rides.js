@@ -4,8 +4,7 @@ import Booking from '../models/Booking.js';
 import Message from '../models/Message.js';
 import Ride from '../models/Ride.js';
 import User from '../models/User.js';
-import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
-import { requireRole } from '../middleware/roles.js';
+import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendBookingCreatedEmails } from '../services/notifications.js';
@@ -21,6 +20,61 @@ const RIDE_RANKING_WEIGHTS = {
 };
 
 const COLD_START_NEUTRAL_RATING_SCORE = 0.75;
+const DEFAULT_LUGGAGE_SURCHARGE_EUR = 2;
+const DEFAULT_FUEL_COST_PER_KM_EUR = 0.18;
+const DEFAULT_TOLL_COST_PER_MOTORWAY_KM_EUR = 0.09;
+const DEFAULT_TOLL_FIXED_ACCESS_EUR = 1;
+const DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR = 1;
+const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
+const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
+const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
+
+const rideCreationSchema = Joi.object({
+  fromName: Joi.string().trim().required(),
+  fromLat: Joi.number().allow(null),
+  fromLng: Joi.number().allow(null),
+  fromPlaceId: Joi.string().allow(''),
+
+  toName: Joi.string().trim().required(),
+  toLat: Joi.number().allow(null),
+  toLng: Joi.number().allow(null),
+  toPlaceId: Joi.string().allow(''),
+
+  time: Joi.date().iso().required(),
+  seats: Joi.number().integer().min(1).required(),
+  luggage: Joi.number().integer().min(0).default(0),
+  fuelCost: Joi.number().min(0).optional(),
+  tollCost: Joi.number().min(0).optional(),
+});
+
+const rideQuerySchema = Joi.object({
+  from: Joi.string().trim(),
+  to: Joi.string().trim(),
+  date: Joi.date().iso(),
+  seats: Joi.number().integer().min(1),
+  luggage: Joi.number().integer().min(0),
+});
+
+const bookingSchema = Joi.object({
+  seats: Joi.number().integer().min(1).default(1),
+  luggage: Joi.number().integer().min(0).default(0),
+  specialRequest: Joi.string().trim().allow('').max(500).default(''),
+});
+
+const messageSchema = Joi.object({
+  text: Joi.string().trim().min(1).max(2000).required(),
+  bookingId: Joi.string().hex().length(24),
+});
+
+const messageQuerySchema = Joi.object({
+  bookingId: Joi.string().hex().length(24),
+});
+
+const placesAutocompleteQuerySchema = Joi.object({
+  input: Joi.string().trim().min(3).max(200).required(),
+  language: Joi.string().trim().lowercase().length(2).default('it'),
+  country: Joi.string().trim().uppercase().length(2).default('IT'),
+});
 
 function normalizeRating(rating) {
   if (typeof rating !== 'number') {
@@ -83,47 +137,149 @@ function computeCompositeScore(ride, from, to) {
   };
 }
 
-const rideCreationSchema = Joi.object({
-  // Ora accettiamo oggetti completi o campi separati
-  fromName: Joi.string().required(),
-  fromLat: Joi.number().required(),
-  fromLng: Joi.number().required(),
-  fromPlaceId: Joi.string().optional(),
-  
-  toName: Joi.string().required(),
-  toLat: Joi.number().required(),
-  toLng: Joi.number().required(),
-  toPlaceId: Joi.string().optional(),
+function roundCurrency(value) {
+  const normalized = Number(value || 0);
+  return Math.max(0, Number(normalized.toFixed(2)));
+}
 
-  time: Joi.date().iso().required(),
-  seats: Joi.number().integer().min(1).required(),
-  price: Joi.number().min(0).optional(), // Opzionale perché lo calcoliamo noi
-});
+function toRadians(value) {
+  return (Number(value || 0) * Math.PI) / 180;
+}
 
-const rideQuerySchema = Joi.object({
-  from: Joi.string().trim(),
-  to: Joi.string().trim(),
-  date: Joi.date().iso(),
-});
+function haversineDistanceMeters(fromLat, fromLng, toLat, toLng) {
+  const earthRadiusMeters = 6371000;
+  const dLat = toRadians(toLat - fromLat);
+  const dLng = toRadians(toLng - fromLng);
+  const lat1 = toRadians(fromLat);
+  const lat2 = toRadians(toLat);
 
-const bookingSchema = Joi.object({
-  seats: Joi.number().integer().min(1).default(1),
-});
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
-const messageSchema = Joi.object({
-  text: Joi.string().trim().min(1).max(2000).required(),
-  bookingId: Joi.string().hex().length(24),
-});
+  return Math.max(0, earthRadiusMeters * c);
+}
 
-const messageQuerySchema = Joi.object({
-  bookingId: Joi.string().hex().length(24),
-});
+function estimateTollCost(distanceKm, motorwayDistanceKm = 0) {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 25) {
+    return 0;
+  }
 
-const placesAutocompleteQuerySchema = Joi.object({
-  input: Joi.string().trim().min(3).max(200).required(),
-  language: Joi.string().trim().lowercase().length(2).default('it'),
-  country: Joi.string().trim().uppercase().length(2).default('IT'),
-});
+  const fallbackMotorwayKm = distanceKm * DEFAULT_MOTORWAY_DISTANCE_SHARE;
+  const effectiveMotorwayKm = motorwayDistanceKm > 0 ? motorwayDistanceKm : fallbackMotorwayKm;
+  const tollCost = (effectiveMotorwayKm * DEFAULT_TOLL_COST_PER_MOTORWAY_KM_EUR) + DEFAULT_TOLL_FIXED_ACCESS_EUR;
+  return roundCurrency(tollCost);
+}
+
+function isLikelyMotorwayStep(step = {}) {
+  const text = `${step?.html_instructions || ''} ${step?.maneuver || ''} ${step?.travel_mode || ''}`.toLowerCase();
+  return text.includes('autostrada')
+    || text.includes('motorway')
+    || text.includes('toll')
+    || /\\ba\\d{1,2}\\b/.test(text);
+}
+
+function sanitizePlaceId(placeId) {
+  if (!placeId) {
+    return undefined;
+  }
+
+  const normalized = String(placeId).trim();
+  return normalized.length ? normalized : undefined;
+}
+
+function computeRidePricing({ distanceMeters, motorwayDistanceMeters = 0, seats, fuelCost, tollCost }) {
+  const distanceKm = Math.max(0, Number(distanceMeters || 0) / 1000);
+  const motorwayDistanceKm = Math.max(0, Number(motorwayDistanceMeters || 0) / 1000);
+  const estimatedFuelCost = distanceKm * DEFAULT_FUEL_COST_PER_KM_EUR;
+  const resolvedFuelCost = typeof fuelCost === 'number' ? fuelCost : estimatedFuelCost;
+  const resolvedTollCost = typeof tollCost === 'number'
+    ? tollCost
+    : estimateTollCost(distanceKm, motorwayDistanceKm);
+
+  const baseTripCost = roundCurrency(resolvedFuelCost + resolvedTollCost);
+  const serviceFeeRate = distanceKm > 40 ? 0.3 : 0.2;
+  const splitPeopleCount = Math.max(1, Number(seats || 0) + 1);
+  const variableServiceFeeAmount = roundCurrency(baseTripCost * serviceFeeRate);
+  const minimumServiceFeeAmount = roundCurrency(DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR);
+  const serviceFeeAmount = Math.max(variableServiceFeeAmount, minimumServiceFeeAmount);
+  const grossTripCost = roundCurrency(baseTripCost + serviceFeeAmount);
+  const pricePerPerson = roundCurrency(grossTripCost / splitPeopleCount);
+
+  return {
+    distanceKm: Number(distanceKm.toFixed(2)),
+    motorwayDistanceKm: Number(motorwayDistanceKm.toFixed(2)),
+    fuelCost: roundCurrency(resolvedFuelCost),
+    tollCost: roundCurrency(resolvedTollCost),
+    baseTripCost,
+    serviceFeeRate,
+    serviceFeeAmount,
+    minimumServiceFeeAmount,
+    grossTripCost,
+    splitPeopleCount,
+    pricePerPerson,
+  };
+}
+
+function computeBookingPricing({ ride, seats, luggage, specialRequestSurcharge = 0 }) {
+  const seatUnitPrice = roundCurrency(ride?.price || 0);
+  const baseAmount = roundCurrency(seatUnitPrice * seats);
+  const luggageSurchargeUnitPrice = DEFAULT_LUGGAGE_SURCHARGE_EUR;
+  const luggageSurchargeAmount = roundCurrency(luggageSurchargeUnitPrice * luggage);
+  const specialRequestSurchargeAmount = roundCurrency(specialRequestSurcharge);
+  const totalAmount = roundCurrency(baseAmount + luggageSurchargeAmount + specialRequestSurchargeAmount);
+
+  return {
+    seatUnitPrice,
+    baseAmount,
+    luggageSurchargeUnitPrice,
+    luggageSurchargeAmount,
+    specialRequestSurchargeAmount,
+    totalAmount,
+  };
+}
+
+function buildPublicBaseUrl(req) {
+  const fromEnv = process.env.PUBLIC_APP_URL || process.env.EXPO_PUBLIC_API_URL || '';
+  if (fromEnv) {
+    return fromEnv.replace(/\/$/, '');
+  }
+
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const protocol = forwardedProto ? String(forwardedProto).split(',')[0].trim() : req.protocol;
+  const host = req.get('host');
+
+  if (!host) {
+    return '';
+  }
+
+  return `${protocol}://${host}`;
+}
+
+function buildRideShareLink(req, rideId) {
+  const baseUrl = buildPublicBaseUrl(req);
+  const path = `/rides/public/${rideId}`;
+
+  return baseUrl ? `${baseUrl}${path}` : path;
+}
+
+function buildGoogleMapsDirectionsUrl({ origin, destination, originPlaceId, destinationPlaceId }) {
+  const params = new URLSearchParams({
+    api: '1',
+    origin: origin || '',
+    destination: destination || '',
+  });
+
+  if (originPlaceId) {
+    params.set('origin_place_id', originPlaceId);
+  }
+
+  if (destinationPlaceId) {
+    params.set('destination_place_id', destinationPlaceId);
+  }
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
 
 async function ensureRideParticipant(rideId, userId) {
   const ride = await Ride.findById(rideId);
@@ -141,233 +297,502 @@ async function ensureRideParticipant(rideId, userId) {
   const booking = await Booking.findOne({
     ride: ride._id,
     passengerId: userId,
-    status: { $ne: 'cancelled' },
   });
 
   return { ride, allowed: Boolean(booking) };
 }
 
-async function calculateTripMetrics(fromName, toName, fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
-  // Default generici in caso di errore
-  let metrics = { price: 2.50, distanceValue: 10000, durationValue: 1200 };
+async function syncCompletedRides() {
+  await Ride.updateMany(
+    {
+      status: 'scheduled',
+      time: { $lte: new Date() },
+    },
+    {
+      $set: { status: 'completed' },
+    }
+  );
+}
 
-  if (!GOOGLE_PLACES_API_KEY) return metrics;
-  
+async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
+  const haversineMeters = haversineDistanceMeters(fromLat, fromLng, toLat, toLng);
+  let metrics = {
+    distanceValue: Math.max(1000, Math.round(haversineMeters)),
+    durationValue: Math.max(600, Math.round((haversineMeters / 1000) / 70 * 3600)),
+    motorwayDistanceValue: Math.round(Math.max(1000, haversineMeters) * DEFAULT_MOTORWAY_DISTANCE_SHARE),
+  };
+
+  if (!GOOGLE_PLACES_API_KEY) {
+    return metrics;
+  }
+
   try {
-    // Usiamo il Place ID se disponibile, altrimenti le coordinate
-    let origin = fromPlaceId ? `place_id:${fromPlaceId}` : `${fromLat},${fromLng}`;
-    let destination = toPlaceId ? `place_id:${toPlaceId}` : `${toLat},${toLng}`;
-    
+    const origin = fromPlaceId ? `place_id:${fromPlaceId}` : `${fromLat},${fromLng}`;
+    const destination = toPlaceId ? `place_id:${toPlaceId}` : `${toLat},${toLng}`;
+
     const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin}&destination=${destination}&key=${GOOGLE_PLACES_API_KEY}`;
     const response = await fetch(url);
     const data = await response.json();
 
     if (data.status === 'OK' && data.routes && data.routes.length > 0) {
       const leg = data.routes[0].legs[0];
-      const distanceMeters = leg.distance.value;
-      const durationSeconds = leg.duration.value;
-      
-      // ALGORITMO PREZZO: €0.15 al km. Minimo fisso €1.00.
-      const distanceKm = distanceMeters / 1000;
-      let price = distanceKm * 0.15;
-      price = Math.max(1.00, price);
+      const steps = Array.isArray(leg?.steps) ? leg.steps : [];
+      const motorwayDistanceValue = steps.reduce((sum, step) => {
+        if (!isLikelyMotorwayStep(step)) {
+          return sum;
+        }
+        return sum + Number(step?.distance?.value || 0);
+      }, 0);
 
       metrics = {
-        price: parseFloat(price.toFixed(2)),
-        distanceValue: distanceMeters,
-        durationValue: durationSeconds
+        distanceValue: Number(leg.distance?.value || 0),
+        durationValue: Number(leg.duration?.value || 0),
+        motorwayDistanceValue: Number(motorwayDistanceValue || 0),
       };
-    } else {
-      console.error("Directions API non ha trovato percorsi:", data.status);
     }
   } catch (err) {
-    console.error("Errore fetch Google Directions:", err);
+    console.error('Errore fetch Google Directions:', err);
   }
 
   return metrics;
 }
 
-// Funzione helper per scaricare le coordinate da un Place ID
 async function fetchCoordinates(placeId) {
-  if (!placeId || !GOOGLE_PLACES_API_KEY) return null;
-  
+  if (!placeId || !GOOGLE_PLACES_API_KEY) {
+    return null;
+  }
+
   try {
     const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&fields=geometry&key=${GOOGLE_PLACES_API_KEY}`;
     const response = await fetch(url);
     const data = await response.json();
-    
+
     if (data.status === 'OK' && data.result?.geometry?.location) {
       return {
-        lat: data.result.geometry.location.lat,
-        lng: data.result.geometry.location.lng
+        lat: Number(data.result.geometry.location.lat),
+        lng: Number(data.result.geometry.location.lng),
       };
     }
   } catch (error) {
-    console.error("Errore fetch dettagli place:", error);
+    console.error('Errore fetch dettagli place:', error);
   }
+
   return null;
+}
+
+function normalizeCoordinatePair(lat, lng) {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) {
+    return null;
+  }
+
+  const normalizedLat = Number(lat);
+  const normalizedLng = Number(lng);
+
+  if (!Number.isFinite(normalizedLat) || !Number.isFinite(normalizedLng)) {
+    return null;
+  }
+
+  if (normalizedLat < -90 || normalizedLat > 90 || normalizedLng < -180 || normalizedLng > 180) {
+    return null;
+  }
+
+  return { lat: normalizedLat, lng: normalizedLng };
+}
+
+async function fetchCoordinatesByAddress(address) {
+  const normalizedAddress = String(address || '').trim();
+  if (!normalizedAddress || !GOOGLE_PLACES_API_KEY) {
+    return null;
+  }
+
+  try {
+    const params = new URLSearchParams({
+      address: normalizedAddress,
+      key: GOOGLE_PLACES_API_KEY,
+    });
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?${params.toString()}`;
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (data.status === 'OK' && Array.isArray(data.results) && data.results[0]?.geometry?.location) {
+      return {
+        lat: Number(data.results[0].geometry.location.lat),
+        lng: Number(data.results[0].geometry.location.lng),
+      };
+    }
+  } catch (error) {
+    console.error('Errore geocoding indirizzo:', error);
+  }
+
+  return null;
+}
+
+async function resolveCoordinates(lat, lng, placeId, address, fallback) {
+  const directCoordinates = normalizeCoordinatePair(lat, lng);
+  if (directCoordinates) {
+    return directCoordinates;
+  }
+
+  const fromGoogle = await fetchCoordinates(placeId);
+  if (fromGoogle) {
+    return fromGoogle;
+  }
+
+  const fromAddress = await fetchCoordinatesByAddress(address);
+  if (fromAddress) {
+    return fromAddress;
+  }
+
+  return fallback;
 }
 
 router.post(
   '/',
   authenticate,
+  validate(rideCreationSchema),
   asyncHandler(async (req, res) => {
-    let { 
-      fromName, fromLat, fromLng, fromPlaceId, 
-      toName, toLat, toLng, toPlaceId, 
-      time, seats, price 
+    const {
+      fromName,
+      fromLat,
+      fromLng,
+      fromPlaceId,
+      toName,
+      toLat,
+      toLng,
+      toPlaceId,
+      time,
+      seats,
+      luggage,
+      fuelCost,
+      tollCost,
     } = req.body;
 
-    // ... (Mantieni invariati i blocchi di RECUPERO COORDINATE 1, 2 e 3) ...
+    const cleanFromPlaceId = sanitizePlaceId(fromPlaceId);
+    const cleanToPlaceId = sanitizePlaceId(toPlaceId);
 
-    if (!fromLat || !fromLng) { fromLat = 46.06748; fromLng = 11.12118; }
-    if (!toLat || !toLng)     { toLat = 46.06642; toLng = 11.14966; }
+    const originCoords = await resolveCoordinates(fromLat, fromLng, cleanFromPlaceId, fromName, FALLBACK_FROM_COORDS);
+    const destinationCoords = await resolveCoordinates(toLat, toLng, cleanToPlaceId, toName, FALLBACK_TO_COORDS);
 
-    // --- MODIFICA QUI: Chiamata alla nuova funzione asincrona ---
-    const metrics = await calculateTripMetrics(fromName, toName, fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId); 
-    const finalPrice = price || metrics.price;
+    const metrics = await calculateTripMetrics(
+      originCoords.lat,
+      originCoords.lng,
+      destinationCoords.lat,
+      destinationCoords.lng,
+      cleanFromPlaceId,
+      cleanToPlaceId,
+    );
+
+    const tripPricing = computeRidePricing({
+      distanceMeters: metrics.distanceValue,
+      motorwayDistanceMeters: metrics.motorwayDistanceValue,
+      seats,
+      fuelCost,
+      tollCost,
+    });
 
     const ride = await Ride.create({
       driverId: req.user._id,
       driver: req.user.name,
       from: {
         name: fromName,
-        placeId: fromPlaceId,
-        geometry: { type: 'Point', coordinates: [fromLng, fromLat] } 
+        placeId: cleanFromPlaceId,
+        geometry: { type: 'Point', coordinates: [originCoords.lng, originCoords.lat] },
       },
       to: {
         name: toName,
-        placeId: toPlaceId,
-        geometry: { type: 'Point', coordinates: [toLng, toLat] }
+        placeId: cleanToPlaceId,
+        geometry: { type: 'Point', coordinates: [destinationCoords.lng, destinationCoords.lat] },
       },
-      // Usiamo i dati reali di Google!
       distanceValue: metrics.distanceValue,
       durationValue: metrics.durationValue,
       time,
       seats,
-      price: finalPrice,
+      luggage,
+      price: tripPricing.pricePerPerson,
+      pricing: {
+        distanceKm: tripPricing.distanceKm,
+        fuelCost: tripPricing.fuelCost,
+        tollCost: tripPricing.tollCost,
+        baseTripCost: tripPricing.baseTripCost,
+        serviceFeeRate: tripPricing.serviceFeeRate,
+        serviceFeeAmount: tripPricing.serviceFeeAmount,
+        grossTripCost: tripPricing.grossTripCost,
+        splitPeopleCount: tripPricing.splitPeopleCount,
+        pricePerPerson: tripPricing.pricePerPerson,
+        minimumServiceFeeAmount: tripPricing.minimumServiceFeeAmount,
+      },
       status: 'scheduled',
     });
 
-    return res.status(201).json({ message: 'Corsa creata', ride });
+    ride.shareLink = buildRideShareLink(req, ride._id.toString());
+    await ride.save();
+
+    return res.status(201).json({
+      message: 'Corsa creata',
+      ride,
+      pricing: ride.pricing,
+    });
   })
 );
 
+router.get(
+  '/public/:rideId',
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
 
-// POST /rides/:id/book - Prenota un passaggio (COMPATIBILE CON IL TUO NUOVO SCHEMA)
-router.post('/:id/book', authenticate, asyncHandler(async (req, res) => {
-  const rideId = req.params.id;
-  const userId = req.user._id;
-  const seatsRequested = req.body.seats || 1;
+    const ride = await Ride.findById(req.params.rideId)
+      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .lean();
 
-  // 1. Recuperiamo la corsa per copiare i dati
-  const ride = await Ride.findById(rideId);
-  if (!ride) {
-    res.status(404);
-    throw new Error('Corsa non trovata');
-  } 
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
 
-  // 2. Controlli di sicurezza standard
-  if (ride.driverId.toString() === userId.toString()) {
-    res.status(400);
-    throw new Error('Non puoi prenotare il tuo stesso viaggio!');
-  }
-  if (ride.seats < seatsRequested) {
-    res.status(400);
-    throw new Error('Non ci sono abbastanza posti disponibili.');
-  }
-
-  // 3. Controlliamo se esiste già una prenotazione
-  // Nota: usiamo 'ride' invece di 'rideId' perché nel tuo schema il campo si chiama 'ride'
-  const existingBooking = await Booking.findOne({ ride: rideId, passengerId: userId });
-  if (existingBooking) {
-    res.status(400);
-    throw new Error('Hai già prenotato questo viaggio.');
-  }
-
-  // 4. CREAZIONE PRENOTAZIONE (Qui sta la modifica importante!)
-  // Dobbiamo copiare i dati dalla 'ride' trovata al nuovo 'booking'
-  const booking = await Booking.create({
-    ride: rideId,            // Riferimento alla corsa
-    passengerId: userId,     // Chi prenota (dal token)
-    driverId: ride.driverId, // <--- COPIATO DALLA CORSA
-    
-    // --- SNAPSHOT DEI DATI (Richiesti dal tuo schema) ---
-    from: ride.from,         // <--- COPIATO
-    to: ride.to,             // <--- COPIATO
-    time: ride.time,         // <--- COPIATO
-    price: ride.price,       // <--- COPIATO
-    
-    seats: seatsRequested,
-    status: 'confirmed'      // O 'pending' se vuoi approvazione manuale
-  });
-
-  // 5. Aggiorna i posti nella Corsa
-  ride.seats = ride.seats - seatsRequested;
-  // Se usi l'array passengers dentro Ride, aggiungilo qui, altrimenti basta scalare i posti
-  await ride.save();
-
-  res.status(201).json({ message: 'Prenotazione confermata!', booking });
-}));
-
-
-router.get('/', authenticate, asyncHandler(async (req, res) => {
-  const { from, to, date } = req.query;
-  
-  let query = { 
-    status: 'scheduled',
-    time: { $gte: new Date(new Date().setHours(0,0,0,0)) } 
-  };
-
-  // Filtri di ricerca (GeoJSON friendly)
-  if (from) query['from.name'] = new RegExp(from, 'i');
-  if (to) query['to.name'] = new RegExp(to, 'i');
-  
-  if (date) {
-    const searchDate = new Date(date);
-    const nextDay = new Date(searchDate);
-    nextDay.setDate(searchDate.getDate() + 1);
-    query.time = { $gte: searchDate, $lt: nextDay };
-  }
-
-  const rides = await Ride.find(query)
-    .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
-    .lean();
-
-  const rankedRides = rides
-    .map(ride => ({
-      ...ride,
-      ranking: computeCompositeScore(ride, from, to),
-    }))
-    .sort((a, b) => {
-      if (b.ranking.score !== a.ranking.score) {
-        return b.ranking.score - a.ranking.score;
-      }
-      return new Date(a.time).getTime() - new Date(b.time).getTime();
-    })
-    .map(ride => {
-      const driverRatingCount = Number(ride?.driverId?.driverRatingCount || 0);
-      const driverRatingVisible = driverRatingCount >= REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT;
-      return {
-        ...ride,
-        driverId: ride.driverId
-          ? {
-              ...ride.driverId,
-              driverRatingAvg: driverRatingVisible ? ride.driverId.driverRatingAvg : null,
-            }
-          : ride.driverId,
-        ratingPolicy: {
-          driverRatingVisible,
-          minimumVisibleReviews: REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT,
-        },
-      };
+    const mapsUrl = buildGoogleMapsDirectionsUrl({
+      origin: ride?.from?.name,
+      destination: ride?.to?.name,
+      originPlaceId: ride?.from?.placeId,
+      destinationPlaceId: ride?.to?.placeId,
     });
 
-  // --- CORREZIONE QUI ---
-  // Prima c'era "formattedRides" che non esisteva. 
-  // Restituiamo direttamente "rides". Il frontend (App.js) sa già come gestirlo.
-  res.json({ rides: rankedRides }); 
-}));
+    return res.json({
+      ride: {
+        ...ride,
+        mapsUrl,
+      },
+    });
+  })
+);
+
+router.get(
+  '/:rideId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const ride = await Ride.findById(req.params.rideId)
+      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .lean();
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    return res.json({ ride });
+  })
+);
+
+router.post(
+  '/:id/book',
+  authenticate,
+  validate(bookingSchema),
+  asyncHandler(async (req, res) => {
+    const rideId = req.params.id;
+    const userId = req.user._id;
+    const seatsRequested = Number(req.body.seats || 1);
+    const luggageRequested = Number(req.body.luggage || 0);
+    const specialRequest = String(req.body.specialRequest || '').trim();
+
+    const ride = await Ride.findById(rideId);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.status !== 'scheduled' || new Date(ride.time).getTime() <= Date.now()) {
+      if (new Date(ride.time).getTime() <= Date.now() && ride.status === 'scheduled') {
+        ride.status = 'completed';
+        await ride.save();
+      }
+      return res.status(400).json({ message: 'Questa corsa non e disponibile per la prenotazione.' });
+    }
+
+    if (ride.driverId.toString() === userId.toString()) {
+      return res.status(400).json({ message: 'Non puoi prenotare il tuo stesso viaggio.' });
+    }
+
+    if (ride.seats < seatsRequested) {
+      return res.status(400).json({ message: 'Non ci sono abbastanza posti disponibili.' });
+    }
+
+    if (ride.luggage < luggageRequested) {
+      return res.status(400).json({ message: 'Non c\'e abbastanza spazio valigie disponibile.' });
+    }
+
+    const existingBooking = await Booking.findOne({
+      ride: rideId,
+      passengerId: userId,
+      status: { $ne: 'cancelled' },
+    });
+
+    if (existingBooking) {
+      return res.status(400).json({ message: 'Hai gia prenotato questo viaggio.' });
+    }
+
+    const pricing = computeBookingPricing({
+      ride,
+      seats: seatsRequested,
+      luggage: luggageRequested,
+      specialRequestSurcharge: 0,
+    });
+
+    const hasSpecialRequest = Boolean(specialRequest);
+    const booking = await Booking.create({
+      ride: rideId,
+      passengerId: userId,
+      driverId: ride.driverId,
+      from: ride.from,
+      to: ride.to,
+      time: ride.time,
+      price: pricing.totalAmount,
+      pricing,
+      seats: seatsRequested,
+      luggage: luggageRequested,
+      status: hasSpecialRequest ? 'pending_special_request' : 'confirmed',
+      specialRequest: hasSpecialRequest
+        ? {
+            text: specialRequest,
+            status: 'pending_driver_review',
+          }
+        : {
+            text: '',
+            status: 'none',
+          },
+    });
+
+    if (!hasSpecialRequest) {
+      ride.seats = Math.max(0, ride.seats - seatsRequested);
+      ride.luggage = Math.max(0, ride.luggage - luggageRequested);
+      ride.passengers.push({
+        passenger: userId,
+        seats: seatsRequested,
+        luggage: luggageRequested,
+        booking: booking._id,
+      });
+      await ride.save();
+    } else {
+      await Message.create({
+        ride: ride._id,
+        booking: booking._id,
+        sender: userId,
+        text: `Richiesta speciale: ${specialRequest}`,
+        type: 'special_request_notification',
+        metadata: {
+          bookingId: booking._id,
+          seats: seatsRequested,
+          luggage: luggageRequested,
+          specialRequest,
+          status: 'pending_driver_review',
+        },
+        timestamp: new Date(),
+      });
+    }
+
+    const [passenger, driver] = await Promise.all([
+      User.findById(userId).select('name email'),
+      User.findById(ride.driverId).select('name email'),
+    ]);
+
+    void sendBookingCreatedEmails({
+      booking,
+      ride: {
+        ...ride.toObject(),
+        from: ride?.from?.name || '-',
+        to: ride?.to?.name || '-',
+      },
+      passenger,
+      driver,
+    }).catch((error) => {
+      console.error('Invio email creazione prenotazione fallito', {
+        bookingId: booking._id.toString(),
+        error: error.message,
+      });
+    });
+
+    if (hasSpecialRequest) {
+      return res.status(201).json({
+        message: 'Richiesta inviata al driver. Attendi risposta in chat prima del pagamento.',
+        booking,
+      });
+    }
+
+    return res.status(201).json({ message: 'Prenotazione confermata!', booking });
+  })
+);
+
+router.get(
+  '/',
+  authenticate,
+  validate(rideQuerySchema, 'query'),
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const { from, to, date, seats, luggage } = req.query;
+
+    const now = new Date();
+    const query = {
+      status: 'scheduled',
+      time: { $gte: now },
+    };
+
+    if (from) {
+      query['from.name'] = new RegExp(from, 'i');
+    }
+
+    if (to) {
+      query['to.name'] = new RegExp(to, 'i');
+    }
+
+    if (typeof seats === 'number') {
+      query.seats = { $gte: seats };
+    }
+
+    if (typeof luggage === 'number') {
+      query.luggage = { $gte: luggage };
+    }
+
+    if (date) {
+      const searchDate = new Date(date);
+      const nextDay = new Date(searchDate);
+      nextDay.setDate(searchDate.getDate() + 1);
+      query.time = { $gte: new Date(Math.max(searchDate.getTime(), now.getTime())), $lt: nextDay };
+    }
+
+    const rides = await Ride.find(query)
+      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .lean();
+
+    const rankedRides = rides
+      .map(ride => ({
+        ...ride,
+        ranking: computeCompositeScore(ride, from, to),
+      }))
+      .sort((a, b) => {
+        if (b.ranking.score !== a.ranking.score) {
+          return b.ranking.score - a.ranking.score;
+        }
+        return new Date(a.time).getTime() - new Date(b.time).getTime();
+      })
+      .map(ride => {
+        const driverRatingCount = Number(ride?.driverId?.driverRatingCount || 0);
+        const driverRatingVisible = driverRatingCount >= REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT;
+        return {
+          ...ride,
+          driverId: ride.driverId
+            ? {
+                ...ride.driverId,
+                driverRatingAvg: driverRatingVisible ? ride.driverId.driverRatingAvg : null,
+              }
+            : ride.driverId,
+          ratingPolicy: {
+            driverRatingVisible,
+            minimumVisibleReviews: REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT,
+          },
+        };
+      });
+
+    return res.json({ rides: rankedRides });
+  })
+);
 
 router.get(
   '/places/autocomplete',
@@ -418,6 +843,8 @@ router.get(
   authenticate,
   validate(messageQuerySchema, 'query'),
   asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
     const { rideId } = req.params;
     const { bookingId } = req.query;
 
@@ -450,6 +877,8 @@ router.post(
   authenticate,
   validate(messageSchema),
   asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
     const { rideId } = req.params;
     const { text, bookingId } = req.body;
 
@@ -478,6 +907,7 @@ router.post(
       booking: booking?._id,
       sender: req.user._id,
       text,
+      type: 'chat',
       timestamp: new Date(),
     });
 
@@ -487,22 +917,24 @@ router.post(
   })
 );
 
-// POST /rides/request-notification
-// Salva una richiesta di notifica se non ci sono corse disponibili
 router.post(
   '/request-notification',
   authenticate,
   asyncHandler(async (req, res) => {
     const { from, to, date } = req.body;
-    
-    // QUI ANDREBBE SALVATO NEL DB (Tabella 'RideAlerts')
-    // Per ora simuliamo il successo e stampiamo in console
+
     console.log(`[NOTIFICA] L'utente ${req.user.name} vuole notifiche per: ${from} -> ${to} il ${date}`);
 
-    return res.status(201).json({ 
-      message: 'Notifica attivata! Ti avviseremo appena sarà disponibile un passaggio.' 
+    return res.status(201).json({
+      message: 'Notifica attivata! Ti avviseremo appena sara disponibile un passaggio.'
     });
   })
 );
+
+export {
+  DEFAULT_LUGGAGE_SURCHARGE_EUR,
+  computeBookingPricing,
+  roundCurrency,
+};
 
 export default router;
