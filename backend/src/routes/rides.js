@@ -10,8 +10,78 @@ import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendBookingCreatedEmails } from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
+import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
 
 const router = express.Router();
+
+const RIDE_RANKING_WEIGHTS = {
+  routeCompatibility: 0.55,
+  rating: 0.3,
+  trust: 0.15,
+};
+
+const COLD_START_NEUTRAL_RATING_SCORE = 0.75;
+
+function normalizeRating(rating) {
+  if (typeof rating !== 'number') {
+    return COLD_START_NEUTRAL_RATING_SCORE;
+  }
+
+  return Math.max(0, Math.min(1, (rating - 1) / 4));
+}
+
+function computeTermScore(rideValue, queryValue) {
+  if (!queryValue) {
+    return 1;
+  }
+
+  const normalizedRideValue = String(rideValue || '').toLowerCase();
+  const normalizedQueryValue = String(queryValue || '').toLowerCase();
+
+  if (!normalizedRideValue) {
+    return 0;
+  }
+
+  if (normalizedRideValue === normalizedQueryValue) {
+    return 1;
+  }
+
+  if (normalizedRideValue.startsWith(normalizedQueryValue)) {
+    return 0.9;
+  }
+
+  if (normalizedRideValue.includes(normalizedQueryValue)) {
+    return 0.75;
+  }
+
+  return 0;
+}
+
+function computeCompositeScore(ride, from, to) {
+  const fromScore = computeTermScore(ride?.from?.name, from);
+  const toScore = computeTermScore(ride?.to?.name, to);
+  const routeCompatibility = (fromScore + toScore) / 2;
+
+  const driver = ride?.driverId || {};
+  const ratingCount = Number(driver.driverRatingCount || 0);
+  const ratingScore = normalizeRating(driver.driverRatingAvg);
+  const confidence = Math.min(1, ratingCount / REVIEW_SCORING_POLICY.TRUST_CONFIDENCE_REVIEWS);
+  const coldStartSafeRating = COLD_START_NEUTRAL_RATING_SCORE * (1 - confidence) + ratingScore * confidence;
+  const trustScore =
+    typeof driver.driverTrustScore === 'number' ? Math.max(0, Math.min(1, driver.driverTrustScore)) : REVIEW_SCORING_POLICY.TRUST_NEUTRAL_SCORE;
+
+  const score =
+    routeCompatibility * RIDE_RANKING_WEIGHTS.routeCompatibility +
+    coldStartSafeRating * RIDE_RANKING_WEIGHTS.rating +
+    trustScore * RIDE_RANKING_WEIGHTS.trust;
+
+  return {
+    routeCompatibility: Number(routeCompatibility.toFixed(3)),
+    rating: Number(coldStartSafeRating.toFixed(3)),
+    trust: Number(trustScore.toFixed(3)),
+    score: Number(score.toFixed(3)),
+  };
+}
 
 const rideCreationSchema = Joi.object({
   // Ora accettiamo oggetti completi o campi separati
@@ -261,13 +331,42 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   }
 
   const rides = await Ride.find(query)
-    .populate('driverId') 
-    .sort({ time: 1 });
+    .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+    .lean();
+
+  const rankedRides = rides
+    .map(ride => ({
+      ...ride,
+      ranking: computeCompositeScore(ride, from, to),
+    }))
+    .sort((a, b) => {
+      if (b.ranking.score !== a.ranking.score) {
+        return b.ranking.score - a.ranking.score;
+      }
+      return new Date(a.time).getTime() - new Date(b.time).getTime();
+    })
+    .map(ride => {
+      const driverRatingCount = Number(ride?.driverId?.driverRatingCount || 0);
+      const driverRatingVisible = driverRatingCount >= REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT;
+      return {
+        ...ride,
+        driverId: ride.driverId
+          ? {
+              ...ride.driverId,
+              driverRatingAvg: driverRatingVisible ? ride.driverId.driverRatingAvg : null,
+            }
+          : ride.driverId,
+        ratingPolicy: {
+          driverRatingVisible,
+          minimumVisibleReviews: REVIEW_SCORING_POLICY.MIN_VISIBLE_REVIEW_COUNT,
+        },
+      };
+    });
 
   // --- CORREZIONE QUI ---
   // Prima c'era "formattedRides" che non esisteva. 
   // Restituiamo direttamente "rides". Il frontend (App.js) sa già come gestirlo.
-  res.json({ rides }); 
+  res.json({ rides: rankedRides }); 
 }));
 
 router.get(

@@ -68,6 +68,11 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 - `POST /rides/:id/book`: prenota una corsa (ruolo `passenger`).
 - `GET /bookings/mine`: elenca le prenotazioni dell'utente autenticato (ruolo `passenger`).
 - `PATCH /bookings/:id/status`: aggiorna lo stato di una prenotazione (ruolo `driver`).
+- `POST /reviews`: crea una recensione post-viaggio (ruolo `passenger`).
+- `GET /reviews/driver/:driverId`: elenco recensioni pubbliche di un driver.
+- `GET /reviews/mine`: recensioni inviate/ricevute dell'utente autenticato.
+- `POST /reviews/:id/flag`: segnala una recensione.
+- `PATCH /reviews/:id/moderation`: modera una recensione (ruolo `admin`).
 - `GET /rewards`: restituisce i premi configurati su MongoDB (collection `rewards`).
 
 La documentazione OpenAPI è disponibile all'endpoint `/docs`.

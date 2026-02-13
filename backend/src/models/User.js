@@ -123,6 +123,23 @@ const userSchema = new mongoose.Schema(
       type: Date,
     },
     gdprAudit: gdprAuditSchema,
+    driverRatingAvg: {
+      type: Number,
+      min: 1,
+      max: 5,
+      default: null,
+    },
+    driverRatingCount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    driverTrustScore: {
+      type: Number,
+      min: 0,
+      max: 1,
+      default: 0.65,
+    },
   },
   {
     timestamps: true,

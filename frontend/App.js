@@ -26,11 +26,14 @@ import {
   messages as mockChatMessages,
 } from './src/data/mockData';
 import { TERMS_AND_CONDITIONS_TEXT } from './src/data/termsAndConditions';
+import { createReviewsClient } from './src/services/reviewsClient';
 
 const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
 const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
+const REVIEW_REMINDER_WINDOW_HOURS = 72;
+const DRIVER_RECENT_REVIEWS_LIMIT = 5;
 
 const resolveApiBase = () => {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -618,6 +621,8 @@ const normalizeBooking = booking => {
     status: booking.status,
     driver: booking.driverName || booking.driver,
     driverId: booking.driverId,
+    reviewStatus: booking.reviewStatus || booking.review?.status || null,
+    bookingId: booking._id || booking.id,
     price: typeof booking.price === 'number' ? `€${booking.price.toFixed(2)}` : booking.price,
     distanceValue: booking.ride?.distanceValue || 0,
   };
@@ -897,6 +902,14 @@ export default function App() {
   // Stato per il recap acquisto
   const [bookingModalVisible, setBookingModalVisible] = useState(false);
   const [selectedRide, setSelectedRide] = useState(null);
+  const [driverReviewsSummary, setDriverReviewsSummary] = useState({});
+  const [driverRecentReviews, setDriverRecentReviews] = useState({});
+  const [driverReviewsLoading, setDriverReviewsLoading] = useState(false);
+  const [driverReviewsError, setDriverReviewsError] = useState('');
+  const [pendingReviewTarget, setPendingReviewTarget] = useState(null);
+  const [reviewForm, setReviewForm] = useState({ rating: 0, comment: '' });
+  const [reviewSubmissionStatus, setReviewSubmissionStatus] = useState({ loading: false, error: '', success: '' });
+  const [missingReviewReminder, setMissingReviewReminder] = useState(null);
   // Stato per il toggle "Notificami"
   const [notifySwitch, setNotifySwitch] = useState(false);
   // Stato specifico per i risultati della ricerca
@@ -1092,13 +1105,47 @@ export default function App() {
 
       if (!response.ok) {
         const message = payload?.message || `Errore ${response.status}`;
-        throw new Error(message);
+        const error = new Error(message);
+        error.status = response.status;
+        error.payload = payload;
+        throw error;
       }
 
       return payload;
     },
     [authToken, refreshToken]
   );
+
+  const reviewsClient = useMemo(() => createReviewsClient({ request: apiFetch }), [apiFetch]);
+
+  const deriveReviewModerationLabel = useCallback((status) => {
+    if (status === 'published') return 'pubblicata';
+    if (status === 'pending' || status === 'flagged') return 'in verifica';
+    if (status === 'removed') return 'rimossa';
+    return 'in verifica';
+  }, []);
+
+  const fetchDriverReviewsData = useCallback(async (driverId) => {
+    if (!driverId || useMockData) {
+      return;
+    }
+
+    setDriverReviewsLoading(true);
+    setDriverReviewsError('');
+
+    try {
+      const payload = await reviewsClient.getDriverReviews(driverId, { limit: DRIVER_RECENT_REVIEWS_LIMIT });
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      const publishedItems = items.filter(item => item?.status === 'published');
+
+      setDriverReviewsSummary(prev => ({ ...prev, [driverId]: payload?.summary || null }));
+      setDriverRecentReviews(prev => ({ ...prev, [driverId]: publishedItems }));
+    } catch (error) {
+      setDriverReviewsError(error.message || 'Impossibile caricare le recensioni del driver.');
+    } finally {
+      setDriverReviewsLoading(false);
+    }
+  }, [reviewsClient, useMockData]);
 
   const syncRewards = useCallback(async () => {
     try {
@@ -1156,11 +1203,12 @@ export default function App() {
       return;
     }
 
-    const [ridesResult, bookingsResult, profileResult, rewardsResult] = await Promise.allSettled([
+    const [ridesResult, bookingsResult, profileResult, rewardsResult, myReviewsResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
       apiFetch('/auth/me'),
       apiFetch('/rewards'),
+      reviewsClient.getMyReviews(),
     ]);
 
     let normalizedRides = [];
@@ -1178,6 +1226,21 @@ export default function App() {
     if (bookingsResult.status === 'fulfilled') {
       const bookingsData = bookingsResult.value?.bookings ?? bookingsResult.value ?? [];
       normalizedBookings = Array.isArray(bookingsData) ? bookingsData.map(normalizeBooking) : [];
+
+      if (myReviewsResult.status === 'fulfilled') {
+        const givenReviews = Array.isArray(myReviewsResult.value?.given) ? myReviewsResult.value.given : [];
+        const reviewByBookingId = givenReviews.reduce((acc, review) => {
+          if (review?.bookingId) {
+            acc[String(review.bookingId)] = review.status;
+          }
+          return acc;
+        }, {});
+        normalizedBookings = normalizedBookings.map(item => ({
+          ...item,
+          reviewStatus: item.reviewStatus || reviewByBookingId[String(item.bookingId || item.id)] || null,
+        }));
+      }
+
       setBookings(normalizedBookings);
     } else {
       setBookings([]);
@@ -1240,7 +1303,7 @@ export default function App() {
     }
 
     setDataLoading(false);
-  }, [apiFetch, chatTarget, profileSettings, useMockData]);
+  }, [apiFetch, chatTarget, profileSettings, reviewsClient, useMockData]);
 
   useEffect(() => {
     if (authToken) {
@@ -1884,6 +1947,64 @@ export default function App() {
     // Alert.alert("Acquisto Completato", "Buon viaggio!"); 
   };
 
+  const handleOpenReviewCard = useCallback((trip) => {
+    if (!trip?.bookingId && !trip?.id) {
+      return;
+    }
+
+    setPendingReviewTarget(trip);
+    setReviewForm({ rating: 0, comment: '' });
+    setReviewSubmissionStatus({ loading: false, error: '', success: '' });
+  }, []);
+
+  const handleSubmitReview = useCallback(async () => {
+    if (!pendingReviewTarget) {
+      return;
+    }
+
+    if (!reviewForm.rating) {
+      setReviewSubmissionStatus({ loading: false, error: 'Seleziona un rating da 1 a 5 stelle.', success: '' });
+      return;
+    }
+
+    setReviewSubmissionStatus({ loading: true, error: '', success: '' });
+
+    try {
+      if (useMockData) {
+        setReviewSubmissionStatus({ loading: false, error: '', success: 'Recensione inviata (demo).' });
+        return;
+      }
+
+      const bookingId = pendingReviewTarget.bookingId || pendingReviewTarget.id;
+      const payload = await reviewsClient.submitReview({
+        bookingId,
+        rating: reviewForm.rating,
+        comment: reviewForm.comment,
+      });
+
+      const moderationLabel = deriveReviewModerationLabel(payload?.review?.status);
+      setReviewSubmissionStatus({
+        loading: false,
+        error: '',
+        success: `Recensione ${moderationLabel}.`,
+      });
+
+      setBookings(prev => prev.map(item => (
+        (item.id === bookingId || item.bookingId === bookingId)
+          ? { ...item, reviewStatus: payload?.review?.status || 'published' }
+          : item
+      )));
+      setPendingReviewTarget(null);
+      loadData();
+    } catch (error) {
+      if (error?.status === 409) {
+        setReviewSubmissionStatus({ loading: false, error: 'Hai già inviato una recensione per questo viaggio.', success: '' });
+        return;
+      }
+      setReviewSubmissionStatus({ loading: false, error: error.message || 'Invio recensione non riuscito.', success: '' });
+    }
+  }, [pendingReviewTarget, reviewForm, useMockData, reviewsClient, deriveReviewModerationLabel, loadData]);
+
   const handleBookRide = async rideId => {
     if (useMockData) {
       const ride = rides.find(item => item.id === rideId) || rides[0];
@@ -2183,8 +2304,11 @@ export default function App() {
     // D. Filtriamo (solo oggi o futuri) e ordiniamo
     return allTrips
       .filter(trip => {
-        // Se rawDate non esiste (errore dati), lo teniamo per sicurezza o lo scartiamo
         if (!trip.rawDate) return false;
+        const status = String(trip.status || '').toLowerCase();
+        if (status === 'completed') {
+          return true;
+        }
         return trip.rawDate >= todayStart;
       })
       .sort((a, b) => a.rawDate - b.rawDate); // Ordine cronologico (dal più vicino)
@@ -2196,6 +2320,49 @@ export default function App() {
     setSelectedRide({ ...trip, viewOnly: true }); // <--- Flag ViewOnly attivato
     setBookingModalVisible(true);
   };
+
+  const missingReviewTrip = useMemo(() => {
+    const now = Date.now();
+    const windowMs = REVIEW_REMINDER_WINDOW_HOURS * 60 * 60 * 1000;
+
+    return myScheduledTrips.find(trip => {
+      if (trip.myRole !== 'passenger' || String(trip.status || '').toLowerCase() !== 'completed') {
+        return false;
+      }
+
+      if (!trip.rawDate || Number.isNaN(new Date(trip.rawDate).getTime())) {
+        return false;
+      }
+
+      const age = now - new Date(trip.rawDate).getTime();
+      if (age < 0 || age > windowMs) {
+        return false;
+      }
+
+      return !trip.reviewStatus;
+    }) || null;
+  }, [myScheduledTrips]);
+
+  useEffect(() => {
+    if (!missingReviewTrip) {
+      setMissingReviewReminder(null);
+      return;
+    }
+
+    setMissingReviewReminder({
+      tripId: missingReviewTrip.bookingId || missingReviewTrip.id,
+      message: `Hai ${REVIEW_REMINDER_WINDOW_HOURS}h per lasciare una recensione a ${missingReviewTrip.driver || 'questo autista'}.`,
+    });
+  }, [missingReviewTrip]);
+
+  useEffect(() => {
+    if (!selectedRide?.driverId) {
+      return;
+    }
+
+    const driverId = selectedRide.driverId?._id || selectedRide.driverId;
+    fetchDriverReviewsData(driverId);
+  }, [fetchDriverReviewsData, selectedRide]);
   
   // --- FINE BLOCCO LOGICA VIAGGI ---
 
@@ -2687,6 +2854,10 @@ export default function App() {
     );
   }
 
+  const selectedRideDriverId = selectedRide?.driverId?._id || selectedRide?.driverId;
+  const selectedDriverSummary = selectedRideDriverId ? driverReviewsSummary[selectedRideDriverId] : null;
+  const selectedDriverReviews = selectedRideDriverId ? (driverRecentReviews[selectedRideDriverId] || []) : [];
+
   const restrictedTabs = [];
   const handleNavigateFromMenu = targetTab => {
     const isRestricted = limitedAccess && restrictedTabs.includes(targetTab);
@@ -2818,6 +2989,15 @@ export default function App() {
             dataError={dataError}
             actionMessage={actionMessage}
             limitedAccess={limitedAccess}
+            missingReviewReminder={missingReviewReminder}
+            pendingReviewTarget={pendingReviewTarget}
+            reviewForm={reviewForm}
+            onChangeReviewForm={(field, value) => setReviewForm(prev => ({ ...prev, [field]: value }))}
+            onSubmitReview={handleSubmitReview}
+            onOpenReviewCard={handleOpenReviewCard}
+            onCloseReviewCard={() => setPendingReviewTarget(null)}
+            reviewSubmissionStatus={reviewSubmissionStatus}
+            moderationLabelResolver={deriveReviewModerationLabel}
           />
         );
     }
@@ -3225,6 +3405,31 @@ export default function App() {
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.driver}</Text>
                   </View>
                   <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Rating medio:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>
+                      {selectedDriverSummary?.averageRatingVisible && selectedDriverSummary?.averageRating
+                        ? `${Number(selectedDriverSummary.averageRating).toFixed(1)} / 5`
+                        : 'Non disponibile'}
+                    </Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={{ color: '#64748b' }}>Recensioni:</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedDriverSummary?.totalReviews || 0}</Text>
+                  </View>
+                  {driverReviewsLoading ? <Text style={styles.subtleText}>Caricamento recensioni...</Text> : null}
+                  {driverReviewsError ? <Text style={styles.errorText}>{driverReviewsError}</Text> : null}
+                  {selectedDriverReviews.length > 0 ? (
+                    <View style={{ marginTop: 6 }}>
+                      <Text style={{ color: '#475569', fontWeight: '700', marginBottom: 6 }}>Recensioni recenti</Text>
+                      {selectedDriverReviews.map(review => (
+                        <View key={review.id} style={styles.reviewItem}>
+                          <Text style={{ color: '#0f172a', fontWeight: '700' }}>{review.reviewer?.name || 'Utente'} · {review.rating}/5</Text>
+                          {review.comment ? <Text style={styles.subtleText}>{review.comment}</Text> : null}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  <View style={styles.row}>
                     <Text style={{ color: '#64748b' }}>Posti:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>1 passeggero</Text>
                   </View>
@@ -3291,6 +3496,15 @@ function HomeScreen({
   dataError,
   actionMessage,
   limitedAccess,
+  missingReviewReminder,
+  pendingReviewTarget,
+  reviewForm,
+  onChangeReviewForm,
+  onSubmitReview,
+  onOpenReviewCard,
+  onCloseReviewCard,
+  reviewSubmissionStatus,
+  moderationLabelResolver,
 }) {
   const now = new Date();
   
@@ -3316,6 +3530,76 @@ function HomeScreen({
         </View>
         {actionMessage ? <Text style={styles.infoText}>{actionMessage}</Text> : null}
       </View>
+
+      {missingReviewReminder ? (
+        <View style={styles.reviewReminderBanner}>
+          <Text style={styles.reviewReminderText}>{missingReviewReminder.message}</Text>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.smallButton]}
+            onPress={() => {
+              const trip = nextTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
+              if (trip) {
+                onOpenReviewCard(trip);
+              }
+            }}
+          >
+            <Text style={styles.ctaText}>Lascia ora</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {missingReviewReminder && !pendingReviewTarget ? (
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Viaggio completato: lascia una recensione</Text>
+          <Text style={styles.subtleText}>Aiuta la community valutando il tuo ultimo autista.</Text>
+          <TouchableOpacity
+            style={[styles.ctaButton, { marginTop: 12 }]}
+            onPress={() => {
+              const trip = nextTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
+              if (trip) {
+                onOpenReviewCard(trip);
+              }
+            }}
+          >
+            <Text style={styles.ctaText}>Apri recensione</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {pendingReviewTarget ? (
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Viaggio completato: lascia una recensione</Text>
+          <Text style={styles.subtleText}>{pendingReviewTarget.from} → {pendingReviewTarget.to}</Text>
+          <View style={styles.starsRow}>
+            {[1, 2, 3, 4, 5].map(star => (
+              <TouchableOpacity key={`review-star-${star}`} onPress={() => onChangeReviewForm('rating', star)}>
+                <Text style={star <= reviewForm.rating ? styles.starActive : styles.starInactive}>★</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TextInput
+            style={[styles.inputField, { minHeight: 80, textAlignVertical: 'top' }]}
+            multiline
+            value={reviewForm.comment}
+            onChangeText={value => onChangeReviewForm('comment', value)}
+            placeholder="Commento opzionale"
+            placeholderTextColor="#64748b"
+          />
+          {reviewSubmissionStatus.error ? <Text style={styles.errorText}>{reviewSubmissionStatus.error}</Text> : null}
+          {reviewSubmissionStatus.success ? <Text style={styles.successText}>{reviewSubmissionStatus.success}</Text> : null}
+          {pendingReviewTarget.reviewStatus ? (
+            <Text style={styles.subtleText}>Stato moderazione: {moderationLabelResolver(pendingReviewTarget.reviewStatus)}</Text>
+          ) : null}
+          <View style={styles.actionRow}>
+            <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onCloseReviewCard}>
+              <Text style={[styles.ctaText, styles.ctaTextDark]}>Chiudi</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.ctaButton} onPress={onSubmitReview} disabled={reviewSubmissionStatus.loading}>
+              <Text style={styles.ctaText}>{reviewSubmissionStatus.loading ? 'Invio...' : 'Invia recensione'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
 
       {/* RIASSUNTO SOSTENIBILITA' */}
       <View style={styles.card}>
@@ -3739,6 +4023,7 @@ function RewardsScreen({
   const [now, setNow] = useState(Date.now());
   const [activeTierPopup, setActiveTierPopup] = useState(null);
   const [tierClaimingKey, setTierClaimingKey] = useState('');
+  const [dismissedTierPopupKeys, setDismissedTierPopupKeys] = useState([]);
 
   useEffect(() => {
     if (!activeRewardRedemptions.length) {
@@ -3752,13 +4037,26 @@ function RewardsScreen({
   useEffect(() => {
     if (!claimableTiers.length) {
       setActiveTierPopup(null);
+      setDismissedTierPopupKeys([]);
       return;
     }
 
-    if (!activeTierPopup?.key || !claimableTiers.some(tier => tier.key === activeTierPopup.key)) {
-      setActiveTierPopup(claimableTiers[0]);
+    const visibleClaimableTiers = claimableTiers.filter(
+      tier => !dismissedTierPopupKeys.includes(tier.key)
+    );
+
+    if (!visibleClaimableTiers.length) {
+      setActiveTierPopup(null);
+      return;
     }
-  }, [activeTierPopup?.key, claimableTiers]);
+
+    if (
+      !activeTierPopup?.key ||
+      !visibleClaimableTiers.some(tier => tier.key === activeTierPopup.key)
+    ) {
+      setActiveTierPopup(visibleClaimableTiers[0]);
+    }
+  }, [activeTierPopup?.key, claimableTiers, dismissedTierPopupKeys]);
 
   const claimTierPopupBonus = async () => {
     if (!activeTierPopup?.key || tierClaimingKey) {
@@ -3768,6 +4066,7 @@ function RewardsScreen({
     setTierClaimingKey(activeTierPopup.key);
     try {
       await onClaimTierBonus(activeTierPopup.key);
+      setDismissedTierPopupKeys(prev => [...new Set([...prev, activeTierPopup.key])]);
       setActiveTierPopup(null);
     } catch (error) {
       const message = error?.message || 'Impossibile riscattare il bonus tier.';
@@ -4795,6 +5094,30 @@ const styles = StyleSheet.create({
   summaryValue: { fontSize: 15, color: '#0f172a' },
   summaryTrend: { color: '#0a8f4b', fontWeight: '600' },
   infoText: { color: '#e5f5ec', marginTop: 8, fontWeight: '600' },
+  reviewReminderBanner: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fcd34d',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  reviewReminderText: { color: '#854d0e', fontWeight: '700', flex: 1 },
+  starsRow: { flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 10 },
+  starActive: { fontSize: 28, color: '#f59e0b' },
+  starInactive: { fontSize: 28, color: '#cbd5e1' },
+  reviewItem: {
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    padding: 8,
+    marginBottom: 6,
+  },
   errorText: { color: '#b91c1c', marginTop: 8, fontWeight: '700' },
   successText: { color: '#15803d', marginTop: 8, fontWeight: '700' },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
