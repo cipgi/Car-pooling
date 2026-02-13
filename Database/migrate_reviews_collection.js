@@ -89,5 +89,5 @@ db.reviews.createIndex(
 print('[reviews] Creato indice reviewee_id+status+created_at.');
 
 print(
-  '[reviews] Nota vincolo applicativo: consentire insert/update review solo con booking.status="completed" e reviewer_id == bookings.passenger_id.'
+  '[reviews] Nota vincolo applicativo: consentire insert/update review solo con ride.status="completed" e reviewer_id == bookings.passenger_id.'
 );
