@@ -148,12 +148,20 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `ride_id` | uuid | FK → `rides.id` |
+| `booking_id` | uuid | FK → `bookings.id` |
 | `reviewer_id` | uuid | FK → `users.id` |
 | `reviewee_id` | uuid | FK → `users.id` |
 | `rating` | int | NOT NULL (1–5) |
 | `comment` | text | NULL |
-| `status` | varchar | NOT NULL (`published`,`flagged`,`removed`) |
+| `status` | varchar | NOT NULL (`published`,`flagged`,`removed`,`pending`) |
+| `moderation_reason` | text | NULL |
 | `created_at` | timestamp | NOT NULL |
+| `updated_at` | timestamp | NOT NULL |
+
+**Vincoli applicativi e di integrità**
+- `UNIQUE (ride_id, reviewer_id, reviewee_id)` per impedire recensioni duplicate tra gli stessi utenti sulla stessa corsa.
+- Review consentita solo se `booking.status = 'completed'`.
+- Review consentita solo se `reviewer_id = bookings.passenger_id` (passeggero effettivo della corsa).
 
 ### 2.10 `reports`
 **Scopo:** segnalazioni/abusi (RF16).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L111-L112】
@@ -245,6 +253,8 @@ VALUES ('u-1', 'mario.rossi@unitn.it', 'google-oauth-sub', '<aes256-gcm>', '<aes
 - `payments (booking_id)` **UNIQUE**: relazione 1:1 pagamento ↔ prenotazione (RF18).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L113-L114】
 - `auth_tokens (user_id, expires_at)` **INDEX**: refresh/logout (RF1).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L87-L89】
 - `email_verification_tokens (user_id, expires_at)` **INDEX**: verifica email (RF2).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L88-L89】
+- `reviews (ride_id, reviewer_id, reviewee_id)` **UNIQUE**: prevenzione duplicati recensioni.
+- `reviews (reviewee_id, status, created_at)` **INDEX**: listing profilo e moderazione.
 - `ride_requests (from_name, to_name, requested_date)` **INDEX**: match richieste/nuove tratte (RF17).【F:docs/D1-TrentinGODescrizioneProgetto-V1.docx.md†L112-L114】
 
 ## 4. Strategie di sicurezza (allineamento backend)
