@@ -214,9 +214,6 @@ userSchema.methods.toJSON = function toJSON() {
 
   obj.verification = {
     emailVerifiedAt: obj.emailVerifiedAt || null,
-    identityStatus: obj.identityStatus || 'unverified',
-    identityProvider: obj.identityProvider || null,
-    identityVerifiedAt: obj.identityVerifiedAt || null,
   };
   obj.gdpr = {
     termsAcceptedAt: consents.termsAcceptedAt || null,
@@ -240,6 +237,9 @@ userSchema.methods.toJSON = function toJSON() {
   delete obj.eduPersonPrincipalNameHash;
   delete obj.universityIdEncrypted;
   delete obj.gdprAudit;
+  delete obj.identityStatus;
+  delete obj.identityProvider;
+  delete obj.identityVerifiedAt;
   return obj;
 };
 

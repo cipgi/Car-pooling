@@ -57,7 +57,6 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 
 ## Endpoint
 - `GET /auth/oauth/google`: avvia il flusso OAuth/OIDC con Google (solo email UniTrento).
-- `GET /auth/oauth/unitn`: avvia il flusso OAuth/OIDC con UniTrento (solo email UniTrento).
 - `GET /auth/oauth/callback`: callback OAuth/OIDC per completare il login e creare la sessione JWT.
 - `POST /auth/refresh`: rigenera i token usando un refresh token valido.
 - `POST /auth/logout`: revoca la sessione corrente o quella associata a un refresh token.

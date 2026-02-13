@@ -23,22 +23,20 @@ const swaggerDocument = {
           email: { type: 'string', format: 'email' },
           name: { type: 'string' },
           role: { type: 'string', enum: ['driver', 'passenger'] },
-          provider: { type: 'string', enum: ['local', 'google', 'unitn'] },
+          provider: { type: 'string', enum: ['local', 'google'] },
           providerId: { type: 'string' },
           universityId: { type: 'string' },
           unitnId: { type: 'string' },
           eduPersonPrincipalName: { type: 'string' },
           emailVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
-          identityStatus: { type: 'string', enum: ['unverified', 'pending', 'verified'] },
-          identityProvider: { type: 'string', enum: ['spid', 'cie', 'unitn'], nullable: true },
-          identityVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
           verification: {
             type: 'object',
             properties: {
-              emailVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
-              identityStatus: { type: 'string', enum: ['unverified', 'pending', 'verified'] },
-              identityProvider: { type: 'string', enum: ['spid', 'cie', 'unitn'], nullable: true },
-              identityVerifiedAt: { type: 'string', format: 'date-time', nullable: true },
+              emailVerifiedAt: {
+                type: 'string',
+                format: 'date-time',
+                nullable: true,
+              },
             },
           },
           gdpr: {
@@ -287,18 +285,6 @@ const swaggerDocument = {
     '/auth/oauth/google': {
       get: {
         summary: 'Avvia il flusso OAuth con Google',
-        parameters: [
-          { name: 'role', in: 'query', schema: { type: 'string', enum: ['driver', 'passenger'] } },
-        ],
-        responses: {
-          302: { description: 'Redirect al provider OAuth' },
-          500: { description: 'Configurazione OAuth non disponibile', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
-        },
-      },
-    },
-    '/auth/oauth/unitn': {
-      get: {
-        summary: 'Avvia il flusso OAuth con UniTrento',
         parameters: [
           { name: 'role', in: 'query', schema: { type: 'string', enum: ['driver', 'passenger'] } },
         ],

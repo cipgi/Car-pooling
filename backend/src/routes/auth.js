@@ -5,9 +5,6 @@ import {
   OAUTH_GOOGLE_CLIENT_ID,
   OAUTH_GOOGLE_CLIENT_SECRET,
   OAUTH_REDIRECT_URI,
-  OAUTH_UNITN_CLIENT_ID,
-  OAUTH_UNITN_CLIENT_SECRET,
-  OAUTH_UNITN_ISSUER,
   JWT_SECRET,
 } from '../config.js';
 import Session from '../models/Session.js';
@@ -203,35 +200,9 @@ async function applyDriverVerificationOutcome(user, latestRequest) {
   const status = latestRequest.status;
   let shouldSave = false;
 
-  if (
-    (status === 'rejected' || status === 'denied') &&
-    user.identityStatus === 'pending' &&
-    user.role !== 'driver'
-  ) {
-    user.identityStatus = 'unverified';
-    shouldSave = true;
-  }
-
-  if (
-    (status === 'submitted' || status === 'in_review') &&
-    user.identityStatus !== 'pending' &&
-    user.role !== 'driver'
-  ) {
-    user.identityStatus = 'pending';
-    shouldSave = true;
-  }
-
   if (status === 'approved') {
     if (user.role !== 'driver') {
       user.role = 'driver';
-      shouldSave = true;
-    }
-    if (user.identityStatus !== 'verified') {
-      user.identityStatus = 'verified';
-      shouldSave = true;
-    }
-    if (!user.identityVerifiedAt) {
-      user.identityVerifiedAt = latestRequest.review?.reviewedAt || new Date();
       shouldSave = true;
     }
   }
@@ -492,12 +463,6 @@ const OAUTH_PROVIDERS = {
     issuer: 'https://accounts.google.com',
     clientId: OAUTH_GOOGLE_CLIENT_ID,
     clientSecret: OAUTH_GOOGLE_CLIENT_SECRET,
-    scope: 'openid email profile',
-  },
-  unitn: {
-    issuer: OAUTH_UNITN_ISSUER,
-    clientId: OAUTH_UNITN_CLIENT_ID,
-    clientSecret: OAUTH_UNITN_CLIENT_SECRET,
     scope: 'openid email profile',
   },
 };
@@ -766,7 +731,7 @@ router.post(
   '/driver-verification/request',
   authenticate,
   asyncHandler(async (req, res) => {
-    if (req.user.role === 'driver' && req.user.identityStatus === 'verified') {
+    if (req.user.role === 'driver') {
       return res
         .status(409)
         .json({ message: 'Sei già abilitato come autista verificato' });
@@ -806,13 +771,7 @@ router.post(
       return res.status(400).json({ message: error.message });
     }
 
-    const previousIdentityStatus = req.user.identityStatus;
     const previousRole = req.user.role;
-    const previousIdentityVerifiedAt = req.user.identityVerifiedAt;
-
-    if (req.user.role !== 'driver') {
-      req.user.identityStatus = 'pending';
-    }
     await req.user.save();
 
     const driverVerificationRequest = await DriverVerificationRequest.create({
@@ -846,9 +805,7 @@ router.post(
       await DriverVerificationRequest.deleteOne({
         _id: driverVerificationRequest._id,
       });
-      req.user.identityStatus = previousIdentityStatus;
       req.user.role = previousRole;
-      req.user.identityVerifiedAt = previousIdentityVerifiedAt;
       await req.user.save();
       return res.status(502).json({
         message:
@@ -951,7 +908,6 @@ router.post(
   asyncHandler(async (req, res) => {
     req.user.isVerified = true;
     req.user.role = 'driver';
-    req.user.identityStatus = 'verified'; // <--- AGGIUNTO COME RICHIESTO
 
     await req.user.save();
 
@@ -969,7 +925,6 @@ router.post(
   asyncHandler(async (req, res) => {
     req.user.isVerified = false;
     req.user.role = 'passenger';
-    req.user.identityStatus = 'unverified'; // O 'pending', come preferisci
 
     await req.user.save();
 
