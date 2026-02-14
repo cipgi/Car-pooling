@@ -180,8 +180,33 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-    toJSON: { virtuals: true },
-    toObject: { virtuals: true },
+    toJSON: {
+      virtuals: true,
+      transform: (doc, ret) => {
+        // Never expose encrypted payloads/hashes or password in API responses.
+        delete ret.password;
+        delete ret.nameEncrypted;
+        delete ret.unitnIdEncrypted;
+        delete ret.unitnIdHash;
+        delete ret.eduPersonPrincipalNameEncrypted;
+        delete ret.eduPersonPrincipalNameHash;
+        delete ret.universityIdEncrypted;
+        return ret;
+      },
+    },
+    toObject: {
+      virtuals: true,
+      transform: (doc, ret) => {
+        delete ret.password;
+        delete ret.nameEncrypted;
+        delete ret.unitnIdEncrypted;
+        delete ret.unitnIdHash;
+        delete ret.eduPersonPrincipalNameEncrypted;
+        delete ret.eduPersonPrincipalNameHash;
+        delete ret.universityIdEncrypted;
+        return ret;
+      },
+    },
   }
 );
 

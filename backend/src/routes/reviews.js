@@ -171,7 +171,7 @@ router.get(
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .populate('reviewerId', 'name role'),
+        .populate('reviewerId', 'nameEncrypted role'),
       User.findById(req.params.driverId).select('driverRatingAvg driverRatingCount driverTrustScore').lean(),
     ]);
 
@@ -201,7 +201,7 @@ router.get(
       Review.find({ reviewerId: req.user._id }).sort({ createdAt: -1 }),
       Review.find({ revieweeId: req.user._id })
         .sort({ createdAt: -1 })
-        .populate('reviewerId', 'name role'),
+        .populate('reviewerId', 'nameEncrypted role'),
     ]);
 
     return res.json({

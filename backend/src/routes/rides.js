@@ -8,6 +8,7 @@ import User from '../models/User.js';
 import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { decryptField } from '../utils/crypto.js';
 import {
   sendBookingCreatedEmails,
   sendRequestedTripMatchEmail,
@@ -16,6 +17,41 @@ import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
 
 const router = express.Router();
+
+function attachDecryptedName(target, encryptedKey = 'nameEncrypted', outputKey = 'name') {
+  if (!target || typeof target !== 'object') {
+    return target;
+  }
+  const decrypted = decryptField(target[encryptedKey]);
+  if (decrypted) {
+    target[outputKey] = decrypted;
+  }
+  delete target[encryptedKey];
+  return target;
+}
+
+async function notifyPassengerJoinedRide({ ride, booking, senderId, passengerName }) {
+  if (!ride?._id || !senderId) {
+    return;
+  }
+  const safeName = String(passengerName || '').trim();
+  const label = safeName || 'Un passeggero';
+  await Message.create({
+    ride: ride._id,
+    booking: null,
+    channel: 'group',
+    sender: senderId,
+    type: 'system',
+    text: `${label} si è aggiunto al viaggio.`,
+    metadata: {
+      event: 'passenger_joined',
+      rideId: ride._id,
+      bookingId: booking?._id || booking?.id || null,
+      passengerName: safeName || null,
+    },
+    timestamp: new Date(),
+  });
+}
 
 const RIDE_RANKING_WEIGHTS = {
   routeCompatibility: 0.55,
@@ -34,6 +70,7 @@ const DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR = 1;
 const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
 const REWARD_POINTS_PER_100_KM = 250;
 const CO2_SAVED_PER_KM_KG = 0.12;
+const CHAT_WRITE_WINDOW_MS = 3 * 60 * 60 * 1000;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
 
@@ -267,6 +304,21 @@ function computeBookingPricing({ ride, seats, luggage, specialRequestSurcharge =
   };
 }
 
+function isChatWriteWindowOpen(ride, now = new Date()) {
+  const status = String(ride?.status || '').toLowerCase();
+  if (status !== 'completed') {
+    return true;
+  }
+
+  const completedAt = ride?.completedAt || ride?.time;
+  const completedAtMs = completedAt ? new Date(completedAt).getTime() : NaN;
+  if (Number.isNaN(completedAtMs)) {
+    return false;
+  }
+
+  return now.getTime() <= completedAtMs + CHAT_WRITE_WINDOW_MS;
+}
+
 function getRideDistanceKm(ride) {
   const fromPricing = Number(ride?.pricing?.distanceKm || 0);
   if (Number.isFinite(fromPricing) && fromPricing > 0) {
@@ -428,7 +480,7 @@ async function notifyMatchingRequestedTrips(ride) {
   const candidateRequests = await RequestedTrip.find({
     status: 'active',
     date: { $gte: start, $lt: end },
-  }).populate('userId', 'name email');
+  }).populate('userId', 'nameEncrypted email');
 
   if (!candidateRequests.length) {
     return;
@@ -733,7 +785,7 @@ router.get(
     await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.rideId)
-      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .populate('driverId', 'nameEncrypted role driverRatingAvg driverRatingCount driverTrustScore')
       .lean();
 
     if (!ride) {
@@ -750,6 +802,7 @@ router.get(
     return res.json({
       ride: {
         ...ride,
+        driverId: ride.driverId ? attachDecryptedName({ ...ride.driverId }) : ride.driverId,
         mapsUrl,
       },
     });
@@ -763,14 +816,19 @@ router.get(
     await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.rideId)
-      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .populate('driverId', 'nameEncrypted role driverRatingAvg driverRatingCount driverTrustScore')
       .lean();
 
     if (!ride) {
       return res.status(404).json({ message: 'Corsa non trovata' });
     }
 
-    return res.json({ ride });
+    return res.json({
+      ride: {
+        ...ride,
+        driverId: ride.driverId ? attachDecryptedName({ ...ride.driverId }) : ride.driverId,
+      },
+    });
   })
 );
 
@@ -881,9 +939,18 @@ router.post(
     }
 
     const [passenger, driver] = await Promise.all([
-      User.findById(userId).select('name email'),
-      User.findById(ride.driverId).select('name email'),
+      User.findById(userId).select('nameEncrypted email'),
+      User.findById(ride.driverId).select('nameEncrypted email'),
     ]);
+
+    if (!hasSpecialRequest) {
+      await notifyPassengerJoinedRide({
+        ride,
+        booking,
+        senderId: userId,
+        passengerName: passenger?.name || '',
+      });
+    }
 
     void sendBookingCreatedEmails({
       booking,
@@ -964,14 +1031,18 @@ router.get(
     }
 
     const rides = await Ride.find(query)
-      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .populate('driverId', 'nameEncrypted role driverRatingAvg driverRatingCount driverTrustScore')
       .lean();
 
     const rankedRides = rides
-      .map(ride => ({
-        ...ride,
-        ranking: computeCompositeScore(ride, from, to),
-      }))
+      .map(ride => {
+        const driver = ride.driverId ? attachDecryptedName({ ...ride.driverId }) : ride.driverId;
+        const normalizedRide = { ...ride, driverId: driver };
+        return {
+          ...normalizedRide,
+          ranking: computeCompositeScore(normalizedRide, from, to),
+        };
+      })
       .sort((a, b) => {
         if (b.ranking.score !== a.ranking.score) {
           return b.ranking.score - a.ranking.score;
@@ -1096,7 +1167,7 @@ router.get(
 
     const messages = await Message.find(filter)
       .sort({ timestamp: 1 })
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     return res.json(messages);
   })
@@ -1148,6 +1219,10 @@ router.post(
       return res.status(400).json({ message: 'Per la chat privata è obbligatorio bookingId' });
     }
 
+    if (!isChatWriteWindowOpen(ride, new Date())) {
+      return res.status(409).json({ message: 'La chat è chiusa: puoi scrivere fino a 3 ore dopo la fine della corsa' });
+    }
+
     const message = await Message.create({
       ride: ride._id,
       booking: resolvedChannel === 'private' ? booking?._id : null,
@@ -1158,7 +1233,7 @@ router.post(
       timestamp: new Date(),
     });
 
-    const populated = await message.populate('sender', 'name email');
+    const populated = await message.populate('sender', 'nameEncrypted email');
 
     return res.status(201).json(populated);
   })

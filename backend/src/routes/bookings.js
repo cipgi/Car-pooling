@@ -30,6 +30,8 @@ const passengerSpecialRequestResponseSchema = Joi.object({
   accept: Joi.boolean().required(),
 });
 
+const CHAT_WRITE_WINDOW_MS = 3 * 60 * 60 * 1000;
+
 function roundCurrency(value) {
   const normalized = Number(value || 0);
   return Math.max(0, Number(normalized.toFixed(2)));
@@ -58,6 +60,44 @@ function removeRidePassengerEntry(ride, bookingId) {
   ride.passengers = ride.passengers.filter(
     passenger => passenger.booking?.toString() !== bookingId.toString()
   );
+}
+
+function isChatWriteWindowOpen(ride, now = new Date()) {
+  const status = String(ride?.status || '').toLowerCase();
+  if (status !== 'completed') {
+    return true;
+  }
+
+  const completedAt = ride?.completedAt || ride?.time;
+  const completedAtMs = completedAt ? new Date(completedAt).getTime() : NaN;
+  if (Number.isNaN(completedAtMs)) {
+    return false;
+  }
+
+  return now.getTime() <= completedAtMs + CHAT_WRITE_WINDOW_MS;
+}
+
+async function notifyPassengerJoinedRide({ ride, booking, senderId, passengerName }) {
+  if (!ride?._id || !senderId) {
+    return;
+  }
+  const safeName = String(passengerName || '').trim();
+  const label = safeName || 'Un passeggero';
+  await Message.create({
+    ride: ride._id,
+    booking: null,
+    channel: 'group',
+    sender: senderId,
+    type: 'system',
+    text: `${label} si è aggiunto al viaggio.`,
+    metadata: {
+      event: 'passenger_joined',
+      rideId: ride._id,
+      bookingId: booking?._id || booking?.id || null,
+      passengerName: safeName || null,
+    },
+    timestamp: new Date(),
+  });
 }
 
 function restoreRideCapacity(ride, booking) {
@@ -149,8 +189,8 @@ router.get(
     })
       .sort({ time: -1 })
       .populate('ride', '_id from to time status startedAt completedAt')
-      .populate('driverId', 'name')
-      .populate('passengerId', 'name');
+      .populate('driverId', 'nameEncrypted')
+      .populate('passengerId', 'nameEncrypted');
 
     const items = bookings.map((booking) => {
       const bookingObj = booking.toObject();
@@ -189,6 +229,125 @@ router.get(
 );
 
 router.get(
+  '/chat-inbox',
+  authenticate,
+  requireIdentityVerified,
+  asyncHandler(async (req, res) => {
+    const userId = req.user._id;
+    const bookings = await Booking.find({
+      $or: [{ passengerId: userId }, { driverId: userId }],
+      status: { $ne: 'cancelled' },
+    })
+      .sort({ time: -1 })
+      .populate('ride', '_id from to time status startedAt completedAt driverId')
+      .populate('driverId', 'nameEncrypted')
+      .populate('passengerId', 'nameEncrypted');
+
+    const rideById = new Map();
+    const privateConversations = [];
+
+    bookings.forEach((booking) => {
+      const ride = booking.ride || {};
+      const rideId = ride?._id?.toString?.() || booking.ride?.toString?.() || booking.ride;
+      if (!rideId) {
+        return;
+      }
+
+      rideById.set(String(rideId), {
+        rideId,
+        from: booking?.from?.name || ride?.from?.name || 'Partenza',
+        to: booking?.to?.name || ride?.to?.name || 'Destinazione',
+        rideStatus: ride?.status || null,
+        rideTime: ride?.time || booking.time,
+        rideStartedAt: ride?.startedAt || null,
+        rideCompletedAt: ride?.completedAt || null,
+        driver: {
+          id: booking.driverId?._id?.toString?.() || booking.driverId?.toString?.() || booking.driverId,
+          name: booking.driverId?.name || 'Autista',
+        },
+      });
+
+      privateConversations.push({
+        rideId,
+        bookingId: booking._id?.toString(),
+        bookingStatus: booking.status,
+        passenger: {
+          id: booking.passengerId?._id?.toString?.() || booking.passengerId?.toString?.() || booking.passengerId,
+          name: booking.passengerId?.name || 'Passeggero',
+        },
+      });
+    });
+
+    const groupConversations = [...rideById.values()].map((ride) => ({
+      rideId: ride.rideId,
+      bookingId: null,
+      channel: 'group',
+      from: ride.from,
+      to: ride.to,
+      rideStatus: ride.rideStatus,
+      rideTime: ride.rideTime,
+      rideStartedAt: ride.rideStartedAt,
+      rideCompletedAt: ride.rideCompletedAt,
+      driver: ride.driver,
+    }));
+
+    const conversations = [
+      ...groupConversations,
+      ...privateConversations.map((conv) => {
+        const ride = rideById.get(String(conv.rideId));
+        return {
+          rideId: conv.rideId,
+          bookingId: conv.bookingId,
+          channel: 'private',
+          from: ride?.from || 'Partenza',
+          to: ride?.to || 'Destinazione',
+          rideStatus: ride?.rideStatus || null,
+          rideTime: ride?.rideTime || null,
+          rideStartedAt: ride?.rideStartedAt || null,
+          rideCompletedAt: ride?.rideCompletedAt || null,
+          bookingStatus: conv.bookingStatus,
+          driver: ride?.driver,
+          passenger: conv.passenger,
+        };
+      }),
+    ];
+
+    const items = await Promise.all(conversations.map(async (conv) => {
+      const filter = { ride: conv.rideId };
+      if (conv.channel === 'group') {
+        filter.booking = null;
+        filter.$or = [{ channel: 'group' }, { channel: { $exists: false } }];
+      } else {
+        filter.booking = conv.bookingId;
+        filter.$or = [{ channel: 'private' }, { channel: { $exists: false } }];
+      }
+
+      const lastMessage = await Message.findOne(filter)
+        .sort({ timestamp: -1 })
+        .populate('sender', 'nameEncrypted');
+
+      const senderId = lastMessage?.sender?._id?.toString?.() || lastMessage?.sender?.toString?.() || lastMessage?.sender || null;
+      const senderName = lastMessage?.sender?.name || null;
+
+      return {
+        ...conv,
+        writeWindowOpen: isChatWriteWindowOpen({ status: conv.rideStatus, completedAt: conv.rideCompletedAt, time: conv.rideTime }),
+        lastMessage: lastMessage ? {
+          id: lastMessage._id?.toString?.() || null,
+          text: lastMessage.text,
+          type: lastMessage.type,
+          timestamp: lastMessage.timestamp || lastMessage.createdAt,
+          senderId,
+          senderName,
+        } : null,
+      };
+    }));
+
+    return res.json({ items });
+  })
+);
+
+router.get(
   '/:bookingId/messages',
   authenticate,
   asyncHandler(async (req, res) => {
@@ -206,7 +365,7 @@ router.get(
 
     const messages = await Message.find({ booking: booking._id })
       .sort({ timestamp: 1 })
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     return res.json(messages);
   })
@@ -230,6 +389,11 @@ router.post(
       return res.status(403).json({ message: 'Non autorizzato a inviare messaggi per questa prenotazione' });
     }
 
+    const ride = await Ride.findById(booking.ride).select('_id status completedAt time');
+    if (ride && !isChatWriteWindowOpen(ride, new Date())) {
+      return res.status(409).json({ message: 'La chat è chiusa: puoi scrivere fino a 3 ore dopo la fine della corsa' });
+    }
+
     const message = await Message.create({
       ride: booking.ride,
       booking: booking._id,
@@ -240,7 +404,7 @@ router.post(
       timestamp: new Date(),
     });
 
-    const populated = await message.populate('sender', 'name email');
+    const populated = await message.populate('sender', 'nameEncrypted email');
 
     return res.status(201).json(populated);
   })
@@ -309,6 +473,14 @@ router.post(
       booking.price = booking.pricing.totalAmount;
 
       await Promise.all([ride.save(), booking.save()]);
+
+      const passengerForNotice = await User.findById(booking.passengerId).select('nameEncrypted');
+      await notifyPassengerJoinedRide({
+        ride,
+        booking,
+        senderId: booking.passengerId,
+        passengerName: passengerForNotice?.name || '',
+      });
 
       await Message.create({
         ride: ride._id,
@@ -439,6 +611,14 @@ router.post(
 
       await Promise.all([ride.save(), booking.save()]);
 
+      const passengerForNotice = await User.findById(booking.passengerId).select('nameEncrypted');
+      await notifyPassengerJoinedRide({
+        ride,
+        booking,
+        senderId: booking.passengerId,
+        passengerName: passengerForNotice?.name || '',
+      });
+
       await Message.create({
         ride: ride._id,
         booking: booking._id,
@@ -548,7 +728,16 @@ router.patch(
 
     await Promise.all([ride.save(), booking.save()]);
 
-    const passenger = await User.findById(booking.passengerId).select('email name');
+    const passenger = await User.findById(booking.passengerId).select('email nameEncrypted');
+
+    if (nextStatus === 'confirmed' && !isCurrentlyConfirmed) {
+      await notifyPassengerJoinedRide({
+        ride,
+        booking,
+        senderId: booking.passengerId,
+        passengerName: passenger?.name || '',
+      });
+    }
 
     void sendBookingStatusUpdatedEmail({
       booking,
