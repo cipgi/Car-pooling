@@ -18,7 +18,6 @@ const objectIdSchema = Joi.string().length(24).hex();
 const createReviewSchema = Joi.object({
   bookingId: objectIdSchema.required(),
   rating: Joi.number().integer().min(1).max(5).required(),
-  comment: Joi.string().trim().max(4000).allow('').default(''),
 });
 
 const driverReviewsParamsSchema = Joi.object({
@@ -136,7 +135,7 @@ router.post(
               reviewerId: req.user._id,
               revieweeId: ride.driverId,
               rating: req.body.rating,
-              comment: req.body.comment,
+              comment: '',
               status: 'published',
             },
           ],

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
+import Joi from 'joi';
 import jwt from 'jsonwebtoken';
 import {
   OAUTH_GOOGLE_CLIENT_ID,
@@ -15,6 +16,7 @@ import User from '../models/User.js';
 import RewardTransaction from '../models/RewardTransaction.js';
 import DriverVerificationRequest from '../models/DriverVerificationRequest.js';
 import { authenticate } from '../middleware/auth.js';
+import { validate } from '../middleware/validate.js';
 import {
   createAccessToken,
   createRefreshToken,
@@ -39,6 +41,17 @@ const ALLOWED_DRIVER_DOC_MIME_TYPES = new Set([
 ]);
 const DRIVER_VERIFICATION_ACTIVE_STATUSES = ['submitted', 'in_review'];
 const UNITN_EMAIL_DOMAINS = ['@unitn.it', '@studenti.unitn.it'];
+const publicProfileParamsSchema = Joi.object({
+  userId: Joi.string().trim().hex().length(24).required(),
+});
+const updateProfileSchema = Joi.object({
+  bio: Joi.string().trim().max(2000).allow('').default(''),
+  musicGenres: Joi.array().items(Joi.string().trim().max(60)).max(12).default([]),
+  talkativeness: Joi.string().valid('Socievole', 'Tranquillo', '').default(''),
+  petsAllowed: Joi.boolean().default(true),
+  studyPathType: Joi.string().trim().max(80).allow('').default(''),
+  studyCourseName: Joi.string().trim().max(200).allow('').default(''),
+});
 
 function normalizeDriverVerificationStatus(status) {
   if (status === 'denied') {
@@ -58,6 +71,37 @@ function serializeDriverVerificationRequest(request) {
     submittedAt: request.submittedAt || request.createdAt || null,
     reviewedAt: request.review?.reviewedAt || null,
     reviewNotes: request.review?.notes || '',
+  };
+}
+
+function toPublicProfile(user) {
+  if (!user) {
+    return null;
+  }
+
+  return {
+    id: user._id?.toString(),
+    name: user.name || 'Utente',
+    role: user.role || 'passenger',
+    verification: {
+      identityStatus: user.identityStatus || 'unverified',
+      identityProvider: user.identityProvider || null,
+      identityVerifiedAt: user.identityVerifiedAt || null,
+    },
+    profile: {
+      bio: user.bio || '',
+      musicGenres: Array.isArray(user.musicGenres) ? user.musicGenres : [],
+      talkativeness: user.talkativeness || '',
+      petsAllowed: typeof user.petsAllowed === 'boolean' ? user.petsAllowed : true,
+      studyPathType: user.studyPathType || '',
+      studyCourseName: user.studyCourseName || '',
+    },
+    stats: {
+      rating: user.driverRatingAvg || null,
+      ratingCount: Number(user.driverRatingCount || 0),
+      trustScore: Number(user.driverTrustScore || 0),
+      co2SavedKg: Number(user.co2SavedKg || 0),
+    },
   };
 }
 
@@ -823,6 +867,54 @@ router.get(
       gdpr: user.gdpr,
       driverVerification: serializeDriverVerificationRequest(latestDriverVerification),
     });
+  })
+);
+
+router.patch(
+  '/me/profile',
+  authenticate,
+  validate(updateProfileSchema),
+  asyncHandler(async (req, res) => {
+    const {
+      bio,
+      musicGenres,
+      talkativeness,
+      petsAllowed,
+      studyPathType,
+      studyCourseName,
+    } = req.body;
+
+    req.user.bio = bio;
+    req.user.musicGenres = musicGenres;
+    req.user.talkativeness = talkativeness;
+    req.user.petsAllowed = petsAllowed;
+    req.user.studyPathType = studyPathType;
+    req.user.studyCourseName = studyCourseName;
+    await req.user.save();
+
+    return res.json({
+      message: 'Profilo aggiornato',
+      user: req.user.toJSON(),
+      publicProfile: toPublicProfile(req.user),
+    });
+  })
+);
+
+router.get(
+  '/users/:userId/public-profile',
+  authenticate,
+  validate(publicProfileParamsSchema, 'params'),
+  asyncHandler(async (req, res) => {
+    const profileUser = await User.findById(req.params.userId)
+      .select(
+        '_id role name identityStatus identityProvider identityVerifiedAt bio musicGenres talkativeness petsAllowed studyPathType studyCourseName driverRatingAvg driverRatingCount driverTrustScore co2SavedKg'
+      );
+
+    if (!profileUser) {
+      return res.status(404).json({ message: 'Utente non trovato' });
+    }
+
+    return res.json({ profile: toPublicProfile(profileUser) });
   })
 );
 

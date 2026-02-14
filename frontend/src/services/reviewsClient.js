@@ -6,10 +6,10 @@ export const createReviewsClient = ({ request }) => {
   }
 
   return {
-    async submitReview({ bookingId, rating, comment }) {
+    async submitReview({ bookingId, rating }) {
       return request('/reviews', {
         method: 'POST',
-        body: JSON.stringify({ bookingId, rating, comment: comment || '' }),
+        body: JSON.stringify({ bookingId, rating }),
       });
     },
 

@@ -99,6 +99,43 @@ const userSchema = new mongoose.Schema(
       min: 0,
       index: true,
     },
+    co2SavedKg: {
+      type: Number,
+      default: 0,
+      min: 0,
+      index: true,
+    },
+    bio: {
+      type: String,
+      trim: true,
+      maxlength: 2000,
+      default: '',
+    },
+    musicGenres: {
+      type: [String],
+      default: [],
+    },
+    talkativeness: {
+      type: String,
+      enum: ['Socievole', 'Tranquillo', ''],
+      default: '',
+    },
+    petsAllowed: {
+      type: Boolean,
+      default: true,
+    },
+    studyPathType: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: '',
+    },
+    studyCourseName: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+      default: '',
+    },
     rewardTierBonuses: rewardTierBonusesSchema,
     emailVerifiedAt: {
       type: Date,

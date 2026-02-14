@@ -13,6 +13,12 @@ const messageSchema = new mongoose.Schema(
       ref: 'Booking',
       index: true,
     },
+    channel: {
+      type: String,
+      enum: ['group', 'private'],
+      default: 'group',
+      index: true,
+    },
     sender: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -52,6 +58,7 @@ const messageSchema = new mongoose.Schema(
 
 messageSchema.index({ ride: 1, timestamp: 1 });
 messageSchema.index({ booking: 1, type: 1, timestamp: 1 });
+messageSchema.index({ ride: 1, channel: 1, booking: 1, timestamp: 1 });
 
 const Message = mongoose.model('Message', messageSchema);
 

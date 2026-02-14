@@ -83,15 +83,7 @@ function reserveRideCapacity(ride, booking) {
 }
 
 async function syncCompletedRides() {
-  await Ride.updateMany(
-    {
-      status: 'scheduled',
-      time: { $lte: new Date() },
-    },
-    {
-      $set: { status: 'completed' },
-    }
-  );
+  return null;
 }
 
 async function markRideCompletedIfPast(ride) {
@@ -147,6 +139,56 @@ router.get(
 );
 
 router.get(
+  '/chat-targets',
+  authenticate,
+  requireIdentityVerified,
+  asyncHandler(async (req, res) => {
+    const bookings = await Booking.find({
+      $or: [{ passengerId: req.user._id }, { driverId: req.user._id }],
+      status: { $ne: 'cancelled' },
+    })
+      .sort({ time: -1 })
+      .populate('ride', '_id from to time status startedAt completedAt')
+      .populate('driverId', 'name')
+      .populate('passengerId', 'name');
+
+    const items = bookings.map((booking) => {
+      const bookingObj = booking.toObject();
+      const ride = bookingObj.ride || {};
+      const isDriver = String(bookingObj.driverId?._id || bookingObj.driverId) === String(req.user._id);
+      const fromName = bookingObj?.from?.name || ride?.from?.name || 'Partenza';
+      const toName = bookingObj?.to?.name || ride?.to?.name || 'Destinazione';
+
+      return {
+        id: bookingObj._id?.toString() || bookingObj.id,
+        bookingId: bookingObj._id?.toString() || bookingObj.id,
+        rideId: ride?._id?.toString() || bookingObj.ride?.toString?.() || bookingObj.ride,
+        rideStatus: ride?.status || null,
+        rideTime: ride?.time || bookingObj.time,
+        rideStartedAt: ride?.startedAt || null,
+        rideCompletedAt: ride?.completedAt || null,
+        bookingStatus: bookingObj.status,
+        specialRequestStatus: bookingObj?.specialRequest?.status || 'none',
+        specialRequestText: bookingObj?.specialRequest?.text || '',
+        from: fromName,
+        to: toName,
+        roleForCurrentUser: isDriver ? 'driver' : 'passenger',
+        driver: {
+          id: bookingObj.driverId?._id?.toString() || bookingObj.driverId?.toString?.() || bookingObj.driverId,
+          name: bookingObj.driverId?.name || 'Autista',
+        },
+        passenger: {
+          id: bookingObj.passengerId?._id?.toString() || bookingObj.passengerId?.toString?.() || bookingObj.passengerId,
+          name: bookingObj.passengerId?.name || 'Passeggero',
+        },
+      };
+    });
+
+    return res.json({ items });
+  })
+);
+
+router.get(
   '/:bookingId/messages',
   authenticate,
   asyncHandler(async (req, res) => {
@@ -191,6 +233,7 @@ router.post(
     const message = await Message.create({
       ride: booking.ride,
       booking: booking._id,
+      channel: 'private',
       sender: req.user._id,
       text,
       type: 'chat',
@@ -270,6 +313,7 @@ router.post(
       await Message.create({
         ride: ride._id,
         booking: booking._id,
+        channel: 'private',
         sender: req.user._id,
         type: 'special_request_driver_decision',
         text: 'Richiesta speciale accettata dal driver.',
@@ -296,6 +340,7 @@ router.post(
       await Message.create({
         ride: ride._id,
         booking: booking._id,
+        channel: 'private',
         sender: req.user._id,
         type: 'special_request_driver_decision',
         text: `Richiesta speciale rifiutata dal driver: ${reason}`,
@@ -331,6 +376,7 @@ router.post(
     await Message.create({
       ride: ride._id,
       booking: booking._id,
+      channel: 'private',
       sender: req.user._id,
       type: 'special_request_driver_decision',
       text: `Richiesta speciale accettata con sovrapprezzo di €${roundedSurcharge.toFixed(2)}.`,
@@ -396,6 +442,7 @@ router.post(
       await Message.create({
         ride: ride._id,
         booking: booking._id,
+        channel: 'private',
         sender: req.user._id,
         type: 'special_request_passenger_decision',
         text: 'Sovrapprezzo accettato dal passeggero. Prenotazione confermata.',
@@ -419,6 +466,7 @@ router.post(
     await Message.create({
       ride: ride._id,
       booking: booking._id,
+      channel: 'private',
       sender: req.user._id,
       type: 'special_request_passenger_decision',
       text: 'Sovrapprezzo rifiutato dal passeggero. Prenotazione annullata.',

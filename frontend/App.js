@@ -32,9 +32,9 @@ const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
 const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
-const REVIEW_REMINDER_WINDOW_HOURS = 72;
 const DRIVER_RECENT_REVIEWS_LIMIT = 5;
 const DEFAULT_LUGGAGE_SURCHARGE_EUR = 1.5;
+const CHAT_FILTER_OPTIONS = ['attivi', 'conclusi', 'confermati', 'da_confermare'];
 const LUGGAGE_POLICY_TEXT = 'Ogni passeggero ha diritto a portare uno zaino. Se vuoi aggiungere una valigia (max 55x40x20 cm) e previsto un piccolo sovrapprezzo.';
 const WEB_DATE_INPUT_STYLE = {
   width: '100%',
@@ -745,6 +745,34 @@ const normalizeBooking = booking => {
     }),
     shareLink: booking.ride?.shareLink || booking.shareLink || '',
     distanceValue: booking.ride?.distanceValue || 0,
+    needsReview: rideStatus === 'completed' && rawBookingStatus === 'confirmed' && !booking.reviewStatus,
+  };
+};
+
+const normalizeChatTarget = (target) => {
+  if (!target) {
+    return null;
+  }
+
+  const rideTime = target.rideTime || target.time || null;
+  const dateObj = new Date(rideTime);
+  const isValidDate = !Number.isNaN(dateObj.getTime());
+
+  return {
+    id: target.id || target.bookingId,
+    bookingId: target.bookingId || target.id,
+    rideId: target.rideId,
+    rideStatus: target.rideStatus || null,
+    bookingStatus: target.bookingStatus || target.status || 'pending',
+    specialRequestStatus: target.specialRequestStatus || 'none',
+    from: target.from || 'Partenza',
+    to: target.to || 'Destinazione',
+    driver: target.driver || { id: null, name: 'Autista' },
+    passenger: target.passenger || { id: null, name: 'Passeggero' },
+    roleForCurrentUser: target.roleForCurrentUser || 'passenger',
+    time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : formatTime(rideTime),
+    date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : formatDate(rideTime),
+    rawDate: isValidDate ? dateObj : new Date(0),
   };
 };
 
@@ -752,6 +780,10 @@ const getStatusProps = status => {
   const normalized = (status || '').toLowerCase();
   if (normalized === 'completed') {
     return { label: 'Terminato', style: [styles.badge, styles.badgeNeutral] };
+  }
+
+  if (normalized === 'in_progress') {
+    return { label: 'In corso', style: [styles.badge, styles.badgeSuccess] };
   }
 
   if (normalized === 'pending_special_request') {
@@ -1001,10 +1033,18 @@ export default function App() {
   const [formStatus, setFormStatus] = useState({ loading: false, error: '', success: '' });
   const [chatMessages, setChatMessages] = useState([]);
   const [chatTarget, setChatTarget] = useState(null);
+  const [chatTargets, setChatTargets] = useState([]);
+  const [chatFilter, setChatFilter] = useState(CHAT_FILTER_OPTIONS[0]);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [chatActionLoading, setChatActionLoading] = useState(false);
+  const [publicProfileState, setPublicProfileState] = useState({
+    visible: false,
+    loading: false,
+    error: '',
+    profile: null,
+  });
   const [profileSettings, setProfileSettings] = useState(DEFAULT_PROFILE_SETTINGS);
   const [profileHistory, setProfileHistory] = useState([]);
   const [activeRewardRedemptions, setActiveRewardRedemptions] = useState([]);
@@ -1047,7 +1087,7 @@ export default function App() {
   const [driverReviewsLoading, setDriverReviewsLoading] = useState(false);
   const [driverReviewsError, setDriverReviewsError] = useState('');
   const [pendingReviewTarget, setPendingReviewTarget] = useState(null);
-  const [reviewForm, setReviewForm] = useState({ rating: 0, comment: '' });
+  const [reviewForm, setReviewForm] = useState({ rating: 0 });
   const [reviewSubmissionStatus, setReviewSubmissionStatus] = useState({ loading: false, error: '', success: '' });
   const [missingReviewReminder, setMissingReviewReminder] = useState(null);
   // Stato per il toggle "Notificami"
@@ -1328,14 +1368,35 @@ export default function App() {
       }));
       setRides(normalizedRides);
       setBookings(normalizedBookings);
+      const mockChatTargets = normalizedBookings.map(item => normalizeChatTarget({
+        id: item.id,
+        bookingId: item.id,
+        rideId: item.rideId,
+        rideStatus: item.rideStatus || item.status,
+        bookingStatus: item.status,
+        from: item.from,
+        to: item.to,
+        roleForCurrentUser: 'passenger',
+        driver: {
+          id: item.driverId,
+          name: item.driver || 'Autista',
+        },
+        passenger: {
+          id: user._id || 'demo-user',
+          name: user.name || 'Passeggero',
+        },
+        rideTime: item.rawDate || item.time,
+      }));
+      setChatTargets(mockChatTargets);
       setRewards(getDefaultRewardsState());
       setChatMessages(mockChatMessages);
       setDriverVerification(null);
 
-      if (!chatTarget && (normalizedBookings[0]?.rideId || normalizedRides[0]?.id)) {
+      if (!chatTarget && mockChatTargets[0]?.rideId) {
         setChatTarget({
-          rideId: normalizedBookings[0]?.rideId || normalizedRides[0]?.id,
-          bookingId: normalizedBookings[0]?.id || null,
+          rideId: mockChatTargets[0].rideId,
+          bookingId: mockChatTargets[0].bookingId,
+          channel: 'private',
         });
       }
 
@@ -1343,16 +1404,18 @@ export default function App() {
       return;
     }
 
-    const [ridesResult, bookingsResult, profileResult, rewardsResult, myReviewsResult] = await Promise.allSettled([
+    const [ridesResult, bookingsResult, profileResult, rewardsResult, myReviewsResult, chatTargetsResult] = await Promise.allSettled([
       apiFetch('/rides'),
       apiFetch('/bookings/mine'),
       apiFetch('/auth/me'),
       apiFetch('/rewards'),
       reviewsClient.getMyReviews(),
+      apiFetch('/bookings/chat-targets'),
     ]);
 
     let normalizedRides = [];
     let normalizedBookings = [];
+    let normalizedChatTargets = [];
 
     if (ridesResult.status === 'fulfilled') {
       const ridesData = ridesResult.value?.rides ?? ridesResult.value ?? [];
@@ -1387,12 +1450,70 @@ export default function App() {
       setDataError(prev => prev || bookingsResult.reason?.message || 'Impossibile caricare le prenotazioni');
     }
 
+    if (chatTargetsResult.status === 'fulfilled') {
+      const source = Array.isArray(chatTargetsResult.value?.items) ? chatTargetsResult.value.items : [];
+      normalizedChatTargets = source.map(normalizeChatTarget).filter(Boolean);
+    } else {
+      normalizedChatTargets = normalizedBookings.map(item => normalizeChatTarget({
+        id: item.id,
+        bookingId: item.id,
+        rideId: item.rideId,
+        rideStatus: item.rideStatus || item.status,
+        bookingStatus: item.status,
+        from: item.from,
+        to: item.to,
+        roleForCurrentUser: 'passenger',
+        driver: { id: item.driverId, name: item.driver || 'Autista' },
+        passenger: { id: item.passengerId, name: user.name || 'Passeggero' },
+        rideTime: item.rawDate || item.time,
+      }));
+    }
+
+    const syntheticDriverTargets = normalizedRides
+      .filter((ride) => {
+        const driverId = ride.driverId && ride.driverId._id ? ride.driverId._id : ride.driverId;
+        return String(driverId) === String(user._id);
+      })
+      .map(ride => normalizeChatTarget({
+        id: `driver-ride-${ride.id}`,
+        bookingId: null,
+        rideId: ride.id,
+        rideStatus: ride.status,
+        bookingStatus: ride.status,
+        from: ride.from,
+        to: ride.to,
+        roleForCurrentUser: 'driver',
+        driver: { id: user._id, name: user.name || ride.driver || 'Autista' },
+        passenger: { id: null, name: 'Passeggeri corsa' },
+        rideTime: ride.rawDate || ride.time,
+      }))
+      .filter(Boolean);
+
+    const existingRideIds = new Set(normalizedChatTargets.map(item => String(item.rideId)));
+    syntheticDriverTargets.forEach((target) => {
+      if (!existingRideIds.has(String(target.rideId))) {
+        normalizedChatTargets.push(target);
+      }
+    });
+    setChatTargets(normalizedChatTargets);
+
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
       const userPayload = profileResult.value.user;
       const inferredProfileSettings = profileSettingsFromLegacyPreferences(userPayload.preferences);
+      const remoteProfileSettings = normalizeProfileSettings({
+        bio: userPayload.bio,
+        musicGenres: userPayload.musicGenres,
+        talkativeness: userPayload.talkativeness,
+        petsAllowed: userPayload.petsAllowed,
+        studyPathType: userPayload.studyPathType,
+        studyCourseName: userPayload.studyCourseName,
+      });
+      const serverProfileSettings = hasCustomProfileSettings(remoteProfileSettings)
+        ? remoteProfileSettings
+        : inferredProfileSettings;
       const activeProfileSettings = hasCustomProfileSettings(profileSettings)
         ? profileSettings
-        : inferredProfileSettings;
+        : serverProfileSettings;
       if (!hasCustomProfileSettings(profileSettings)) {
         setProfileSettings(activeProfileSettings);
       }
@@ -1407,12 +1528,9 @@ export default function App() {
       // 2. Quanti viaggi ho fatto come passeggero?
       const passengerTripsCount = normalizedBookings.length;
       
-      // 3. Calcolo CO2 (Solo se passeggero, perché hai evitato di prendere l'auto)
-      let co2Saved = 0;
-      normalizedBookings.forEach(b => {
-        const distM = b.distanceValue || 10000; // Valore di default se l'API non ha calcolato
-        co2Saved += (distM / 1000) * 0.12; // 0.12 kg di CO2 risparmiata al km
-      });
+      const completedTripsCount = normalizedBookings.filter(b => String(b.rideStatus || b.status) === 'completed').length
+        + normalizedRides.filter(r => String(r.status) === 'completed').length;
+      const co2Saved = Number(userPayload?.co2SavedKg || 0);
 
       setUser(prev => ({
         ...fallbackUser,
@@ -1422,8 +1540,8 @@ export default function App() {
         preferences: buildPreferenceChips(activeProfileSettings),
         stats: {
           ...(userPayload.stats || {}), // Tieni il livello e punti attuali
-          trips: driverTripsCount + passengerTripsCount, 
-          co2SavedKg: parseFloat(co2Saved.toFixed(1))
+          trips: completedTripsCount || (driverTripsCount + passengerTripsCount),
+          co2SavedKg: Number(co2Saved.toFixed(1)),
         }
       }));
       setDriverVerification(profileResult.value.driverVerification || null);
@@ -1437,13 +1555,18 @@ export default function App() {
 
     const firstBooking = normalizedBookings[0];
     const firstRide = normalizedRides[0];
+    const firstChatTarget = normalizedChatTargets[0];
 
-    if (!chatTarget && (firstBooking?.rideId || firstRide?.id)) {
-      setChatTarget({ rideId: firstBooking?.rideId || firstRide?.id, bookingId: firstBooking?.id || null });
+    if (!chatTarget && (firstChatTarget?.rideId || firstBooking?.rideId || firstRide?.id)) {
+      setChatTarget({
+        rideId: firstChatTarget?.rideId || firstBooking?.rideId || firstRide?.id,
+        bookingId: firstChatTarget?.bookingId || firstBooking?.id || null,
+        channel: firstChatTarget?.bookingId ? 'private' : 'group',
+      });
     }
 
     setDataLoading(false);
-  }, [apiFetch, chatTarget, profileSettings, reviewsClient, useMockData]);
+  }, [apiFetch, chatTarget, profileSettings, reviewsClient, useMockData, user._id, user.name]);
 
   useEffect(() => {
     if (authToken) {
@@ -1486,10 +1609,47 @@ export default function App() {
   }, [rewards?.balance, rewards?.status]);
 
   useEffect(() => {
-    if (!chatTarget && (bookings[0] || rides[0])) {
-      setChatTarget({ rideId: bookings[0]?.rideId || rides[0]?.id, bookingId: bookings[0]?.id || null });
+    if (chatTarget) {
+      return;
     }
-  }, [bookings, rides, chatTarget]);
+
+    if (chatTargets[0]) {
+      setChatTarget({
+        rideId: chatTargets[0].rideId,
+        bookingId: chatTargets[0].bookingId,
+        channel: chatTargets[0].bookingId ? 'private' : 'group',
+      });
+      return;
+    }
+
+    if (bookings[0] || rides[0]) {
+      setChatTarget({
+        rideId: bookings[0]?.rideId || rides[0]?.id,
+        bookingId: bookings[0]?.id || null,
+        channel: bookings[0]?.id ? 'private' : 'group',
+      });
+    }
+  }, [bookings, rides, chatTarget, chatTargets]);
+
+  useEffect(() => {
+    if (!chatTargets.length || !chatTarget) {
+      return;
+    }
+
+    const isGroupTarget = (chatTarget.channel || (chatTarget.bookingId ? 'private' : 'group')) === 'group';
+    const exists = chatTargets.some(item => (
+      String(item.rideId) === String(chatTarget.rideId)
+      && (isGroupTarget || String(item.bookingId || '') === String(chatTarget.bookingId || ''))
+    ));
+
+    if (!exists) {
+      setChatTarget({
+        rideId: chatTargets[0].rideId,
+        bookingId: chatTargets[0].bookingId,
+        channel: chatTargets[0].bookingId ? 'private' : 'group',
+      });
+    }
+  }, [chatTarget, chatTargets]);
 
   const fetchChatMessages = useCallback(async () => {
     if (!chatTarget?.rideId) {
@@ -1504,7 +1664,14 @@ export default function App() {
     setChatError('');
     setChatLoading(true);
     try {
-      const query = chatTarget.bookingId ? `?bookingId=${chatTarget.bookingId}` : '';
+      const params = new URLSearchParams();
+      if (chatTarget.bookingId) {
+        params.set('bookingId', chatTarget.bookingId);
+      }
+      if (chatTarget.channel) {
+        params.set('channel', chatTarget.channel);
+      }
+      const query = params.toString() ? `?${params.toString()}` : '';
       const payload = await apiFetch(`/rides/${chatTarget.rideId}/messages${query}`);
       setChatMessages(Array.isArray(payload) ? payload : []);
     } catch (error) {
@@ -1546,9 +1713,20 @@ export default function App() {
     }
     if (payload?.user) {
       const inferredProfileSettings = profileSettingsFromLegacyPreferences(payload.user.preferences);
+      const remoteProfileSettings = normalizeProfileSettings({
+        bio: payload.user.bio,
+        musicGenres: payload.user.musicGenres,
+        talkativeness: payload.user.talkativeness,
+        petsAllowed: payload.user.petsAllowed,
+        studyPathType: payload.user.studyPathType,
+        studyCourseName: payload.user.studyCourseName,
+      });
+      const serverProfileSettings = hasCustomProfileSettings(remoteProfileSettings)
+        ? remoteProfileSettings
+        : inferredProfileSettings;
       const activeProfileSettings = hasCustomProfileSettings(profileSettings)
         ? profileSettings
-        : inferredProfileSettings;
+        : serverProfileSettings;
       setProfileSettings(activeProfileSettings);
       setUser(prev => ({
         ...fallbackUser,
@@ -1669,9 +1847,28 @@ export default function App() {
         }),
       });
       setChatMessages(mockChatMessages);
+      setChatTargets(
+        mockRideRequests.map((request, index) => {
+          const fallbackRide = mockNextTrips[index % mockNextTrips.length] || mockNextTrips[0];
+          return normalizeChatTarget({
+            id: request.id || `mock-booking-${index + 1}`,
+            bookingId: request.id || `mock-booking-${index + 1}`,
+            rideId: request.rideId || fallbackRide?.id,
+            rideStatus: 'scheduled',
+            bookingStatus: 'confirmed',
+            from: request.from || fallbackRide?.from,
+            to: request.to || fallbackRide?.to,
+            roleForCurrentUser: 'passenger',
+            driver: { id: 'demo-driver', name: fallbackRide?.driver || 'Autista demo' },
+            passenger: { id: 'demo-user', name: mockUser.name || 'Utente demo' },
+            rideTime: fallbackRide?.time || new Date().toISOString(),
+          });
+        })
+      );
       setChatTarget({
         rideId: mockNextTrips[0]?.id || null,
         bookingId: mockRideRequests[0]?.id || null,
+        channel: 'private',
       });
       setReportForm(DEFAULT_REPORT_FORM);
       setReportFormStatus({ loading: false, error: '', success: '' });
@@ -1710,7 +1907,15 @@ export default function App() {
       tierProgress: deriveTierProgress({ totalAccumulatedPoints: 0 }),
     });
     setChatMessages([]);
+    setChatTargets([]);
     setChatTarget(null);
+    setChatFilter(CHAT_FILTER_OPTIONS[0]);
+    setPublicProfileState({
+      visible: false,
+      loading: false,
+      error: '',
+      profile: null,
+    });
     setProfileSettings(DEFAULT_PROFILE_SETTINGS);
     setProfileHistory([]);
     setActiveRewardRedemptions([]);
@@ -2158,7 +2363,7 @@ export default function App() {
     }
 
     setPendingReviewTarget(trip);
-    setReviewForm({ rating: 0, comment: '' });
+    setReviewForm({ rating: 0 });
     setReviewSubmissionStatus({ loading: false, error: '', success: '' });
   }, []);
 
@@ -2184,7 +2389,6 @@ export default function App() {
       const payload = await reviewsClient.submitReview({
         bookingId,
         rating: reviewForm.rating,
-        comment: reviewForm.comment,
       });
 
       const moderationLabel = deriveReviewModerationLabel(payload?.review?.status);
@@ -2547,48 +2751,61 @@ export default function App() {
   };
 
   // --- INIZIO BLOCCO LOGICA VIAGGI ---
-  
-  // 1. Uniamo i viaggi da Autista e da Passeggero
-    // A. I viaggi dove guido io
-    const myScheduledTrips = useMemo(() => {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    // A. I viaggi dove guido io
-    const myDriverTrips =  rides
+  const allMyTrips = useMemo(() => {
+    const myDriverTrips = rides
       .filter(r => {
-        // --- FIX GUIDATORE ---
-        // Gestiamo il caso in cui driverId sia un oggetto popolato O una stringa
         const rDriverId = r.driverId && r.driverId._id ? r.driverId._id : r.driverId;
-        
-        // Confrontiamo le stringhe
         return String(rDriverId) === String(user._id);
       })
       .map(r => ({ ...r, myRole: 'driver' }));
 
-    // B. I viaggi che ho prenotato
     const myPassengerTrips = bookings.map(b => ({
       ...b,
-      id: b.rideId, // Usiamo l'ID della ride originale per coerenza
-      myRole: 'passenger'
+      id: b.rideId || b.id,
+      myRole: 'passenger',
     }));
 
-    // C. Uniamo tutto
-    const allTrips = [...myDriverTrips, ...myPassengerTrips];
-
-    // D. Filtriamo (solo oggi o futuri) e ordiniamo
-    return allTrips
-      .filter(trip => {
-        if (!trip.rawDate) return false;
-        const status = String(trip.status || '').toLowerCase();
-        if (status === 'completed') {
-          return true;
-        }
-        return trip.rawDate >= todayStart;
-      })
-      .sort((a, b) => a.rawDate - b.rawDate); // Ordine cronologico (dal più vicino)
-
+    return [...myDriverTrips, ...myPassengerTrips]
+      .filter(trip => trip?.rawDate && !Number.isNaN(new Date(trip.rawDate).getTime()))
+      .sort((a, b) => new Date(a.rawDate).getTime() - new Date(b.rawDate).getTime());
   }, [rides, bookings, user._id]);
+
+  const todayTrips = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+
+    return allMyTrips.filter((trip) => {
+      const tripTime = new Date(trip.rawDate);
+      if (tripTime < todayStart || tripTime >= tomorrowStart) {
+        return false;
+      }
+      const status = String(trip.rideStatus || trip.status || '').toLowerCase();
+      return status === 'scheduled' || status === 'in_progress' || status === 'confirmed' || status === 'pending' || status === 'pending_special_request';
+    });
+  }, [allMyTrips]);
+
+  const pendingReviewTrips = useMemo(() => (
+    allMyTrips.filter((trip) => (
+      trip.myRole === 'passenger'
+      && String(trip.rideStatus || trip.status || '').toLowerCase() === 'completed'
+      && !trip.reviewStatus
+    ))
+  ), [allMyTrips]);
+
+  const historicalTrips = useMemo(() => (
+    allMyTrips.filter((trip) => {
+      const isCompleted = String(trip.rideStatus || trip.status || '').toLowerCase() === 'completed';
+      if (!isCompleted) {
+        return false;
+      }
+      if (trip.myRole === 'driver') {
+        return true;
+      }
+      return Boolean(trip.reviewStatus);
+    })
+  ), [allMyTrips]);
 
   // 2. Funzione per aprire i dettagli in modalità "Solo Lettura"
   const handleViewTripDetails = (trip) => {
@@ -2597,26 +2814,8 @@ export default function App() {
   };
 
   const missingReviewTrip = useMemo(() => {
-    const now = Date.now();
-    const windowMs = REVIEW_REMINDER_WINDOW_HOURS * 60 * 60 * 1000;
-
-    return myScheduledTrips.find(trip => {
-      if (trip.myRole !== 'passenger' || String(trip.status || '').toLowerCase() !== 'completed') {
-        return false;
-      }
-
-      if (!trip.rawDate || Number.isNaN(new Date(trip.rawDate).getTime())) {
-        return false;
-      }
-
-      const age = now - new Date(trip.rawDate).getTime();
-      if (age < 0 || age > windowMs) {
-        return false;
-      }
-
-      return !trip.reviewStatus;
-    }) || null;
-  }, [myScheduledTrips]);
+    return pendingReviewTrips[0] || null;
+  }, [pendingReviewTrips]);
 
   useEffect(() => {
     if (!missingReviewTrip) {
@@ -2626,7 +2825,7 @@ export default function App() {
 
     setMissingReviewReminder({
       tripId: missingReviewTrip.bookingId || missingReviewTrip.id,
-      message: `Hai ${REVIEW_REMINDER_WINDOW_HOURS}h per lasciare una recensione a ${missingReviewTrip.driver || 'questo autista'}.`,
+      message: `Per chiudere la corsa devi lasciare una recensione a ${missingReviewTrip.driver || 'questo autista'}.`,
     });
   }, [missingReviewTrip]);
 
@@ -2837,8 +3036,11 @@ export default function App() {
 
     setChatError('');
     try {
-      const body = { text: chatInput.trim() };
-      if (chatTarget.bookingId) {
+      const body = {
+        text: chatInput.trim(),
+        channel: chatTarget.channel || (chatTarget.bookingId ? 'private' : 'group'),
+      };
+      if (body.channel === 'private' && chatTarget.bookingId) {
         body.bookingId = chatTarget.bookingId;
       }
 
@@ -2920,6 +3122,143 @@ export default function App() {
     }
   };
 
+  const handleOpenPublicProfile = useCallback(async (userId) => {
+    if (!userId) {
+      return;
+    }
+
+    if (useMockData) {
+      setPublicProfileState({
+        visible: true,
+        loading: false,
+        error: '',
+        profile: {
+          id: userId,
+          name: 'Profilo demo',
+          role: 'driver',
+          profile: {
+            bio: profileSettings.bio || 'Nessuna bio disponibile.',
+            musicGenres: profileSettings.musicGenres || [],
+            talkativeness: profileSettings.talkativeness || '',
+            petsAllowed: Boolean(profileSettings.petsAllowed),
+            studyPathType: profileSettings.studyPathType || '',
+            studyCourseName: profileSettings.studyCourseName || '',
+          },
+          stats: {
+            rating: null,
+            ratingCount: 0,
+            trustScore: 0,
+            co2SavedKg: 0,
+          },
+        },
+      });
+      return;
+    }
+
+    setPublicProfileState({
+      visible: true,
+      loading: true,
+      error: '',
+      profile: null,
+    });
+
+    try {
+      const payload = await apiFetch(`/auth/users/${userId}/public-profile`);
+      setPublicProfileState({
+        visible: true,
+        loading: false,
+        error: '',
+        profile: payload?.profile || null,
+      });
+    } catch (error) {
+      setPublicProfileState({
+        visible: true,
+        loading: false,
+        error: error.message || 'Impossibile caricare il profilo.',
+        profile: null,
+      });
+    }
+  }, [apiFetch, profileSettings, useMockData]);
+
+  const handleClosePublicProfile = useCallback(() => {
+    setPublicProfileState({
+      visible: false,
+      loading: false,
+      error: '',
+      profile: null,
+    });
+  }, []);
+
+  const handleStartRide = useCallback(async (rideId) => {
+    if (!rideId) {
+      return;
+    }
+
+    const confirmed = await (async () => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm('Confermi l\'avvio corsa? Verrà inviato un messaggio automatico in chat gruppo.');
+      }
+      return new Promise(resolve => {
+        Alert.alert(
+          'Inizia corsa',
+          'Confermi? Verrà inviato un messaggio automatico in chat gruppo.',
+          [
+            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Conferma', onPress: () => resolve(true) },
+          ]
+        );
+      });
+    })();
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      await apiFetch(`/rides/${rideId}/start`, { method: 'POST' });
+      setActionMessage('Corsa avviata.');
+      await Promise.all([loadData(), fetchChatMessages()]);
+    } catch (error) {
+      setActionMessage(error.message || 'Impossibile avviare la corsa.');
+    }
+  }, [apiFetch, fetchChatMessages, loadData]);
+
+  const handleCompleteRide = useCallback(async (rideId) => {
+    if (!rideId) {
+      return;
+    }
+
+    const confirmed = await (async () => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm('Confermi fine corsa? Verrà inviato un messaggio automatico in chat gruppo.');
+      }
+      return new Promise(resolve => {
+        Alert.alert(
+          'Fine corsa',
+          'Confermi? Verrà inviato un messaggio automatico in chat gruppo.',
+          [
+            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Conferma', onPress: () => resolve(true) },
+          ]
+        );
+      });
+    })();
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const payload = await apiFetch(`/rides/${rideId}/complete`, { method: 'POST' });
+      const awardedPoints = Number(payload?.rewards?.awardedPoints || 0);
+      const co2SavedKg = Number(payload?.rewards?.co2SavedKg || 0);
+      setActionMessage(`Corsa terminata. +${awardedPoints} pt · CO₂ aggiornata (${co2SavedKg.toFixed(2)} kg).`);
+      await Promise.all([loadData(), fetchChatMessages(), syncRewards()]);
+    } catch (error) {
+      setActionMessage(error.message || 'Impossibile terminare la corsa.');
+    }
+  }, [apiFetch, fetchChatMessages, loadData, syncRewards]);
+
   const handleSaveProfileSettings = useCallback(async nextSettings => {
     const normalized = normalizeProfileSettings(nextSettings);
     const historyEntry = {
@@ -2942,9 +3281,30 @@ export default function App() {
       preferences: buildPreferenceChips(normalized),
     }));
 
+    if (!useMockData) {
+      try {
+        const payload = await apiFetch('/auth/me/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            bio: normalized.bio,
+            musicGenres: normalized.musicGenres,
+            talkativeness: normalized.talkativeness,
+            petsAllowed: normalized.petsAllowed,
+            studyPathType: normalized.studyPathType,
+            studyCourseName: normalized.studyCourseName,
+          }),
+        });
+        if (payload?.user) {
+          setUser(prev => ({ ...prev, ...payload.user }));
+        }
+      } catch (error) {
+        setActionMessage(error.message || 'Profilo locale aggiornato, sync server non riuscita.');
+      }
+    }
+
     await storage.setItem(PROFILE_SETTINGS_KEY, JSON.stringify(normalized));
     await storage.setItem(PROFILE_HISTORY_KEY, JSON.stringify(nextHistory));
-  }, [profileHistory]);
+  }, [apiFetch, profileHistory, useMockData]);
 
   const handleRedeemReward = useCallback(async reward => {
     const pointsRequired = getRewardPoints(reward);
@@ -3150,6 +3510,44 @@ export default function App() {
     [bookings, chatTarget]
   );
 
+  const activeChatTargetMeta = useMemo(
+    () => chatTargets.find(item => (
+      String(item.rideId) === String(chatTarget?.rideId)
+      && String(item.bookingId || '') === String(chatTarget?.bookingId || '')
+    )) || null,
+    [chatTargets, chatTarget]
+  );
+
+  const chatBookingsForUi = useMemo(() => {
+    const merged = [...bookings];
+    const knownIds = new Set(merged.map(item => String(item.id || item.bookingId)));
+
+    chatTargets.forEach((target) => {
+      if (!target?.bookingId) {
+        return;
+      }
+      const id = String(target.bookingId);
+      if (knownIds.has(id)) {
+        return;
+      }
+      merged.push({
+        id,
+        bookingId: id,
+        rideId: target.rideId,
+        from: target.from,
+        to: target.to,
+        status: target.bookingStatus,
+        driverId: target.driver?.id,
+        passengerId: target.passenger?.id,
+        driver: target.driver?.name || 'Autista',
+        specialRequestStatus: target.specialRequestStatus || 'none',
+      });
+      knownIds.add(id);
+    });
+
+    return merged;
+  }, [bookings, chatTargets]);
+
   const profileUser = useMemo(() => ({
     ...user,
     bio: profileSettings.bio,
@@ -3260,6 +3658,7 @@ export default function App() {
             onSelectRide={handleSelectRide}
             onOpenRouteInMaps={handleOpenRouteInGoogleMaps}
             onShowLuggageInfo={showLuggagePolicyInfo}
+            onOpenDriverProfile={handleOpenPublicProfile}
             limitedAccess={limitedAccess}
           />
         );
@@ -3284,23 +3683,40 @@ export default function App() {
             inputValue={chatInput}
             onChangeInput={setChatInput}
             routeLabel={
-              activeChatRide
-                ? `${activeChatRide.from} → ${activeChatRide.to}`
-                : activeChatBooking
-                  ? `${activeChatBooking.from} → ${activeChatBooking.to}`
-                  : 'Chat corsa'
+              activeChatTargetMeta
+                ? `${activeChatTargetMeta.from} → ${activeChatTargetMeta.to}`
+                : activeChatRide
+                  ? `${activeChatRide.from} → ${activeChatRide.to}`
+                  : activeChatBooking
+                    ? `${activeChatBooking.from} → ${activeChatBooking.to}`
+                    : 'Chat corsa'
+            }
+            driverLabel={
+              activeChatTargetMeta?.driver?.name
+                || activeChatBooking?.driver
+                || activeChatRide?.driver
+                || 'Autista'
             }
             bookingStatus={
-              activeChatBooking
-                ? getStatusProps(activeChatBooking.status)
-                : activeChatRide?.status
-                  ? getStatusProps(activeChatRide.status)
-                  : null
+              chatTarget?.channel === 'group'
+                ? getStatusProps(activeChatTargetMeta?.rideStatus || activeChatRide?.status)
+                : activeChatTargetMeta
+                  ? getStatusProps(activeChatTargetMeta.bookingStatus)
+                  : activeChatBooking
+                    ? getStatusProps(activeChatBooking.status)
+                    : activeChatRide?.status
+                      ? getStatusProps(activeChatRide.status)
+                      : null
             }
-            availableBookings={bookings}
+            availableBookings={chatBookingsForUi}
+            chatTargets={chatTargets}
             onChangeTarget={setChatTarget}
-            activeBookingId={chatTarget?.bookingId}
-            activeRideId={chatTarget?.rideId}
+            activeTarget={chatTarget}
+            chatFilter={chatFilter}
+            onChangeChatFilter={setChatFilter}
+            onOpenDriverProfile={handleOpenPublicProfile}
+            onStartRide={handleStartRide}
+            onCompleteRide={handleCompleteRide}
             onDriverSpecialRequestDecision={handleDriverSpecialRequestDecision}
             onPassengerSpecialRequestResponse={handlePassengerSpecialRequestResponse}
             actionLoading={chatActionLoading}
@@ -3345,10 +3761,14 @@ export default function App() {
           <HomeScreen
             user={user}
             weeklySummary={weeklySummary}
-            nextTrips={myScheduledTrips}
-            rideRequests={bookings}
+            todayTrips={todayTrips}
+            historicalTrips={historicalTrips}
+            pendingReviewTrips={pendingReviewTrips}
             onProposeRide={handleProposeRide}
             onSelectRide={handleViewTripDetails}
+            onStartRide={handleStartRide}
+            onCompleteRide={handleCompleteRide}
+            onOpenDriverProfile={handleOpenPublicProfile}
             onNavigateToSearch={() => setActiveTab('search')}
             dataLoading={dataLoading}
             dataError={dataError}
@@ -3549,6 +3969,66 @@ export default function App() {
       </Modal>
 
       {renderScreen()}
+
+      <Modal
+        visible={publicProfileState.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleClosePublicProfile}
+      >
+        <View style={styles.profileModalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.sectionTitle}>Profilo autista</Text>
+              <TouchableOpacity style={styles.modalCloseButton} onPress={handleClosePublicProfile}>
+                <Text style={styles.modalCloseText}>Chiudi</Text>
+              </TouchableOpacity>
+            </View>
+
+            {publicProfileState.loading ? (
+              <ActivityIndicator color="#0a8f4b" />
+            ) : null}
+            {publicProfileState.error ? (
+              <Text style={styles.errorText}>{publicProfileState.error}</Text>
+            ) : null}
+            {!publicProfileState.loading && !publicProfileState.error && publicProfileState.profile ? (
+              <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+                <Text style={[styles.sectionTitle, { marginBottom: 4 }]}>{publicProfileState.profile.name}</Text>
+                <Text style={styles.subtleText}>
+                  {publicProfileState.profile.role === 'driver' ? 'Driver' : 'Utente'}
+                </Text>
+                <View style={styles.profileStats}>
+                  <Stat label="Rating" value={publicProfileState.profile.stats?.rating ? Number(publicProfileState.profile.stats.rating).toFixed(1) : '-'} />
+                  <Stat label="Recensioni" value={publicProfileState.profile.stats?.ratingCount || 0} />
+                  <Stat label="CO₂" value={`${Number(publicProfileState.profile.stats?.co2SavedKg || 0).toFixed(1)} kg`} />
+                </View>
+                <View style={[styles.card, { marginTop: 12 }]}>
+                  <Text style={styles.sectionTitle}>Biografia</Text>
+                  <Text style={styles.subtleText}>{publicProfileState.profile.profile?.bio || 'Nessuna biografia inserita.'}</Text>
+                </View>
+                <View style={styles.card}>
+                  <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
+                  <Text style={styles.subtleText}>
+                    Musica: {(publicProfileState.profile.profile?.musicGenres || []).join(', ') || 'Non indicata'}
+                  </Text>
+                  <Text style={styles.subtleText}>Stile: {publicProfileState.profile.profile?.talkativeness || 'Non indicato'}</Text>
+                  <Text style={styles.subtleText}>
+                    Animali: {publicProfileState.profile.profile?.petsAllowed ? 'Ammessi' : 'Non ammessi'}
+                  </Text>
+                </View>
+                <View style={styles.card}>
+                  <Text style={styles.sectionTitle}>Percorso di studi</Text>
+                  <Text style={styles.subtleText}>
+                    {[getCourseTypeLabel(publicProfileState.profile.profile?.studyPathType), publicProfileState.profile.profile?.studyCourseName]
+                      .filter(Boolean)
+                      .join(' ') || 'Non indicato'}
+                  </Text>
+                </View>
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
 
       <View style={styles.tabBar}>
         {tabs.map(tab => {
@@ -3935,10 +4415,14 @@ export default function App() {
 function HomeScreen({
   user,
   weeklySummary,
-  nextTrips,
-  rideRequests,
+  todayTrips,
+  historicalTrips,
+  pendingReviewTrips,
   onProposeRide,
   onSelectRide,
+  onStartRide,
+  onCompleteRide,
+  onOpenDriverProfile,
   onNavigateToSearch,
   dataLoading,
   dataError,
@@ -3954,8 +4438,6 @@ function HomeScreen({
   reviewSubmissionStatus,
   moderationLabelResolver,
 }) {
-  const now = new Date();
-  
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
 
@@ -3985,7 +4467,7 @@ function HomeScreen({
           <TouchableOpacity
             style={[styles.ctaButton, styles.smallButton]}
             onPress={() => {
-              const trip = nextTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
+              const trip = pendingReviewTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
               if (trip) {
                 onOpenReviewCard(trip);
               }
@@ -4003,7 +4485,7 @@ function HomeScreen({
           <TouchableOpacity
             style={[styles.ctaButton, { marginTop: 12 }]}
             onPress={() => {
-              const trip = nextTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
+              const trip = pendingReviewTrips.find(item => (item.bookingId || item.id) === missingReviewReminder.tripId);
               if (trip) {
                 onOpenReviewCard(trip);
               }
@@ -4025,14 +4507,6 @@ function HomeScreen({
               </TouchableOpacity>
             ))}
           </View>
-          <TextInput
-            style={[styles.inputField, { minHeight: 80, textAlignVertical: 'top' }]}
-            multiline
-            value={reviewForm.comment}
-            onChangeText={value => onChangeReviewForm('comment', value)}
-            placeholder="Commento opzionale"
-            placeholderTextColor="#64748b"
-          />
           {reviewSubmissionStatus.error ? <Text style={styles.errorText}>{reviewSubmissionStatus.error}</Text> : null}
           {reviewSubmissionStatus.success ? <Text style={styles.successText}>{reviewSubmissionStatus.success}</Text> : null}
           {pendingReviewTarget.reviewStatus ? (
@@ -4066,69 +4540,110 @@ function HomeScreen({
       {/* --- I TUOI VIAGGI IN PROGRAMMA --- */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>I tuoi Viaggi in programma</Text>
+          <Text style={styles.sectionTitle}>I tuoi viaggi di oggi</Text>
         </View>
 
-        {(!nextTrips || nextTrips.length === 0) && (
+        {(!todayTrips || todayTrips.length === 0) && (
           <View style={{ padding: 10 }}>
-            <Text style={styles.subtleText}>Non hai viaggi in programma oggi o nei prossimi giorni.</Text>
+            <Text style={styles.subtleText}>Nessuna corsa prevista per oggi.</Text>
           </View>
         )}
 
-        {nextTrips && nextTrips.map((trip, index) => {
-          // Sicurezza: se manca rawDate, usiamo una data passata
-          const tripDate = trip.rawDate || new Date(0);
-          const isPast = tripDate < now;
+        {todayTrips && todayTrips.map((trip, index) => {
           const isDriver = trip.myRole === 'driver';
-
-          // Chiave unica sicura (usa index come fallback)
+          const rideStatus = String(trip.rideStatus || trip.status || '').toLowerCase();
+          const statusProps = getStatusProps(rideStatus);
           const uniqueKey = `${trip.myRole}-${trip.id || index}`;
+          const canStartRide = isDriver && rideStatus === 'scheduled';
+          const canCompleteRide = isDriver && rideStatus === 'in_progress';
 
-          // App.js -> Dentro HomeScreen -> nextTrips.map(...)
+	return (
+	  <TouchableOpacity
+	    key={uniqueKey}
+	    style={styles.tripCard}
+	    onPress={() => onSelectRide(trip)}
+	  >
+	    <View style={styles.tripTime}>
+	      <Text style={styles.tripTimeText}>{trip.time}</Text>
+	      <Text style={{ fontSize: 12, color: '#64748b' }}>{trip.date}</Text>
+	    </View>
 
-return (
-  <TouchableOpacity
-    key={uniqueKey}
-    style={[styles.tripCard, isPast && { opacity: 0.6 }]}
-    onPress={() => onSelectRide(trip)}
-  >
-    {/* ORARIO (Invariato) */}
-    <View style={styles.tripTime}>
-      <Text style={styles.tripTimeText}>{trip.time}</Text>
-      <Text style={{ fontSize: 12, color: '#64748b' }}>{trip.date}</Text>
-    </View>
+	    <View style={styles.tripDetails}>
+	      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+	        <View style={{ backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe', paddingHorizontal: 6, borderRadius: 4 }}>
+	           <Text style={{ fontSize: 10, fontWeight: 'bold', color: isDriver ? '#166534' : '#0369a1' }}>
+	             {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
+	           </Text>
+	        </View>
+          <Text style={statusProps.style}>{statusProps.label}</Text>
+	      </View>
 
-    {/* DETTAGLI CENTRALI */}
-    <View style={styles.tripDetails}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-        {/* Badge Ruolo (Invariato) */}
-        <View style={{ backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe', paddingHorizontal: 6, borderRadius: 4 }}>
-           <Text style={{ fontSize: 10, fontWeight: 'bold', color: isDriver ? '#166534' : '#0369a1' }}>
-             {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
-           </Text>
-        </View>
-      </View>
+	      <Text style={styles.tripRoute}>{trip.from}</Text>
+	      <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
+	      <Text style={styles.tripRoute}>{trip.to}</Text>
+	      
+	      {!isDriver && (
+          <TouchableOpacity onPress={() => onOpenDriverProfile?.(trip.driverId)} style={{ marginTop: 4 }}>
+            <Text style={{ fontSize: 12, color: '#64748b' }}>
+              Con: <Text style={{ fontWeight: '600', color: '#0a8f4b' }}>{trip.driver || 'Autista'}</Text>
+            </Text>
+          </TouchableOpacity>
+	      )}
+	    </View>
 
-      <Text style={styles.tripRoute}>{trip.from}</Text>
-      <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
-      <Text style={styles.tripRoute}>{trip.to}</Text>
-      
-      {/* --- AGGIUNGI QUESTO PEZZO PER VEDERE IL NOME --- */}
-      {!isDriver && (
-        <Text style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
-          Con: <Text style={{ fontWeight: '600', color: '#334155' }}>{trip.driver}</Text>
-        </Text>
-      )}
-      {/* ----------------------------------------------- */}
-    </View>
-
-    {/* PREZZO (Invariato) */}
-    <View style={styles.tripMeta}>
-      <Text style={styles.price}>{trip.price}</Text>
-    </View>
-  </TouchableOpacity>
+	    <View style={styles.tripMeta}>
+	      <Text style={styles.price}>{trip.price}</Text>
+        {canStartRide ? (
+          <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onStartRide?.(trip.id)}>
+            <Text style={styles.ctaText}>Inizia corsa</Text>
+          </TouchableOpacity>
+        ) : null}
+        {canCompleteRide ? (
+          <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onCompleteRide?.(trip.id)}>
+            <Text style={styles.ctaText}>Fine corsa</Text>
+          </TouchableOpacity>
+        ) : null}
+	    </View>
+	  </TouchableOpacity>
 );
         })}
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.sectionTitle}>Storico viaggi</Text>
+        </View>
+        {(!historicalTrips || historicalTrips.length === 0) ? (
+          <Text style={styles.subtleText}>Nessuna corsa storicizzata al momento.</Text>
+        ) : (
+          historicalTrips.map((trip, index) => {
+            const uniqueKey = `history-${trip.myRole}-${trip.id || index}`;
+            return (
+              <TouchableOpacity key={uniqueKey} style={styles.tripCard} onPress={() => onSelectRide(trip)}>
+                <View style={styles.tripTime}>
+                  <Text style={styles.tripTimeText}>{trip.time}</Text>
+                  <Text style={{ fontSize: 12, color: '#64748b' }}>{trip.date}</Text>
+                </View>
+                <View style={styles.tripDetails}>
+                  <Text style={styles.tripRoute}>{trip.from}</Text>
+                  <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
+                  <Text style={styles.tripRoute}>{trip.to}</Text>
+                  {trip.myRole !== 'driver' ? (
+                    <TouchableOpacity onPress={() => onOpenDriverProfile?.(trip.driverId)} style={{ marginTop: 4 }}>
+                      <Text style={{ fontSize: 12, color: '#64748b' }}>
+                        Driver: <Text style={{ fontWeight: '600', color: '#0a8f4b' }}>{trip.driver || 'Autista'}</Text>
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <View style={styles.tripMeta}>
+                  <Text style={styles.price}>{trip.price}</Text>
+                  <Text style={[styles.badge, styles.badgeNeutral]}>Conclusa</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })
+        )}
       </View>
     </ScrollView>
   );
@@ -4148,6 +4663,7 @@ function SearchScreen({
   searchHasRun,
   formStatus,
   onSelectRide,
+  onOpenDriverProfile,
   limitedAccess,
 }) {
   const [notifyEnabled, setNotifyEnabled] = useState(false);
@@ -4466,7 +4982,9 @@ function SearchScreen({
               <View style={styles.tripDetails}>
                 <Text style={styles.tripRoute}>{trip.from}</Text>
                 <Text style={styles.subtleText}>→ {trip.to}</Text>
-                <Text style={styles.subtleText}>{trip.driver || 'Autista'}</Text>
+                <TouchableOpacity onPress={() => onOpenDriverProfile?.(trip.driverId?._id || trip.driverId)}>
+                  <Text style={[styles.subtleText, { color: '#0a8f4b', fontWeight: '700' }]}>{trip.driver || 'Autista'}</Text>
+                </TouchableOpacity>
                 <Text style={styles.subtleText}>Posti disponibili: {trip.seatsLeft ?? 0}</Text>
                 <Text style={styles.subtleText}>Valigie disponibili: {trip.luggageLeft ?? 0}</Text>
               </View>
@@ -4794,11 +5312,17 @@ function ChatScreen({
   inputValue,
   onChangeInput,
   routeLabel,
+  driverLabel,
   bookingStatus,
   availableBookings = [],
+  chatTargets = [],
   onChangeTarget,
-  activeBookingId,
-  activeRideId,
+  activeTarget,
+  chatFilter,
+  onChangeChatFilter,
+  onOpenDriverProfile,
+  onStartRide,
+  onCompleteRide,
   onDriverSpecialRequestDecision,
   onPassengerSpecialRequestResponse,
   actionLoading,
@@ -4807,6 +5331,7 @@ function ChatScreen({
   const [driverReasons, setDriverReasons] = useState({});
   const [driverSurcharges, setDriverSurcharges] = useState({});
   const currentUserId = resolveEntityId(user?._id || user?.id);
+  const isDesktopWeb = Platform.OS === 'web';
 
   const getBookingIdFromMessage = useCallback((msg) => {
     if (!msg) {
@@ -4818,6 +5343,128 @@ function ChatScreen({
     return msg.booking || msg.metadata?.bookingId || null;
   }, []);
 
+  const conversations = useMemo(() => {
+    const groupedByRide = chatTargets.reduce((acc, target) => {
+      if (!target?.rideId) {
+        return acc;
+      }
+      const key = String(target.rideId);
+      if (!acc[key]) {
+        acc[key] = {
+          rideId: target.rideId,
+          from: target.from,
+          to: target.to,
+          rideStatus: target.rideStatus,
+          rawDate: target.rawDate,
+          driver: target.driver,
+          roleForCurrentUser: target.roleForCurrentUser,
+          privateTargets: [],
+        };
+      }
+      acc[key].privateTargets.push(target);
+      if (!acc[key].rawDate || (target.rawDate && new Date(target.rawDate).getTime() > new Date(acc[key].rawDate).getTime())) {
+        acc[key].rawDate = target.rawDate;
+      }
+      return acc;
+    }, {});
+
+    const matchesRideFilter = (rideStatus) => {
+      const normalizedRideStatus = String(rideStatus || '').toLowerCase();
+      if (chatFilter === 'attivi') {
+        return normalizedRideStatus === 'scheduled' || normalizedRideStatus === 'in_progress';
+      }
+      if (chatFilter === 'conclusi') {
+        return normalizedRideStatus === 'completed';
+      }
+      return true;
+    };
+
+    const matchesPrivateFilter = (privateTarget) => {
+      const normalizedBookingStatus = String(privateTarget?.bookingStatus || '').toLowerCase();
+      if (chatFilter === 'confermati') {
+        return normalizedBookingStatus === 'confirmed';
+      }
+      if (chatFilter === 'da_confermare') {
+        return normalizedBookingStatus === 'pending' || normalizedBookingStatus === 'pending_special_request';
+      }
+      return matchesRideFilter(privateTarget?.rideStatus);
+    };
+
+    return Object.values(groupedByRide)
+      .sort((a, b) => new Date(b.rawDate || 0).getTime() - new Date(a.rawDate || 0).getTime())
+      .flatMap((group) => {
+        const privateItems = group.privateTargets
+          .sort((a, b) => new Date(b.rawDate || 0).getTime() - new Date(a.rawDate || 0).getTime())
+          .filter(matchesPrivateFilter)
+          .map(item => {
+            const isDriver = item.roleForCurrentUser === 'driver';
+            const peerName = isDriver ? item.passenger?.name : item.driver?.name;
+            return {
+              id: `private-${item.rideId}-${item.bookingId}`,
+              kind: 'private',
+              channel: 'private',
+              rideId: item.rideId,
+              bookingId: item.bookingId,
+              from: item.from,
+              to: item.to,
+              rideStatus: item.rideStatus,
+              bookingStatus: item.bookingStatus,
+              roleForCurrentUser: item.roleForCurrentUser,
+              title: `${item.from} → ${item.to}`,
+              subtitle: `Privata · ${peerName || 'Utente'}`,
+              rawDate: item.rawDate,
+              driverId: item.driver?.id,
+            };
+          });
+
+        const includeGroup = chatFilter === 'attivi' || chatFilter === 'conclusi'
+          ? matchesRideFilter(group.rideStatus)
+          : privateItems.length > 0;
+
+        const groupItem = includeGroup
+          ? [{
+              id: `group-${group.rideId}`,
+              kind: 'group',
+              channel: 'group',
+              rideId: group.rideId,
+              bookingId: null,
+              from: group.from,
+              to: group.to,
+              rideStatus: group.rideStatus,
+              bookingStatus: null,
+              roleForCurrentUser: group.roleForCurrentUser,
+              title: `${group.from} → ${group.to}`,
+              subtitle: 'Chat gruppo (solo autista)',
+              rawDate: group.rawDate,
+              driverId: group.driver?.id,
+            }]
+          : [];
+
+        return [...groupItem, ...privateItems];
+      });
+  }, [chatFilter, chatTargets]);
+
+  const activeConversation = useMemo(() => (
+    conversations.find(item => (
+      String(item.rideId) === String(activeTarget?.rideId)
+      && String(item.bookingId || '') === String(activeTarget?.bookingId || '')
+      && String(item.channel) === String(activeTarget?.channel || (activeTarget?.bookingId ? 'private' : 'group'))
+    )) || null
+  ), [conversations, activeTarget]);
+
+  const canWriteInCurrentChannel = useMemo(() => {
+    if (!activeTarget) {
+      return false;
+    }
+
+    const channel = activeTarget.channel || (activeTarget.bookingId ? 'private' : 'group');
+    if (channel === 'private') {
+      return true;
+    }
+
+    return activeConversation?.roleForCurrentUser === 'driver';
+  }, [activeConversation, activeTarget]);
+
   const getMessageTypeLabel = (type) => {
     if (type === 'special_request_notification') return 'Richiesta speciale';
     if (type === 'special_request_driver_decision') return 'Decisione driver';
@@ -4827,39 +5474,92 @@ function ChatScreen({
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>{routeLabel}</Text>
-          {bookingStatus ? <Text style={bookingStatus.style}>{bookingStatus.label}</Text> : null}
-        </View>
-
-        {availableBookings?.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-            {availableBookings.map(booking => {
-              const isActive = booking.id === activeBookingId || booking.rideId === activeRideId;
-              const statusProps = getStatusProps(booking.status);
+    <View style={styles.container}>
+      <View style={[styles.chatShell, !isDesktopWeb && styles.chatShellMobile]}>
+        <View style={[styles.chatSidebar, !isDesktopWeb && styles.chatSidebarMobile]}>
+          <View style={styles.chatFilterRow}>
+            {CHAT_FILTER_OPTIONS.map(option => {
+              const isActive = chatFilter === option;
+              const label = option === 'attivi'
+                ? 'Attivi'
+                : option === 'conclusi'
+                  ? 'Conclusi'
+                  : option === 'confermati'
+                    ? 'Confermati'
+                    : 'Da confermare';
               return (
                 <TouchableOpacity
-                  key={booking.id}
-                  style={[styles.bookingPill, isActive ? styles.bookingPillActive : null]}
-                  onPress={() => onChangeTarget({ rideId: booking.rideId, bookingId: booking.id })}
+                  key={option}
+                  style={[styles.chatFilterChip, isActive && styles.chatFilterChipActive]}
+                  onPress={() => onChangeChatFilter?.(option)}
                 >
-                  <Text style={styles.pillTitle}>{`${booking.from} → ${booking.to}`}</Text>
-                  <Text style={styles.subtleText}>{booking.date} · {booking.time}</Text>
+                  <Text style={[styles.chatFilterChipText, isActive && styles.chatFilterChipTextActive]}>{label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <ScrollView>
+            {conversations.length === 0 ? (
+              <Text style={styles.subtleText}>Nessuna chat disponibile per il filtro selezionato.</Text>
+            ) : null}
+            {conversations.map((item) => {
+              const isActive = String(item.rideId) === String(activeTarget?.rideId)
+                && String(item.bookingId || '') === String(activeTarget?.bookingId || '')
+                && String(item.channel) === String(activeTarget?.channel || (activeTarget?.bookingId ? 'private' : 'group'));
+              const statusProps = getStatusProps(item.bookingStatus || item.rideStatus);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.chatConversationItem, isActive && styles.chatConversationItemActive]}
+                  onPress={() => onChangeTarget?.({
+                    rideId: item.rideId,
+                    bookingId: item.bookingId,
+                    channel: item.channel,
+                  })}
+                >
+                  <Text style={styles.pillTitle}>{item.title}</Text>
+                  <Text style={styles.subtleText}>{item.subtitle}</Text>
                   <Text style={statusProps.style}>{statusProps.label}</Text>
                 </TouchableOpacity>
               );
             })}
           </ScrollView>
-        ) : null}
+        </View>
 
-        {loading ? <ActivityIndicator color="#0a8f4b" style={{ marginVertical: 8 }} /> : null}
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
-        {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
+        <View style={[styles.card, styles.chatMainPanel]}>
+          <View style={styles.cardHeader}>
+            <View>
+              <Text style={styles.sectionTitle}>{routeLabel}</Text>
+              <TouchableOpacity onPress={() => onOpenDriverProfile?.(activeConversation?.driverId)} disabled={!activeConversation?.driverId}>
+                <Text style={[styles.subtleText, { color: '#0a8f4b', fontWeight: '700' }]}>{driverLabel}</Text>
+              </TouchableOpacity>
+            </View>
+            {bookingStatus ? <Text style={bookingStatus.style}>{bookingStatus.label}</Text> : null}
+          </View>
 
-        {messages.map((msg, index) => {
-          const author = msg.sender?.name || msg.author || msg.sender?.email || 'Utente';
+          {activeConversation?.kind === 'group' && activeConversation?.roleForCurrentUser === 'driver' ? (
+            <View style={styles.inlineInputs}>
+              {String(activeConversation.rideStatus || '').toLowerCase() === 'scheduled' ? (
+                <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onStartRide?.(activeConversation.rideId)}>
+                  <Text style={styles.ctaText}>Inizia corsa</Text>
+                </TouchableOpacity>
+              ) : null}
+              {String(activeConversation.rideStatus || '').toLowerCase() === 'in_progress' ? (
+                <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onCompleteRide?.(activeConversation.rideId)}>
+                  <Text style={styles.ctaText}>Fine corsa</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+
+          {loading ? <ActivityIndicator color="#0a8f4b" style={{ marginVertical: 8 }} /> : null}
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
+
+          <ScrollView style={styles.chatMessagesList}>
+            {messages.map((msg, index) => {
+              const author = msg.sender?.name || msg.author || 'Utente';
           const isSelf = user?._id && (msg.sender?._id === user._id || msg.sender === user._id);
           const messageId = msg._id || msg.id || `msg-${index}`;
           const bookingId = getBookingIdFromMessage(msg);
@@ -4890,132 +5590,135 @@ function ChatScreen({
             && decision === 'surcharge_proposed'
             && linkedBooking.specialRequestStatus === 'surcharge_proposed';
 
-          return (
-            <View
-              key={messageId}
-              style={[styles.messageBubble, isSelf ? styles.messageSelf : styles.messageOther]}
+              return (
+                <View
+                  key={messageId}
+                  style={[styles.messageBubble, isSelf ? styles.messageSelf : styles.messageOther]}
+                >
+                  <Text style={styles.messageAuthor}>{author}</Text>
+                  {msg.type && msg.type !== 'chat' ? (
+                    <Text style={styles.messageTypeBadge}>{getMessageTypeLabel(msg.type)}</Text>
+                  ) : null}
+                  <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+
+                  {isDriverSpecialRequest && bookingId ? (
+                    <View style={styles.specialRequestActions}>
+                      <TextInput
+                        style={[styles.inputField, styles.specialRequestCompactInput]}
+                        placeholder="Motivazione (obbligatoria se rifiuti)"
+                        placeholderTextColor="#6b7280"
+                        value={driverReasons[messageId] || ''}
+                        onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [messageId]: value }))}
+                      />
+                      <View style={styles.inlineInputs}>
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                          onPress={() => onDriverSpecialRequestDecision({ bookingId, decision: 'accept' })}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Accetta</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                          onPress={() => {
+                            const reason = (driverReasons[messageId] || '').trim();
+                            if (!reason) {
+                              showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                              return;
+                            }
+                            onDriverSpecialRequestDecision({ bookingId, decision: 'reject', reason });
+                          }}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Rifiuta</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={styles.inlineInputs}>
+                        <TextInput
+                          style={[styles.inputField, styles.specialRequestCompactInput, { flex: 1 }]}
+                          placeholder="Supplemento (€)"
+                          placeholderTextColor="#6b7280"
+                          keyboardType="numeric"
+                          value={driverSurcharges[messageId] || ''}
+                          onChangeText={(value) => setDriverSurcharges(prev => ({ ...prev, [messageId]: value }))}
+                        />
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                          onPress={() => {
+                            const surchargeAmount = Number.parseFloat(driverSurcharges[messageId] || '0');
+                            if (!Number.isFinite(surchargeAmount) || surchargeAmount <= 0) {
+                              showDialog('Supplemento non valido', 'Inserisci un importo maggiore di zero.');
+                              return;
+                            }
+                            onDriverSpecialRequestDecision({
+                              bookingId,
+                              decision: 'accept_with_surcharge',
+                              reason: (driverReasons[messageId] || '').trim(),
+                              surchargeAmount,
+                            });
+                          }}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Accetta con supplemento</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {isPassengerSurchargeRequest && bookingId ? (
+                    <View style={styles.specialRequestActions}>
+                      <Text style={styles.subtleText}>
+                        Supplemento proposto: €{Number(msg.metadata?.surchargeAmount || 0).toFixed(2)}
+                      </Text>
+                      <View style={styles.inlineInputs}>
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                          onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: true })}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Accetta supplemento</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                          onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: false })}
+                          disabled={actionLoading}
+                        >
+                          <Text style={styles.ctaText}>Rifiuta</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <Text style={styles.messageTime}>{formatTime(msg.timestamp || msg.createdAt || msg.time)}</Text>
+                </View>
+              );
+            })}
+          </ScrollView>
+
+          <View style={styles.messageInputRow}>
+            <TextInput
+              style={[styles.inputField, styles.messageInput]}
+              placeholder={canWriteInCurrentChannel ? 'Scrivi un messaggio...' : 'Solo l’autista può scrivere in chat gruppo'}
+              placeholderTextColor="#6b7280"
+              value={inputValue}
+              onChangeText={onChangeInput}
+              editable={canWriteInCurrentChannel}
+            />
+            <TouchableOpacity
+              style={[styles.ctaButton, styles.smallButton, (!inputValue.trim() || !canWriteInCurrentChannel) && styles.disabledButton]}
+              onPress={onSend}
+              disabled={!inputValue.trim() || !canWriteInCurrentChannel}
             >
-              <Text style={styles.messageAuthor}>{author}</Text>
-              {msg.type && msg.type !== 'chat' ? (
-                <Text style={styles.messageTypeBadge}>{getMessageTypeLabel(msg.type)}</Text>
-              ) : null}
-              <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+              <Text style={styles.ctaText}>Invia</Text>
+            </TouchableOpacity>
+          </View>
 
-              {isDriverSpecialRequest && bookingId ? (
-                <View style={styles.specialRequestActions}>
-                  <TextInput
-                    style={[styles.inputField, styles.specialRequestCompactInput]}
-                    placeholder="Motivazione (obbligatoria se rifiuti)"
-                    placeholderTextColor="#6b7280"
-                    value={driverReasons[messageId] || ''}
-                    onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [messageId]: value }))}
-                  />
-                  <View style={styles.inlineInputs}>
-                    <TouchableOpacity
-                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                      onPress={() => onDriverSpecialRequestDecision({ bookingId, decision: 'accept' })}
-                      disabled={actionLoading}
-                    >
-                      <Text style={styles.ctaText}>Accetta</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
-                      onPress={() => {
-                        const reason = (driverReasons[messageId] || '').trim();
-                        if (!reason) {
-                          showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
-                          return;
-                        }
-                        onDriverSpecialRequestDecision({ bookingId, decision: 'reject', reason });
-                      }}
-                      disabled={actionLoading}
-                    >
-                      <Text style={styles.ctaText}>Rifiuta</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={styles.inlineInputs}>
-                    <TextInput
-                      style={[styles.inputField, styles.specialRequestCompactInput, { flex: 1 }]}
-                      placeholder="Supplemento (€)"
-                      placeholderTextColor="#6b7280"
-                      keyboardType="numeric"
-                      value={driverSurcharges[messageId] || ''}
-                      onChangeText={(value) => setDriverSurcharges(prev => ({ ...prev, [messageId]: value }))}
-                    />
-                    <TouchableOpacity
-                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                      onPress={() => {
-                        const surchargeAmount = Number.parseFloat(driverSurcharges[messageId] || '0');
-                        if (!Number.isFinite(surchargeAmount) || surchargeAmount <= 0) {
-                          showDialog('Supplemento non valido', 'Inserisci un importo maggiore di zero.');
-                          return;
-                        }
-                        onDriverSpecialRequestDecision({
-                          bookingId,
-                          decision: 'accept_with_surcharge',
-                          reason: (driverReasons[messageId] || '').trim(),
-                          surchargeAmount,
-                        });
-                      }}
-                      disabled={actionLoading}
-                    >
-                      <Text style={styles.ctaText}>Accetta con supplemento</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : null}
-
-              {isPassengerSurchargeRequest && bookingId ? (
-                <View style={styles.specialRequestActions}>
-                  <Text style={styles.subtleText}>
-                    Supplemento proposto: €{Number(msg.metadata?.surchargeAmount || 0).toFixed(2)}
-                  </Text>
-                  <View style={styles.inlineInputs}>
-                    <TouchableOpacity
-                      style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                      onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: true })}
-                      disabled={actionLoading}
-                    >
-                      <Text style={styles.ctaText}>Accetta supplemento</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
-                      onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: false })}
-                      disabled={actionLoading}
-                    >
-                      <Text style={styles.ctaText}>Rifiuta</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : null}
-
-              <Text style={styles.messageTime}>{formatTime(msg.timestamp || msg.createdAt || msg.time)}</Text>
-            </View>
-          );
-        })}
-
-        <View style={styles.messageInputRow}>
-          <TextInput
-            style={[styles.inputField, styles.messageInput]}
-            placeholder="Scrivi un messaggio..."
-            placeholderTextColor="#6b7280"
-            value={inputValue}
-            onChangeText={onChangeInput}
-          />
-          <TouchableOpacity
-            style={[styles.ctaButton, styles.smallButton, !inputValue.trim() && styles.disabledButton]}
-            onPress={onSend}
-            disabled={!inputValue.trim()}
-          >
-            <Text style={styles.ctaText}>Invia</Text>
+          <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
+            <Text style={styles.link}>Aggiorna chat</Text>
           </TouchableOpacity>
         </View>
-
-        <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
-          <Text style={styles.link}>Aggiorna chat</Text>
-        </TouchableOpacity>
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -5989,6 +6692,77 @@ const styles = StyleSheet.create({
   rewardHistoryColPoints: { width: 100 },
   rewardHistoryColBalance: { width: 120 },
   rewardHistoryColDate: { width: 170, borderRightWidth: 0 },
+  chatShell: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingBottom: TAB_BAR_HEIGHT + 20,
+  },
+  chatShellMobile: {
+    flexDirection: 'column',
+    paddingHorizontal: 12,
+  },
+  chatSidebar: {
+    width: 340,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    maxHeight: '100%',
+  },
+  chatSidebarMobile: {
+    width: '100%',
+    maxHeight: 260,
+  },
+  chatMainPanel: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  chatFilterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  chatFilterChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#f8fafc',
+  },
+  chatFilterChipActive: {
+    backgroundColor: '#0a8f4b',
+    borderColor: '#0a8f4b',
+  },
+  chatFilterChipText: {
+    color: '#334155',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  chatFilterChipTextActive: {
+    color: '#ffffff',
+  },
+  chatConversationItem: {
+    backgroundColor: '#f9fafb',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    padding: 10,
+    marginBottom: 8,
+  },
+  chatConversationItemActive: {
+    borderColor: '#0a8f4b',
+    backgroundColor: '#ecfdf3',
+  },
+  chatMessagesList: {
+    flex: 1,
+    maxHeight: Platform.OS === 'web' ? 480 : 360,
+    marginTop: 8,
+  },
   bookingPill: {
     backgroundColor: '#f9fafb',
     borderRadius: 12,

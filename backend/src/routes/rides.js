@@ -32,6 +32,8 @@ const DEFAULT_TOLL_COST_PER_MOTORWAY_KM_EUR = 0.09;
 const DEFAULT_TOLL_FIXED_ACCESS_EUR = 1;
 const DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR = 1;
 const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
+const REWARD_POINTS_PER_100_KM = 250;
+const CO2_SAVED_PER_KM_KG = 0.12;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
 
@@ -80,10 +82,16 @@ const bookingSchema = Joi.object({
 const messageSchema = Joi.object({
   text: Joi.string().trim().min(1).max(2000).required(),
   bookingId: Joi.string().hex().length(24),
+  channel: Joi.string().valid('group', 'private').optional(),
 });
 
 const messageQuerySchema = Joi.object({
   bookingId: Joi.string().hex().length(24),
+  channel: Joi.string().valid('group', 'private').optional(),
+});
+
+const rideActionParamsSchema = Joi.object({
+  rideId: Joi.string().hex().length(24).required(),
 });
 
 const placesAutocompleteQuerySchema = Joi.object({
@@ -259,6 +267,74 @@ function computeBookingPricing({ ride, seats, luggage, specialRequestSurcharge =
   };
 }
 
+function getRideDistanceKm(ride) {
+  const fromPricing = Number(ride?.pricing?.distanceKm || 0);
+  if (Number.isFinite(fromPricing) && fromPricing > 0) {
+    return fromPricing;
+  }
+  return Math.max(0, Number(ride?.distanceValue || 0) / 1000);
+}
+
+function computeCompletionMetrics(ride) {
+  const distanceKm = getRideDistanceKm(ride);
+  const awardedPoints = Math.floor(distanceKm / 100) * REWARD_POINTS_PER_100_KM;
+  const co2SavedKg = Number((distanceKm * CO2_SAVED_PER_KM_KG).toFixed(2));
+  return {
+    distanceKm: Number(distanceKm.toFixed(2)),
+    awardedPoints: Math.max(0, awardedPoints),
+    co2SavedKg: Math.max(0, co2SavedKg),
+  };
+}
+
+async function settleRideCompletionRewards(ride) {
+  if (!ride) {
+    return { awarded: false, points: 0, co2SavedKg: 0 };
+  }
+
+  if (ride.rewardsSettledAt) {
+    return {
+      awarded: false,
+      points: Number(ride.rewardsAwardedPoints || 0),
+      co2SavedKg: Number(ride.co2SavedKg || 0),
+    };
+  }
+
+  const metrics = computeCompletionMetrics(ride);
+  const confirmedBookings = await Booking.find({
+    ride: ride._id,
+    status: 'confirmed',
+  }).select('passengerId');
+
+  const participantIds = new Set([
+    ride.driverId?.toString(),
+    ...confirmedBookings.map(booking => booking.passengerId?.toString()),
+  ].filter(Boolean));
+
+  if (participantIds.size && (metrics.awardedPoints > 0 || metrics.co2SavedKg > 0)) {
+    await User.updateMany(
+      { _id: { $in: [...participantIds] } },
+      {
+        $inc: {
+          rewardBalance: metrics.awardedPoints,
+          rewardLifetimePoints: metrics.awardedPoints,
+          co2SavedKg: metrics.co2SavedKg,
+        },
+      }
+    );
+  }
+
+  ride.rewardsSettledAt = new Date();
+  ride.rewardsAwardedPoints = metrics.awardedPoints;
+  ride.co2SavedKg = metrics.co2SavedKg;
+  await ride.save();
+
+  return {
+    awarded: true,
+    points: metrics.awardedPoints,
+    co2SavedKg: metrics.co2SavedKg,
+  };
+}
+
 function buildPublicBaseUrl(req) {
   const fromEnv = process.env.PUBLIC_APP_URL || process.env.EXPO_PUBLIC_API_URL || '';
   if (fromEnv) {
@@ -420,15 +496,7 @@ async function ensureRideParticipant(rideId, userId) {
 }
 
 async function syncCompletedRides() {
-  await Ride.updateMany(
-    {
-      status: 'scheduled',
-      time: { $lte: new Date() },
-    },
-    {
-      $set: { status: 'completed' },
-    }
-  );
+  return null;
 }
 
 async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
@@ -797,6 +865,7 @@ router.post(
       await Message.create({
         ride: ride._id,
         booking: booking._id,
+        channel: 'private',
         sender: userId,
         text: `Richiesta speciale: ${specialRequest}`,
         type: 'special_request_notification',
@@ -853,10 +922,23 @@ router.get(
     const { from, to, date, seats, luggage } = req.query;
 
     const now = new Date();
-    const query = {
-      status: 'scheduled',
-      time: { $gte: now },
-    };
+    const hasSearchFilters = Boolean(from || to || date || typeof seats === 'number' || typeof luggage === 'number');
+    const query = hasSearchFilters
+      ? {
+          status: 'scheduled',
+          time: { $gte: now },
+        }
+      : {
+          $or: [
+            {
+              status: 'scheduled',
+              time: { $gte: now },
+            },
+            {
+              driverId: req.user._id,
+            },
+          ],
+        };
 
     if (from) {
       query['from.name'] = new RegExp(from, 'i');
@@ -965,12 +1047,13 @@ router.get(
 router.get(
   '/:rideId/messages',
   authenticate,
+  validate(rideActionParamsSchema, 'params'),
   validate(messageQuerySchema, 'query'),
   asyncHandler(async (req, res) => {
     await syncCompletedRides();
 
     const { rideId } = req.params;
-    const { bookingId } = req.query;
+    const { bookingId, channel } = req.query;
 
     const { ride, allowed } = await ensureRideParticipant(rideId, req.user._id);
 
@@ -982,10 +1065,33 @@ router.get(
       return res.status(403).json({ message: 'Non autorizzato a leggere i messaggi di questa corsa' });
     }
 
+    const isDriver = ride.driverId.toString() === req.user._id.toString();
     const filter = { ride: ride._id };
+    let booking = null;
 
     if (bookingId) {
-      filter.booking = bookingId;
+      booking = await Booking.findOne({ _id: bookingId, ride: ride._id });
+      if (!booking) {
+        return res.status(400).json({ message: 'Prenotazione non valida per questa corsa' });
+      }
+      const isPassengerOwner = booking.passengerId.toString() === req.user._id.toString();
+      if (!isDriver && !isPassengerOwner) {
+        return res.status(403).json({ message: 'Non autorizzato a leggere questa chat privata' });
+      }
+    }
+
+    if (channel === 'group') {
+      filter.booking = null;
+      filter.$or = [{ channel: 'group' }, { channel: { $exists: false } }];
+    } else if (channel === 'private') {
+      if (!booking) {
+        return res.status(400).json({ message: 'Per la chat privata è obbligatorio bookingId' });
+      }
+      filter.booking = booking._id;
+      filter.$or = [{ channel: 'private' }, { channel: { $exists: false } }];
+    } else if (booking) {
+      filter.channel = 'private';
+      filter.booking = booking._id;
     }
 
     const messages = await Message.find(filter)
@@ -999,12 +1105,13 @@ router.get(
 router.post(
   '/:rideId/messages',
   authenticate,
+  validate(rideActionParamsSchema, 'params'),
   validate(messageSchema),
   asyncHandler(async (req, res) => {
     await syncCompletedRides();
 
     const { rideId } = req.params;
-    const { text, bookingId } = req.body;
+    const { text, bookingId, channel } = req.body;
 
     const { ride, allowed } = await ensureRideParticipant(rideId, req.user._id);
 
@@ -1016,6 +1123,8 @@ router.post(
       return res.status(403).json({ message: 'Non autorizzato a inviare messaggi per questa corsa' });
     }
 
+    const isDriver = ride.driverId.toString() === req.user._id.toString();
+    const resolvedChannel = channel || (bookingId ? 'private' : 'group');
     let booking = null;
 
     if (bookingId) {
@@ -1024,11 +1133,25 @@ router.post(
       if (!booking) {
         return res.status(400).json({ message: 'Prenotazione non valida per questa corsa' });
       }
+
+      const isPassengerOwner = booking.passengerId.toString() === req.user._id.toString();
+      if (!isDriver && !isPassengerOwner) {
+        return res.status(403).json({ message: 'Non autorizzato a scrivere in questa chat privata' });
+      }
+    }
+
+    if (resolvedChannel === 'group' && !isDriver) {
+      return res.status(403).json({ message: 'Solo il driver può scrivere nella chat di gruppo' });
+    }
+
+    if (resolvedChannel === 'private' && !booking) {
+      return res.status(400).json({ message: 'Per la chat privata è obbligatorio bookingId' });
     }
 
     const message = await Message.create({
       ride: ride._id,
-      booking: booking?._id,
+      booking: resolvedChannel === 'private' ? booking?._id : null,
+      channel: resolvedChannel,
       sender: req.user._id,
       text,
       type: 'chat',
@@ -1038,6 +1161,108 @@ router.post(
     const populated = await message.populate('sender', 'name email');
 
     return res.status(201).json(populated);
+  })
+);
+
+router.post(
+  '/:rideId/start',
+  authenticate,
+  validate(rideActionParamsSchema, 'params'),
+  asyncHandler(async (req, res) => {
+    const ride = await Ride.findById(req.params.rideId);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il driver può avviare la corsa' });
+    }
+
+    if (ride.status === 'completed' || ride.status === 'cancelled') {
+      return res.status(409).json({ message: 'La corsa non può essere avviata in questo stato' });
+    }
+
+    if (ride.status === 'in_progress') {
+      return res.json({ message: 'Corsa già in corso', ride });
+    }
+
+    ride.status = 'in_progress';
+    ride.startedAt = new Date();
+    await ride.save();
+
+    await Message.create({
+      ride: ride._id,
+      booking: null,
+      channel: 'group',
+      sender: req.user._id,
+      type: 'system',
+      text: 'La corsa è partita.',
+      metadata: {
+        event: 'ride_started',
+        rideId: ride._id,
+      },
+      timestamp: new Date(),
+    });
+
+    return res.json({ message: 'Corsa avviata', ride });
+  })
+);
+
+router.post(
+  '/:rideId/complete',
+  authenticate,
+  validate(rideActionParamsSchema, 'params'),
+  asyncHandler(async (req, res) => {
+    const ride = await Ride.findById(req.params.rideId);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il driver può terminare la corsa' });
+    }
+
+    if (ride.status === 'cancelled') {
+      return res.status(409).json({ message: 'La corsa è annullata' });
+    }
+
+    if (ride.status !== 'completed') {
+      ride.status = 'completed';
+      ride.completedAt = new Date();
+      if (!ride.startedAt) {
+        ride.startedAt = ride.time || new Date();
+      }
+      await ride.save();
+    }
+
+    const rewardSettlement = await settleRideCompletionRewards(ride);
+
+    await Message.create({
+      ride: ride._id,
+      booking: null,
+      channel: 'group',
+      sender: req.user._id,
+      type: 'system',
+      text: 'La corsa è terminata.',
+      metadata: {
+        event: 'ride_completed',
+        rideId: ride._id,
+        awardedPoints: rewardSettlement.points,
+        co2SavedKg: rewardSettlement.co2SavedKg,
+      },
+      timestamp: new Date(),
+    });
+
+    return res.json({
+      message: 'Corsa terminata',
+      ride,
+      rewards: {
+        awardedPoints: rewardSettlement.points,
+        co2SavedKg: rewardSettlement.co2SavedKg,
+      },
+    });
   })
 );
 
