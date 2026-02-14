@@ -35,6 +35,12 @@ const AUTOCOMPLETE_DEBOUNCE_MS = 300;
 const REVIEW_REMINDER_WINDOW_HOURS = 72;
 const DRIVER_RECENT_REVIEWS_LIMIT = 5;
 const DEFAULT_LUGGAGE_SURCHARGE_EUR = 1.5;
+const PAYMENT_METHOD_OPTIONS = [
+  { value: 'card', label: 'Carta' },
+  { value: 'paypal', label: 'PayPal' },
+  { value: 'apple_pay', label: 'Apple Pay' },
+  { value: 'google_pay', label: 'Google Pay' },
+];
 const LUGGAGE_POLICY_TEXT = 'Ogni passeggero ha diritto a portare uno zaino. Se vuoi aggiungere una valigia (max 55x40x20 cm) e previsto un piccolo sovrapprezzo.';
 const WEB_DATE_INPUT_STYLE = {
   width: '100%',
@@ -1113,6 +1119,7 @@ export default function App() {
     seats: '1',
     luggage: '0',
     specialRequest: '',
+    paymentMethod: 'card',
   });
   const [driverReviewsSummary, setDriverReviewsSummary] = useState({});
   const [driverRecentReviews, setDriverRecentReviews] = useState({});
@@ -2263,8 +2270,28 @@ export default function App() {
       seats: Number.isInteger(fallbackSeats) && fallbackSeats > 0 ? String(fallbackSeats) : '1',
       luggage: Number.isInteger(fallbackLuggage) && fallbackLuggage >= 0 ? String(fallbackLuggage) : '0',
       specialRequest: '',
+      paymentMethod: 'card',
     });
     setBookingModalVisible(true);
+  };
+
+  const processMockCheckout = async ({ rideId, seats, luggage, specialRequest, amount, paymentMethod }) => {
+    const payload = await apiFetch('/payments/mock/checkout', {
+      method: 'POST',
+      body: JSON.stringify({
+        amount,
+        currency: 'EUR',
+        paymentMethod,
+        context: {
+          rideId,
+          seats,
+          luggage,
+          specialRequest,
+        },
+      }),
+    });
+
+    return payload?.payment || null;
   };
 
   // 2. Scatta quando premi "Paga" (o invia richiesta speciale) nel modale
@@ -2274,6 +2301,7 @@ export default function App() {
     const seats = Number.parseInt(bookingRequest.seats, 10);
     const luggage = Number.parseInt(bookingRequest.luggage, 10);
     const specialRequest = bookingRequest.specialRequest.trim();
+    const paymentMethod = bookingRequest.paymentMethod || 'card';
 
     if (!Number.isInteger(seats) || seats < 1) {
       setActionMessage('Inserisci un numero di posti valido.');
@@ -2300,16 +2328,38 @@ export default function App() {
     }
 
     const rideId = selectedRide._id || selectedRide.id;
+    const estimatedTotal = Number(selectedRide?.priceValue || 0) * seats + (luggage * DEFAULT_LUGGAGE_SURCHARGE_EUR);
+
+    if (!specialRequest) {
+      try {
+        setActionMessage('Autorizzazione pagamento mock in corso...');
+        await processMockCheckout({
+          rideId: String(rideId),
+          seats,
+          luggage,
+          specialRequest,
+          amount: estimatedTotal,
+          paymentMethod,
+        });
+      } catch (error) {
+        setActionMessage(error.message || 'Pagamento mock non riuscito.');
+        Alert.alert('Pagamento non riuscito', error.message || 'Riprova tra poco.');
+        return;
+      }
+    }
+
     const completed = await handleBookRide(rideId, {
       seats,
       luggage,
       specialRequest,
+      paymentMethod,
+      paymentAmount: estimatedTotal,
     });
 
     if (completed) {
       setBookingModalVisible(false);
       setSelectedRide(null);
-      setBookingRequest({ seats: '1', luggage: '0', specialRequest: '' });
+      setBookingRequest({ seats: '1', luggage: '0', specialRequest: '', paymentMethod: 'card' });
     }
   };
 
@@ -2439,7 +2489,7 @@ export default function App() {
       if (specialRequest) {
         setActionMessage('Richiesta speciale inviata al driver. Controlla la chat per la risposta.');
       } else {
-        setActionMessage('Prenotazione inviata e pronta per pagamento (mock).');
+        setActionMessage('Pagamento mock autorizzato e prenotazione confermata.');
       }
       loadData();
       return true;
@@ -4262,6 +4312,23 @@ export default function App() {
                           value={bookingRequest.luggage}
                           onChangeText={(value) => setBookingRequest(prev => ({ ...prev, luggage: value }))}
                         />
+                      </View>
+                    </View>
+                    <View>
+                      <Text style={styles.formLabelDark}>Metodo di pagamento (mock)</Text>
+                      <View style={styles.paymentMethodRow}>
+                        {PAYMENT_METHOD_OPTIONS.map((option) => {
+                          const isActive = bookingRequest.paymentMethod === option.value;
+                          return (
+                            <TouchableOpacity
+                              key={option.value}
+                              style={[styles.paymentMethodPill, isActive ? styles.paymentMethodPillActive : null]}
+                              onPress={() => setBookingRequest(prev => ({ ...prev, paymentMethod: option.value }))}
+                            >
+                              <Text style={[styles.paymentMethodText, isActive ? styles.paymentMethodTextActive : null]}>{option.label}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
                       </View>
                     </View>
                     <View>
@@ -6858,6 +6925,31 @@ const styles = StyleSheet.create({
   specialRequestInput: {
     minHeight: 82,
     textAlignVertical: 'top',
+  },
+  paymentMethodRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  paymentMethodPill: {
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#f8fafc',
+  },
+  paymentMethodPillActive: {
+    borderColor: '#0a8f4b',
+    backgroundColor: '#ecfdf3',
+  },
+  paymentMethodText: {
+    color: '#334155',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  paymentMethodTextActive: {
+    color: '#166534',
   },
   inputField: {
     backgroundColor: '#f7f9fb',
