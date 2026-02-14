@@ -354,6 +354,42 @@ const swaggerDocument = {
         },
       },
     },
+    '/rides/{rideId}': {
+      patch: {
+        summary: 'Modifica una corsa (solo autista, entro 2 ore dalla partenza)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'rideId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/RideInput' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Corsa modificata' },
+          400: { description: 'Modifica non consentita o dati non validi' },
+          403: { description: 'Non autorizzato' },
+          404: { description: 'Corsa non trovata' },
+        },
+      },
+      delete: {
+        summary: 'Cancella una corsa (solo autista, entro 2 ore dalla partenza)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'rideId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Corsa cancellata' },
+          400: { description: 'Cancellazione non consentita' },
+          403: { description: 'Non autorizzato' },
+          404: { description: 'Corsa non trovata' },
+        },
+      },
+    },
     '/rides/{rideId}/book': {
       post: {
         summary: 'Prenota una corsa',

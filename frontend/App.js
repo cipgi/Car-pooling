@@ -1089,6 +1089,7 @@ export default function App() {
   const reportStatusCacheRef = useRef({});
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
   const [modalVisible, setModalVisible] = useState(false);
+  const [rideEditingTarget, setRideEditingTarget] = useState(null);
   const [newRide, setNewRide] = useState({
     from: '',
     fromLat: null,
@@ -2064,6 +2065,80 @@ export default function App() {
     showDialog('Info valigie', LUGGAGE_POLICY_TEXT);
   }, []);
 
+  const handleEditRide = useCallback((trip) => {
+    if (!trip || trip.myRole !== 'driver') {
+      return;
+    }
+
+    const tripDate = trip.rawDate ? new Date(trip.rawDate) : new Date(`${trip.date || ''}T${trip.time || '00:00'}:00`);
+    const remainingHours = (tripDate.getTime() - Date.now()) / (1000 * 60 * 60);
+    if (!Number.isFinite(remainingHours) || remainingHours < 2) {
+      showDialog('Modifica non consentita', 'Puoi modificare la corsa solo fino a 2 ore prima della partenza.');
+      return;
+    }
+
+    const isoDate = Number.isNaN(tripDate.getTime()) ? new Date() : tripDate;
+    setRideEditingTarget(trip);
+    setNewRide({
+      from: trip.from || '',
+      fromLat: trip.fromLat ?? null,
+      fromLng: trip.fromLng ?? null,
+      fromPlaceId: trip.fromPlaceId || '',
+      fromSelected: true,
+      to: trip.to || '',
+      toLat: trip.toLat ?? null,
+      toLng: trip.toLng ?? null,
+      toPlaceId: trip.toPlaceId || '',
+      toSelected: true,
+      date: isoDate.toISOString().split('T')[0],
+      time: isoDate.toTimeString().slice(0, 5),
+      seats: String((Number(trip.seatsLeft) || 0) + (Number(trip.bookedSeats) || 0) || 1),
+      luggage: String((Number(trip.luggageLeft) || 0) + (Number(trip.bookedLuggage) || 0) || 0),
+    });
+    setFormStatus({ loading: false, error: '', success: '' });
+    clearNewRideSuggestions('from');
+    clearNewRideSuggestions('to');
+    setActiveNewRideAutocompleteField(null);
+    setModalVisible(true);
+  }, []);
+
+  const handleDeleteRide = useCallback(async (trip) => {
+    if (!trip || trip.myRole !== 'driver') {
+      return;
+    }
+
+    const rideId = trip._id || trip.id;
+    if (!rideId) {
+      showDialog('Errore', 'ID corsa non valido.');
+      return;
+    }
+
+    const confirmed = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
+      ? window.confirm('Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.')
+      : await new Promise(resolve => {
+          Alert.alert(
+            'Cancella corsa',
+            'Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.',
+            [
+              { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Cancella', style: 'destructive', onPress: () => resolve(true) },
+            ]
+          );
+        });
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      await apiFetch(`/rides/${rideId}`, { method: 'DELETE' });
+      setActionMessage('Corsa cancellata con successo.');
+      await loadData();
+    } catch (error) {
+      showDialog('Errore', error.message || 'Impossibile cancellare la corsa.');
+    }
+  }, [apiFetch, loadData]);
+
   const handleProposeRide = async () => {
     if (useMockData) {
       const demoRide = normalizeRide({
@@ -2089,6 +2164,7 @@ export default function App() {
     }
     // Precompila con data di oggi
     const now = new Date();
+    setRideEditingTarget(null);
     setNewRide({
       from: '',
       fromLat: null,
@@ -2132,8 +2208,9 @@ export default function App() {
         throw new Error('Inserisci un numero di valigie valido.');
       }
 
-      await apiFetch('/rides', {
-        method: 'POST',
+      const editingRideId = rideEditingTarget?._id || rideEditingTarget?.id;
+      await apiFetch(editingRideId ? `/rides/${editingRideId}` : '/rides', {
+        method: editingRideId ? 'PATCH' : 'POST',
         body: JSON.stringify({
           fromName: newRide.from,
           fromLat: newRide.fromLat,
@@ -2151,14 +2228,15 @@ export default function App() {
       });
 
       setModalVisible(false);
+      setRideEditingTarget(null);
       const recapLines = [
         `Tratta: ${newRide.from} -> ${newRide.to}`,
         `Partenza: ${newRide.date} ${newRide.time}`,
         `Posti: ${seats}`,
         `Valigie: ${luggage}`,
       ];
-      showDialog('Corsa pubblicata', recapLines.join('\n'));
-      setActionMessage('Corsa pubblicata con successo.');
+      showDialog(editingRideId ? 'Corsa modificata' : 'Corsa pubblicata', recapLines.join('\n'));
+      setActionMessage(editingRideId ? 'Corsa modificata con successo.' : 'Corsa pubblicata con successo.');
       loadData(); 
     } catch (error) {
       console.error("Errore creazione corsa:", error);
@@ -3676,6 +3754,8 @@ export default function App() {
             rideRequests={bookings}
             onProposeRide={handleProposeRide}
             onSelectRide={handleViewTripDetails}
+            onEditRide={handleEditRide}
+            onDeleteRide={handleDeleteRide}
             onNavigateToSearch={() => setActiveTab('search')}
             dataLoading={dataLoading}
             dataError={dataError}
@@ -3920,11 +4000,11 @@ export default function App() {
         animationType="slide"
         transparent={true}
         visible={modalVisible}
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={() => { setModalVisible(false); setRideEditingTarget(null); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Nuova Corsa</Text>
+            <Text style={styles.modalTitle}>{rideEditingTarget ? 'Modifica Corsa' : 'Nuova Corsa'}</Text>
 
             <Text style={styles.label}>Da</Text>
             <TextInput
@@ -4056,7 +4136,7 @@ export default function App() {
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.btn, styles.btnOutline]}
-                onPress={() => setModalVisible(false)}
+                onPress={() => { setModalVisible(false); setRideEditingTarget(null); }}
               >
                 <Text style={styles.btnTextOutline}>Annulla</Text>
               </TouchableOpacity>
@@ -4068,7 +4148,7 @@ export default function App() {
               >
                 {formStatus.loading ?
                   <ActivityIndicator color="#fff" /> :
-                  <Text style={styles.btnTextPrimary}>Pubblica</Text>
+                  <Text style={styles.btnTextPrimary}>{rideEditingTarget ? 'Salva modifiche' : 'Pubblica'}</Text>
                 }
               </TouchableOpacity>
             </View>
@@ -4266,6 +4346,8 @@ function HomeScreen({
   rideRequests,
   onProposeRide,
   onSelectRide,
+  onEditRide,
+  onDeleteRide,
   onNavigateToSearch,
   dataLoading,
   dataError,
@@ -4414,21 +4496,17 @@ function HomeScreen({
           // App.js -> Dentro HomeScreen -> nextTrips.map(...)
 
 return (
-  <TouchableOpacity
+  <View
     key={uniqueKey}
     style={[styles.tripCard, isPast && { opacity: 0.6 }]}
-    onPress={() => onSelectRide(trip)}
   >
-    {/* ORARIO (Invariato) */}
     <View style={styles.tripTime}>
       <Text style={styles.tripTimeText}>{trip.time}</Text>
       <Text style={{ fontSize: 12, color: '#64748b' }}>{trip.date}</Text>
     </View>
 
-    {/* DETTAGLI CENTRALI */}
     <View style={styles.tripDetails}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-        {/* Badge Ruolo (Invariato) */}
         <View style={{ backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe', paddingHorizontal: 6, borderRadius: 4 }}>
            <Text style={{ fontSize: 10, fontWeight: 'bold', color: isDriver ? '#166534' : '#0369a1' }}>
              {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
@@ -4439,21 +4517,31 @@ return (
       <Text style={styles.tripRoute}>{trip.from}</Text>
       <Text style={[styles.subtleText, { fontSize: 12 }]}>↓</Text>
       <Text style={styles.tripRoute}>{trip.to}</Text>
-      
-      {/* --- AGGIUNGI QUESTO PEZZO PER VEDERE IL NOME --- */}
+
       {!isDriver && (
         <Text style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
           Con: <Text style={{ fontWeight: '600', color: '#334155' }}>{trip.driver}</Text>
         </Text>
       )}
-      {/* ----------------------------------------------- */}
     </View>
 
-    {/* PREZZO (Invariato) */}
     <View style={styles.tripMeta}>
       <Text style={styles.price}>{trip.price}</Text>
+      <TouchableOpacity style={[styles.ctaButton, styles.smallButton]} onPress={() => onSelectRide(trip)}>
+        <Text style={styles.ctaText}>Dettagli</Text>
+      </TouchableOpacity>
+      {isDriver && !isPast ? (
+        <>
+          <TouchableOpacity style={[styles.ctaButton, styles.smallButton, styles.ctaSecondary]} onPress={() => onEditRide(trip)}>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>Modifica</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.ctaButton, styles.smallButton, styles.ctaDanger]} onPress={() => onDeleteRide(trip)}>
+            <Text style={styles.ctaText}>Cancella</Text>
+          </TouchableOpacity>
+        </>
+      ) : null}
     </View>
-  </TouchableOpacity>
+  </View>
 );
         })}
       </View>

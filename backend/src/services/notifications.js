@@ -225,3 +225,47 @@ export async function sendRequestedTripMatchEmail({ requestedTrip, ride, request
     html: `<p>Ciao ${safeName(requester)},</p><p>e disponibile un viaggio che corrisponde alla tua richiesta.</p><ul><li><strong>Autista:</strong> ${driverName}</li><li><strong>Percorso:</strong> ${routeLabel}</li><li><strong>Partenza:</strong> ${rideTime}</li><li><strong>Posti richiesti:</strong> ${seats}</li><li><strong>Valigie richieste:</strong> ${luggage}</li></ul>`,
   });
 }
+
+export async function sendRideUpdatedEmailToPassenger({ passenger, rideBefore, rideAfter }) {
+  if (!passenger?.email) {
+    return;
+  }
+
+  const oldRouteLabel = fullRouteLabel({
+    from: rideBefore?.from?.name || 'Partenza',
+    to: rideBefore?.to?.name || 'Destinazione',
+  });
+  const newRouteLabel = fullRouteLabel({
+    from: rideAfter?.from?.name || 'Partenza',
+    to: rideAfter?.to?.name || 'Destinazione',
+  });
+
+  const oldRideTime = formatRideTime(rideBefore?.time);
+  const newRideTime = formatRideTime(rideAfter?.time);
+
+  await sendEmail({
+    to: passenger.email,
+    subject: 'Aggiornamento tratta prenotata',
+    text: `Ciao ${safeName(passenger)}, il tuo autista ha modificato una tratta che hai prenotato.\nPrima: ${oldRouteLabel} - ${oldRideTime}\nOra: ${newRouteLabel} - ${newRideTime}\nControlla i dettagli aggiornati in app.`,
+    html: `<p>Ciao ${safeName(passenger)},</p><p>il tuo autista ha modificato una tratta che hai prenotato.</p><ul><li><strong>Prima:</strong> ${oldRouteLabel} - ${oldRideTime}</li><li><strong>Ora:</strong> ${newRouteLabel} - ${newRideTime}</li></ul><p>Controlla i dettagli aggiornati in app.</p>`,
+  });
+}
+
+export async function sendRideCancelledEmailToPassenger({ passenger, ride }) {
+  if (!passenger?.email) {
+    return;
+  }
+
+  const routeLabel = fullRouteLabel({
+    from: ride?.from?.name || 'Partenza',
+    to: ride?.to?.name || 'Destinazione',
+  });
+  const rideTime = formatRideTime(ride?.time);
+
+  await sendEmail({
+    to: passenger.email,
+    subject: 'Tratta annullata',
+    text: `Ciao ${safeName(passenger)}, la tratta che avevi prenotato e stata annullata dall'autista.\nPercorso: ${routeLabel}\nPartenza prevista: ${rideTime}\nLa tua prenotazione e stata aggiornata come annullata.`,
+    html: `<p>Ciao ${safeName(passenger)},</p><p>la tratta che avevi prenotato e stata annullata dall'autista.</p><ul><li><strong>Percorso:</strong> ${routeLabel}</li><li><strong>Partenza prevista:</strong> ${rideTime}</li></ul><p>La tua prenotazione e stata aggiornata come <strong>annullata</strong>.</p>`,
+  });
+}

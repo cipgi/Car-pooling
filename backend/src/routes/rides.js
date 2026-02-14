@@ -11,6 +11,8 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import {
   sendBookingCreatedEmails,
   sendRequestedTripMatchEmail,
+  sendRideCancelledEmailToPassenger,
+  sendRideUpdatedEmailToPassenger,
 } from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
@@ -34,6 +36,7 @@ const DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR = 1;
 const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
+const RIDE_CHANGE_LOCK_HOURS = 2;
 
 const rideCreationSchema = Joi.object({
   fromName: Joi.string().trim().required(),
@@ -51,7 +54,29 @@ const rideCreationSchema = Joi.object({
   luggage: Joi.number().integer().min(0).default(0),
   fuelCost: Joi.number().min(0).optional(),
   tollCost: Joi.number().min(0).optional(),
+  stops: Joi.forbidden(),
+  intermediateStops: Joi.forbidden(),
 });
+
+const rideUpdateSchema = Joi.object({
+  fromName: Joi.string().trim(),
+  fromLat: Joi.number().allow(null),
+  fromLng: Joi.number().allow(null),
+  fromPlaceId: Joi.string().allow(''),
+
+  toName: Joi.string().trim(),
+  toLat: Joi.number().allow(null),
+  toLng: Joi.number().allow(null),
+  toPlaceId: Joi.string().allow(''),
+
+  time: Joi.date().iso(),
+  seats: Joi.number().integer().min(1),
+  luggage: Joi.number().integer().min(0),
+  fuelCost: Joi.number().min(0).optional(),
+  tollCost: Joi.number().min(0).optional(),
+  stops: Joi.forbidden(),
+  intermediateStops: Joi.forbidden(),
+}).min(1);
 
 const rideQuerySchema = Joi.object({
   from: Joi.string().trim(),
@@ -487,6 +512,19 @@ async function syncCompletedRides() {
   );
 }
 
+
+function getRemainingHoursBeforeRide(rideTime) {
+  return (new Date(rideTime).getTime() - Date.now()) / (1000 * 60 * 60);
+}
+
+function hasRideChangeWindowExpired(rideTime) {
+  return getRemainingHoursBeforeRide(rideTime) < RIDE_CHANGE_LOCK_HOURS;
+}
+
+function bookingIsActive(booking) {
+  return String(booking?.status || '').toLowerCase() !== 'cancelled';
+}
+
 async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
   const haversineMeters = haversineDistanceMeters(fromLat, fromLng, toLat, toLng);
   let metrics = {
@@ -759,6 +797,240 @@ router.get(
     }
 
     return res.json({ ride });
+  })
+);
+
+
+router.patch(
+  '/:id',
+  authenticate,
+  validate(rideUpdateSchema),
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Non autorizzato a modificare questa corsa' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(400).json({ message: 'Solo le corse pianificate possono essere modificate' });
+    }
+
+    if (hasRideChangeWindowExpired(ride.time)) {
+      return res.status(400).json({
+        message: `La corsa puo essere modificata solo fino a ${RIDE_CHANGE_LOCK_HOURS} ore prima della partenza.`,
+      });
+    }
+
+    const bookings = await Booking.find({ ride: ride._id });
+    const activeBookings = bookings.filter(bookingIsActive);
+    const bookedSeats = ride.passengers.reduce((sum, passenger) => sum + Number(passenger?.seats || 0), 0);
+    const bookedLuggage = ride.passengers.reduce((sum, passenger) => sum + Number(passenger?.luggage || 0), 0);
+
+    if (typeof req.body.seats === 'number' && req.body.seats < bookedSeats) {
+      return res.status(400).json({
+        message: `Impossibile impostare meno di ${bookedSeats} posti: gia occupati dalle prenotazioni confermate.`,
+      });
+    }
+
+    if (typeof req.body.luggage === 'number' && req.body.luggage < bookedLuggage) {
+      return res.status(400).json({
+        message: `Impossibile impostare meno di ${bookedLuggage} valigie: gia occupate dalle prenotazioni confermate.`,
+      });
+    }
+
+    const fromName = req.body.fromName ?? ride.from.name;
+    const toName = req.body.toName ?? ride.to.name;
+    const fromPlaceId = sanitizePlaceId(req.body.fromPlaceId ?? ride.from.placeId);
+    const toPlaceId = sanitizePlaceId(req.body.toPlaceId ?? ride.to.placeId);
+
+    const [currFromLng, currFromLat] = Array.isArray(ride?.from?.geometry?.coordinates)
+      ? ride.from.geometry.coordinates
+      : [FALLBACK_FROM_COORDS.lng, FALLBACK_FROM_COORDS.lat];
+    const [currToLng, currToLat] = Array.isArray(ride?.to?.geometry?.coordinates)
+      ? ride.to.geometry.coordinates
+      : [FALLBACK_TO_COORDS.lng, FALLBACK_TO_COORDS.lat];
+
+    const originCoords = await resolveCoordinates(
+      req.body.fromLat ?? currFromLat,
+      req.body.fromLng ?? currFromLng,
+      fromPlaceId,
+      fromName,
+      FALLBACK_FROM_COORDS,
+    );
+    const destinationCoords = await resolveCoordinates(
+      req.body.toLat ?? currToLat,
+      req.body.toLng ?? currToLng,
+      toPlaceId,
+      toName,
+      FALLBACK_TO_COORDS,
+    );
+
+    const totalSeats = typeof req.body.seats === 'number' ? req.body.seats : ride.seats + bookedSeats;
+    const totalLuggage = typeof req.body.luggage === 'number' ? req.body.luggage : ride.luggage + bookedLuggage;
+
+    const metrics = await calculateTripMetrics(
+      originCoords.lat,
+      originCoords.lng,
+      destinationCoords.lat,
+      destinationCoords.lng,
+      fromPlaceId,
+      toPlaceId,
+    );
+
+    const tripPricing = computeRidePricing({
+      distanceMeters: metrics.distanceValue,
+      motorwayDistanceMeters: metrics.motorwayDistanceValue,
+      seats: totalSeats,
+      fuelCost: req.body.fuelCost,
+      tollCost: req.body.tollCost,
+    });
+
+    const rideBefore = {
+      from: { name: ride.from.name },
+      to: { name: ride.to.name },
+      time: ride.time,
+    };
+
+    ride.from = {
+      name: fromName,
+      placeId: fromPlaceId,
+      geometry: { type: 'Point', coordinates: [originCoords.lng, originCoords.lat] },
+    };
+    ride.to = {
+      name: toName,
+      placeId: toPlaceId,
+      geometry: { type: 'Point', coordinates: [destinationCoords.lng, destinationCoords.lat] },
+    };
+    ride.time = req.body.time ?? ride.time;
+    ride.distanceValue = metrics.distanceValue;
+    ride.durationValue = metrics.durationValue;
+    ride.price = tripPricing.pricePerPerson;
+    ride.pricing = {
+      distanceKm: tripPricing.distanceKm,
+      fuelCost: tripPricing.fuelCost,
+      tollCost: tripPricing.tollCost,
+      baseTripCost: tripPricing.baseTripCost,
+      serviceFeeRate: tripPricing.serviceFeeRate,
+      serviceFeeAmount: tripPricing.serviceFeeAmount,
+      grossTripCost: tripPricing.grossTripCost,
+      splitPeopleCount: tripPricing.splitPeopleCount,
+      pricePerPerson: tripPricing.pricePerPerson,
+      minimumServiceFeeAmount: tripPricing.minimumServiceFeeAmount,
+    };
+    ride.seats = totalSeats - bookedSeats;
+    ride.luggage = totalLuggage - bookedLuggage;
+
+    await ride.save();
+
+    await Booking.updateMany(
+      {
+        ride: ride._id,
+        status: { $ne: 'cancelled' },
+      },
+      {
+        $set: {
+          from: ride.from,
+          to: ride.to,
+          time: ride.time,
+        },
+      }
+    );
+
+    const passengers = await User.find({
+      _id: { $in: activeBookings.map(booking => booking.passengerId) },
+    }).select('name email');
+
+    await Promise.all(passengers.map((passenger) => sendRideUpdatedEmailToPassenger({
+      passenger,
+      rideBefore,
+      rideAfter: {
+        from: ride.from,
+        to: ride.to,
+        time: ride.time,
+      },
+    }).catch((error) => {
+      console.error('Invio email modifica tratta fallito', {
+        rideId: ride._id.toString(),
+        passengerId: passenger._id.toString(),
+        error: error.message,
+      });
+    })));
+
+    return res.json({
+      message: 'Corsa modificata con successo',
+      ride,
+      pricing: ride.pricing,
+    });
+  })
+);
+
+router.delete(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Non autorizzato a cancellare questa corsa' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(400).json({ message: 'Solo le corse pianificate possono essere cancellate' });
+    }
+
+    if (hasRideChangeWindowExpired(ride.time)) {
+      return res.status(400).json({
+        message: `La corsa puo essere cancellata solo fino a ${RIDE_CHANGE_LOCK_HOURS} ore prima della partenza.`,
+      });
+    }
+
+    const activeBookings = await Booking.find({
+      ride: ride._id,
+      status: { $ne: 'cancelled' },
+    });
+
+    ride.status = 'cancelled';
+    ride.seats = 0;
+    ride.luggage = 0;
+    await ride.save();
+
+    await Booking.updateMany(
+      {
+        ride: ride._id,
+        status: { $ne: 'cancelled' },
+      },
+      {
+        $set: { status: 'cancelled' },
+      }
+    );
+
+    const passengers = await User.find({
+      _id: { $in: activeBookings.map(booking => booking.passengerId) },
+    }).select('name email');
+
+    await Promise.all(passengers.map((passenger) => sendRideCancelledEmailToPassenger({
+      passenger,
+      ride,
+    }).catch((error) => {
+      console.error('Invio email cancellazione tratta fallito', {
+        rideId: ride._id.toString(),
+        passengerId: passenger._id.toString(),
+        error: error.message,
+      });
+    })));
+
+    return res.json({ message: 'Corsa cancellata con successo' });
   })
 );
 
