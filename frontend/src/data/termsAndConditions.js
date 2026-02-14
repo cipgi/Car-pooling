@@ -29,11 +29,11 @@ Le parti riconoscono che TrentinGO è un mero strumento di collegamento tra uten
 
 4. Meccanismi di pagamento
 
-Il servizio TrentinGO non effettua operazioni di pagamento diretto né trattiene denaro: i pagamenti avvengono interamente tramite fornitori esterni (ad es. Stripe, PayPal, Google Pay, Apple Pay) integrati nell’app. In pratica:
-• Al momento della prenotazione di un viaggio, il Passeggero autorizza il pagamento del corrispettivo pattuito direttamente tramite il circuito di pagamento scelto.
-• I dettagli relativi a carte di credito o altri metodi di pagamento non sono gestiti da TrentinGO, ma dai suddetti servizi terzi, secondo i loro termini e condizioni. TrentinGO non memorizza i dati sensibili di pagamento.
-• Eventuali commissioni applicate dai circuiti di pagamento sono a carico degli utenti secondo quanto indicato nell’app.
-• In caso di controversie riguardanti l’addebito, il rimborso o il tracciamento dei pagamenti, gli utenti devono rivolgersi direttamente al gestore del servizio di pagamento scelto, in quanto TrentinGO funge esclusivamente da intermediario tecnico.
+Il servizio TrentinGO utilizza un flusso di pagamento simulato (mock) a scopo dimostrativo e di test. In pratica:
+• Al momento della prenotazione di un viaggio, il Passeggero seleziona un metodo di pagamento mock (es. carta, PayPal, Apple Pay, Google Pay) senza alcun addebito reale.
+• Nessun dato reale di pagamento viene processato, memorizzato o inviato a provider esterni.
+• Le transazioni mostrate in app sono esclusivamente simulate e non producono movimenti finanziari reali.
+• In caso di incongruenze nel riepilogo dei pagamenti mock, gli utenti possono segnalarle tramite i canali di assistenza dell’app.
 
 5. Politiche di cancellazione
 
