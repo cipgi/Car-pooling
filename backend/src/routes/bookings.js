@@ -21,14 +21,18 @@ const messageSchema = Joi.object({
 });
 
 const driverSpecialRequestDecisionSchema = Joi.object({
-  decision: Joi.string().valid('accept', 'reject', 'accept_with_surcharge').required(),
+  decision: Joi.string().valid('accept', 'reject').required(),
   reason: Joi.string().trim().allow('').max(500).default(''),
-  surchargeAmount: Joi.number().min(0).optional(),
 });
 
 const passengerSpecialRequestResponseSchema = Joi.object({
   accept: Joi.boolean().required(),
 });
+
+const passengerSpecialRequestPaymentSchema = Joi.object({
+  paymentMethod: Joi.string().trim().valid('card', 'paypal', 'apple_pay', 'google_pay').default('card'),
+  amount: Joi.number().greater(0).optional(),
+}).default({});
 
 const additionalRequestCreateSchema = Joi.object({
   summary: Joi.string().trim().min(3).max(500).required(),
@@ -259,6 +263,7 @@ router.get(
         $in: [
           'chat',
           'announcement',
+          'system',
           'special_request_notification',
           'special_request_driver_decision',
           'special_request_passenger_decision',
@@ -626,7 +631,7 @@ router.post(
   validate(driverSpecialRequestDecisionSchema),
   asyncHandler(async (req, res) => {
     const { bookingId } = req.params;
-    const { decision, reason, surchargeAmount } = req.body;
+    const { decision, reason } = req.body;
 
     const booking = await Booking.findById(bookingId);
     if (!booking) {
@@ -656,15 +661,19 @@ router.post(
       return res.status(400).json({ message: 'Specifica una motivazione per il rifiuto' });
     }
 
-    if (decision === 'accept_with_surcharge' && (!Number.isFinite(Number(surchargeAmount)) || Number(surchargeAmount) <= 0)) {
-      return res.status(400).json({ message: 'Inserisci un sovrapprezzo valido maggiore di 0' });
-    }
-
     const now = new Date();
 
     if (decision === 'accept') {
-      booking.status = 'pending_special_request';
-      booking.specialRequest.status = 'surcharge_proposed';
+      if (ride.seats < booking.seats) {
+        return res.status(409).json({ message: 'Posti esauriti' });
+      }
+
+      if (ride.luggage < Number(booking.luggage || 0)) {
+        return res.status(409).json({ message: 'Spazio valigie insufficiente' });
+      }
+
+      booking.status = 'pending';
+      booking.specialRequest.status = 'accepted';
       booking.specialRequest.driverResponseReason = reason || '';
       booking.specialRequest.surchargeAmount = 0;
       booking.specialRequest.driverDecisionAt = now;
@@ -682,17 +691,21 @@ router.post(
         booking: booking._id,
         sender: req.user._id,
         type: 'special_request_driver_decision',
-        text: 'Richiesta speciale accettata dal driver. Il passeggero puo procedere al pagamento.',
+        text: 'Richiesta speciale accettata dal driver. Completa il pagamento per confermare.',
         metadata: {
           bookingId: booking._id,
-          decision: 'surcharge_proposed',
+          decision: 'accepted',
           reason: reason || '',
           surchargeAmount: 0,
+          requiresPayment: true,
         },
         timestamp: now,
       });
 
-      return res.json({ message: 'Richiesta speciale accettata. In attesa pagamento passeggero.', booking });
+      return res.json({
+        message: 'Richiesta speciale accettata. In attesa di pagamento passeggero.',
+        booking,
+      });
     }
 
     if (decision === 'reject') {
@@ -708,7 +721,7 @@ router.post(
         booking: booking._id,
         sender: req.user._id,
         type: 'special_request_driver_decision',
-        text: `Richiesta speciale rifiutata dal driver: ${reason}`,
+        text: `Richiesta speciale rifiutata dal driver: ${reason}. Prenotazione terminata.`,
         metadata: {
           bookingId: booking._id,
           decision: 'rejected',
@@ -720,40 +733,89 @@ router.post(
 
       return res.json({ message: 'Richiesta speciale rifiutata', booking });
     }
+    return res.status(400).json({ message: 'Decisione non valida' });
+  })
+);
 
-    const roundedSurcharge = roundCurrency(surchargeAmount);
-    booking.status = 'pending_special_request';
-    booking.specialRequest.status = 'surcharge_proposed';
-    booking.specialRequest.driverResponseReason = reason || '';
-    booking.specialRequest.surchargeAmount = roundedSurcharge;
-    booking.specialRequest.driverDecisionAt = now;
+router.post(
+  '/:bookingId/special-request/pay',
+  authenticate,
+  requireIdentityVerified,
+  validate(passengerSpecialRequestPaymentSchema),
+  asyncHandler(async (req, res) => {
+    const { bookingId } = req.params;
 
-    booking.pricing.specialRequestSurchargeAmount = roundedSurcharge;
-    booking.pricing.totalAmount = roundCurrency(
-      Number(booking.pricing.baseAmount || 0) +
-      Number(booking.pricing.luggageSurchargeAmount || 0) +
-      roundedSurcharge
-    );
-    booking.price = booking.pricing.totalAmount;
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Prenotazione non trovata' });
+    }
 
-    await booking.save();
+    if (booking.passengerId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo il passeggero puo procedere al pagamento' });
+    }
+
+    const currentSpecialStatus = booking.specialRequest?.status;
+    const currentBookingStatus = String(booking.status || '').toLowerCase();
+    if (
+      (currentBookingStatus !== 'pending' && currentBookingStatus !== 'pending_special_request')
+      || currentSpecialStatus !== 'accepted'
+    ) {
+      return res.status(409).json({ message: 'Nessun pagamento in attesa per questa richiesta speciale' });
+    }
+
+    const ride = await Ride.findById(booking.ride);
+    await markRideCompletedIfPast(ride);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa associata non trovata' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(400).json({ message: 'La corsa non consente aggiornamenti' });
+    }
+
+    const reserveResult = reserveRideCapacity(ride, booking);
+    if (!reserveResult.ok) {
+      return res.status(409).json({ message: reserveResult.message });
+    }
+
+    const now = new Date();
+    booking.status = 'confirmed';
+    booking.specialRequest.passengerDecisionAt = now;
+
+    await Promise.all([ride.save(), booking.save()]);
+
+    const passenger = await User.findById(booking.passengerId).select('name').lean();
+    const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
 
     await Message.create({
       ride: ride._id,
       booking: booking._id,
-      sender: req.user._id,
-      type: 'special_request_driver_decision',
-      text: `Richiesta speciale accettata con sovrapprezzo di €${roundedSurcharge.toFixed(2)}.`,
+      sender: booking.passengerId,
+      type: 'special_request_passenger_decision',
+      text: 'Pagamento completato dal passeggero. Prenotazione confermata.',
       metadata: {
         bookingId: booking._id,
-        decision: 'surcharge_proposed',
-        reason: reason || '',
-        surchargeAmount: roundedSurcharge,
+        decision: 'payment_confirmed',
       },
       timestamp: now,
     });
 
-    return res.json({ message: 'Sovrapprezzo proposto al passeggero', booking });
+    await Message.create({
+      ride: ride._id,
+      booking: booking._id,
+      sender: booking.passengerId,
+      type: 'system',
+      text: `${passengerName} si è unito al viaggio!`,
+      metadata: {
+        event: 'passenger_joined',
+        bookingId: booking._id.toString(),
+        passengerId: booking.passengerId.toString(),
+        passengerName,
+      },
+      timestamp: now,
+    });
+
+    return res.json({ message: 'Pagamento completato. Prenotazione confermata.', booking });
   })
 );
 
@@ -791,11 +853,11 @@ router.post(
 
     const now = new Date();
 
-    if (accept) {
-      const reserveResult = reserveRideCapacity(ride, booking);
-      if (!reserveResult.ok) {
-        return res.status(409).json({ message: reserveResult.message });
-      }
+      if (accept) {
+        const reserveResult = reserveRideCapacity(ride, booking);
+        if (!reserveResult.ok) {
+          return res.status(409).json({ message: reserveResult.message });
+        }
 
       booking.status = 'confirmed';
       booking.specialRequest.status = 'surcharge_accepted';
@@ -803,22 +865,40 @@ router.post(
 
       await Promise.all([ride.save(), booking.save()]);
 
-      await Message.create({
-        ride: ride._id,
-        booking: booking._id,
-        sender: req.user._id,
-        type: 'special_request_passenger_decision',
-        text: 'Pagamento completato dal passeggero. Prenotazione confermata.',
-        metadata: {
-          bookingId: booking._id,
-          decision: 'payment_confirmed',
-          surchargeAmount: booking.specialRequest?.surchargeAmount || 0,
-        },
-        timestamp: now,
-      });
+        await Message.create({
+          ride: ride._id,
+          booking: booking._id,
+          sender: req.user._id,
+          type: 'special_request_passenger_decision',
+          text: 'Pagamento completato dal passeggero. Prenotazione confermata.',
+          metadata: {
+            bookingId: booking._id,
+            decision: 'payment_confirmed',
+            surchargeAmount: booking.specialRequest?.surchargeAmount || 0,
+          },
+          timestamp: now,
+        });
 
-      return res.json({ message: 'Pagamento completato. Prenotazione confermata.', booking });
-    }
+        const passenger = await User.findById(booking.passengerId).select('name').lean();
+        const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
+
+        await Message.create({
+          ride: ride._id,
+          booking: booking._id,
+          sender: booking.passengerId,
+          type: 'system',
+          text: `${passengerName} si è unito al viaggio!`,
+          metadata: {
+            event: 'passenger_joined',
+            bookingId: booking._id.toString(),
+            passengerId: booking.passengerId.toString(),
+            passengerName,
+          },
+          timestamp: now,
+        });
+
+        return res.json({ message: 'Pagamento completato. Prenotazione confermata.', booking });
+      }
 
     booking.status = 'cancelled';
     booking.specialRequest.status = 'surcharge_rejected';

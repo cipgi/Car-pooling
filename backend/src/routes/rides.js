@@ -33,7 +33,8 @@ const DEFAULT_LUGGAGE_SURCHARGE_SERVICE_FEE_EUR = 0.5;
 const DEFAULT_FUEL_COST_PER_KM_EUR = 0.18;
 const DEFAULT_TOLL_COST_PER_MOTORWAY_KM_EUR = 0.09;
 const DEFAULT_TOLL_FIXED_ACCESS_EUR = 1;
-const DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR = 1;
+const DEFAULT_SERVICE_FEE_MIN_PER_PASSENGER_EUR = 0.5;
+const DEFAULT_SERVICE_FEE_MAX_PER_PASSENGER_EUR = 3;
 const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
@@ -302,12 +303,21 @@ function computeRidePricing({ distanceMeters, motorwayDistanceMeters = 0, seats,
 
   const baseTripCost = roundCurrency(resolvedFuelCost + resolvedTollCost);
   const serviceFeeRate = distanceKm > 40 ? 0.3 : 0.2;
-  const splitPeopleCount = Math.max(1, Number(seats || 0) + 1);
   const variableServiceFeeAmount = roundCurrency(baseTripCost * serviceFeeRate);
-  const minimumServiceFeeAmount = roundCurrency(DEFAULT_SERVICE_FEE_MIN_PER_TRIP_EUR);
-  const serviceFeeAmount = Math.max(variableServiceFeeAmount, minimumServiceFeeAmount);
+  const passengerCount = Math.max(1, Number(seats || 0));
+  const splitPeopleCount = passengerCount + 1;
+  const basePerPerson = roundCurrency(baseTripCost / splitPeopleCount);
+
+  const rawServiceFeePerPassenger = variableServiceFeeAmount / passengerCount;
+  const serviceFeePerPassenger = roundCurrency(Math.max(
+    DEFAULT_SERVICE_FEE_MIN_PER_PASSENGER_EUR,
+    Math.min(DEFAULT_SERVICE_FEE_MAX_PER_PASSENGER_EUR, rawServiceFeePerPassenger),
+  ));
+  const minimumServiceFeeAmount = roundCurrency(DEFAULT_SERVICE_FEE_MIN_PER_PASSENGER_EUR * passengerCount);
+  const maximumServiceFeeAmount = roundCurrency(DEFAULT_SERVICE_FEE_MAX_PER_PASSENGER_EUR * passengerCount);
+  const serviceFeeAmount = roundCurrency(serviceFeePerPassenger * passengerCount);
   const grossTripCost = roundCurrency(baseTripCost + serviceFeeAmount);
-  const pricePerPerson = roundCurrency(grossTripCost / splitPeopleCount);
+  const pricePerPerson = roundCurrency(basePerPerson + serviceFeePerPassenger);
 
   return {
     distanceKm: Number(distanceKm.toFixed(2)),
@@ -316,8 +326,12 @@ function computeRidePricing({ distanceMeters, motorwayDistanceMeters = 0, seats,
     tollCost: roundCurrency(resolvedTollCost),
     baseTripCost,
     serviceFeeRate,
+    basePerPerson,
+    passengerCount,
+    serviceFeePerPassenger,
     serviceFeeAmount,
     minimumServiceFeeAmount,
+    maximumServiceFeeAmount,
     grossTripCost,
     splitPeopleCount,
     pricePerPerson,
@@ -580,6 +594,7 @@ async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId,
     distanceValue: Math.max(1000, Math.round(haversineMeters)),
     durationValue: Math.max(600, Math.round((haversineMeters / 1000) / 70 * 3600)),
     motorwayDistanceValue: Math.round(Math.max(1000, haversineMeters) * DEFAULT_MOTORWAY_DISTANCE_SHARE),
+    tollCostValue: undefined,
   };
 
   if (!GOOGLE_PLACES_API_KEY) {
@@ -587,31 +602,68 @@ async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId,
   }
 
   try {
-    const origin = fromPlaceId ? `place_id:${fromPlaceId}` : `${fromLat},${fromLng}`;
-    const destination = toPlaceId ? `place_id:${toPlaceId}` : `${toLat},${toLng}`;
+    const waypointFrom = fromPlaceId
+      ? { placeId: fromPlaceId }
+      : { location: { latLng: { latitude: fromLat, longitude: fromLng } } };
+    const waypointTo = toPlaceId
+      ? { placeId: toPlaceId }
+      : { location: { latLng: { latitude: toLat, longitude: toLng } } };
 
-    const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin}&destination=${destination}&key=${GOOGLE_PLACES_API_KEY}`;
-    const response = await fetch(url);
-    const data = await response.json();
+    const url = 'https://routes.googleapis.com/directions/v2:computeRoutes';
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': GOOGLE_PLACES_API_KEY,
+        'x-goog-fieldmask': 'routes.distanceMeters,routes.duration,routes.travelAdvisory.tollInfo,routes.legs.travelAdvisory.tollInfo',
+      },
+      body: JSON.stringify({
+        origin: waypointFrom,
+        destination: waypointTo,
+        travelMode: 'DRIVE',
+        routingPreference: 'TRAFFIC_AWARE',
+        computeAlternativeRoutes: false,
+        units: 'METRIC',
+        languageCode: 'it-IT',
+        extraComputations: ['TOLLS'],
+      }),
+    });
 
-    if (data.status === 'OK' && data.routes && data.routes.length > 0) {
-      const leg = data.routes[0].legs[0];
-      const steps = Array.isArray(leg?.steps) ? leg.steps : [];
-      const motorwayDistanceValue = steps.reduce((sum, step) => {
-        if (!isLikelyMotorwayStep(step)) {
-          return sum;
-        }
-        return sum + Number(step?.distance?.value || 0);
-      }, 0);
-
-      metrics = {
-        distanceValue: Number(leg.distance?.value || 0),
-        durationValue: Number(leg.duration?.value || 0),
-        motorwayDistanceValue: Number(motorwayDistanceValue || 0),
-      };
+    if (!response.ok) {
+      console.error('Google Routes API error', { status: response.status });
+      return metrics;
     }
+
+    const data = await response.json();
+    const primaryRoute = Array.isArray(data?.routes) ? data.routes[0] : null;
+    if (!primaryRoute) {
+      return metrics;
+    }
+
+    const distanceValue = Number(primaryRoute?.distanceMeters || 0);
+    const durationSeconds = String(primaryRoute?.duration || '').endsWith('s')
+      ? Number.parseFloat(String(primaryRoute.duration).slice(0, -1))
+      : Number(primaryRoute?.duration || 0);
+
+    const estimatedPrices = primaryRoute?.travelAdvisory?.tollInfo?.estimatedPrice;
+    const legEstimatedPrices = Array.isArray(primaryRoute?.legs)
+      ? primaryRoute.legs.flatMap(leg => (leg?.travelAdvisory?.tollInfo?.estimatedPrice || []))
+      : [];
+    const tollCandidates = Array.isArray(estimatedPrices) && estimatedPrices.length > 0 ? estimatedPrices : legEstimatedPrices;
+    const eurCandidate = tollCandidates.find(item => String(item?.currencyCode || '').toUpperCase() === 'EUR');
+    const tollMoney = eurCandidate || tollCandidates[0];
+    const tollCostValue = tollMoney
+      ? roundCurrency(Number(tollMoney?.units || 0) + (Number(tollMoney?.nanos || 0) / 1e9))
+      : undefined;
+
+    metrics = {
+      distanceValue: Number.isFinite(distanceValue) && distanceValue > 0 ? distanceValue : metrics.distanceValue,
+      durationValue: Number.isFinite(durationSeconds) && durationSeconds > 0 ? Math.round(durationSeconds) : metrics.durationValue,
+      motorwayDistanceValue: Math.round((Number.isFinite(distanceValue) && distanceValue > 0 ? distanceValue : metrics.distanceValue) * DEFAULT_MOTORWAY_DISTANCE_SHARE),
+      tollCostValue,
+    };
   } catch (err) {
-    console.error('Errore fetch Google Directions:', err);
+    console.error('Errore fetch Google Routes:', err);
   }
 
   return metrics;
@@ -742,12 +794,13 @@ router.post(
       cleanToPlaceId,
     );
 
+    const resolvedTollCost = typeof tollCost === 'number' ? tollCost : metrics.tollCostValue;
     const tripPricing = computeRidePricing({
       distanceMeters: metrics.distanceValue,
       motorwayDistanceMeters: metrics.motorwayDistanceValue,
       seats,
       fuelCost,
-      tollCost,
+      tollCost: resolvedTollCost,
     });
 
     const ride = await Ride.create({
@@ -775,11 +828,15 @@ router.post(
         tollCost: tripPricing.tollCost,
         baseTripCost: tripPricing.baseTripCost,
         serviceFeeRate: tripPricing.serviceFeeRate,
+        passengerCount: tripPricing.passengerCount,
+        basePerPerson: tripPricing.basePerPerson,
+        serviceFeePerPassenger: tripPricing.serviceFeePerPassenger,
         serviceFeeAmount: tripPricing.serviceFeeAmount,
         grossTripCost: tripPricing.grossTripCost,
         splitPeopleCount: tripPricing.splitPeopleCount,
         pricePerPerson: tripPricing.pricePerPerson,
         minimumServiceFeeAmount: tripPricing.minimumServiceFeeAmount,
+        maximumServiceFeeAmount: tripPricing.maximumServiceFeeAmount,
       },
       status: 'scheduled',
     });
@@ -937,7 +994,7 @@ router.patch(
       motorwayDistanceMeters: metrics.motorwayDistanceValue,
       seats: totalSeats,
       fuelCost: req.body.fuelCost,
-      tollCost: req.body.tollCost,
+      tollCost: typeof req.body.tollCost === 'number' ? req.body.tollCost : metrics.tollCostValue,
     });
 
     const rideBefore = {
@@ -966,11 +1023,15 @@ router.patch(
       tollCost: tripPricing.tollCost,
       baseTripCost: tripPricing.baseTripCost,
       serviceFeeRate: tripPricing.serviceFeeRate,
+      passengerCount: tripPricing.passengerCount,
+      basePerPerson: tripPricing.basePerPerson,
+      serviceFeePerPassenger: tripPricing.serviceFeePerPassenger,
       serviceFeeAmount: tripPricing.serviceFeeAmount,
       grossTripCost: tripPricing.grossTripCost,
       splitPeopleCount: tripPricing.splitPeopleCount,
       pricePerPerson: tripPricing.pricePerPerson,
       minimumServiceFeeAmount: tripPricing.minimumServiceFeeAmount,
+      maximumServiceFeeAmount: tripPricing.maximumServiceFeeAmount,
     };
     ride.seats = totalSeats - bookedSeats;
     ride.luggage = totalLuggage - bookedLuggage;
@@ -1360,6 +1421,24 @@ router.post(
       User.findById(ride.driverId).select('name email'),
     ]);
 
+    if (!hasSpecialRequest) {
+      const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
+      await Message.create({
+        ride: ride._id,
+        booking: booking._id,
+        sender: userId,
+        type: 'system',
+        text: `${passengerName} si è unito al viaggio!`,
+        metadata: {
+          event: 'passenger_joined',
+          bookingId: booking._id.toString(),
+          passengerId: userId.toString(),
+          passengerName,
+        },
+        timestamp: new Date(),
+      });
+    }
+
     void sendBookingCreatedEmails({
       booking,
       ride: {
@@ -1378,7 +1457,7 @@ router.post(
 
     if (hasSpecialRequest) {
       return res.status(201).json({
-        message: 'Richiesta inviata al driver. Attendi risposta in chat prima del pagamento.',
+        message: 'Richiesta inviata al driver. Attendi risposta in chat (accettata o rifiutata).',
         booking,
       });
     }

@@ -942,7 +942,7 @@ const getStatusProps = status => {
 
 const isPendingTripStatus = (status) => {
   const normalized = String(status || '').toLowerCase();
-  return normalized === 'pending_special_request';
+  return normalized === 'pending_special_request' || normalized === 'pending';
 };
 
 const isConfirmedTripStatus = (status) => {
@@ -1237,6 +1237,7 @@ export default function App() {
   // Stato per il recap acquisto
   const [bookingModalVisible, setBookingModalVisible] = useState(false);
   const [selectedRide, setSelectedRide] = useState(null);
+  const [bookingActionLoading, setBookingActionLoading] = useState(false);
   const [bookingRequest, setBookingRequest] = useState({
     seats: '1',
     luggage: '0',
@@ -1247,7 +1248,7 @@ export default function App() {
   const [driverReviewsLoading, setDriverReviewsLoading] = useState(false);
   const [driverReviewsError, setDriverReviewsError] = useState('');
   const [pendingReviewTarget, setPendingReviewTarget] = useState(null);
-  const [reviewForm, setReviewForm] = useState({ rating: 0, comment: '' });
+  const [reviewForm, setReviewForm] = useState({ rating: 0 });
   const [reviewSubmissionStatus, setReviewSubmissionStatus] = useState({ loading: false, error: '', success: '' });
   const [missingReviewReminder, setMissingReviewReminder] = useState(null);
   const [tripStatusFilter, setTripStatusFilter] = useState('all');
@@ -2545,70 +2546,76 @@ export default function App() {
 
   // 2. Scatta quando premi "Paga" (o invia richiesta speciale) nel modale
   const handleConfirmPurchase = async () => {
-    if (!selectedRide) return;
+    if (!selectedRide || bookingActionLoading) return;
 
-    const seats = Number.parseInt(bookingRequest.seats, 10);
-    const luggage = Number.parseInt(bookingRequest.luggage, 10);
-    const specialRequest = bookingRequest.specialRequest.trim();
-    const paymentMethod = bookingRequest.paymentMethod || 'card';
+    setBookingActionLoading(true);
 
-    if (!Number.isInteger(seats) || seats < 1) {
-      setActionMessage('Inserisci un numero di posti valido.');
-      Alert.alert('Errore', 'Inserisci un numero di posti valido.');
-      return;
-    }
+    try {
+      const seats = Number.parseInt(bookingRequest.seats, 10);
+      const luggage = Number.parseInt(bookingRequest.luggage, 10);
+      const specialRequest = bookingRequest.specialRequest.trim();
+      const paymentMethod = bookingRequest.paymentMethod || 'card';
 
-    if (!Number.isInteger(luggage) || luggage < 0) {
-      setActionMessage('Inserisci un numero di valigie valido.');
-      Alert.alert('Errore', 'Inserisci un numero di valigie valido.');
-      return;
-    }
-
-    if (typeof selectedRide.seatsLeft === 'number' && seats > selectedRide.seatsLeft) {
-      setActionMessage('I posti richiesti superano la disponibilita della corsa.');
-      Alert.alert('Posti insufficienti', 'I posti richiesti superano la disponibilita della corsa.');
-      return;
-    }
-
-    if (typeof selectedRide.luggageLeft === 'number' && luggage > selectedRide.luggageLeft) {
-      setActionMessage('Le valigie richieste superano la disponibilita della corsa.');
-      Alert.alert('Bagagliaio insufficiente', 'Le valigie richieste superano la disponibilita della corsa.');
-      return;
-    }
-
-    const rideId = selectedRide._id || selectedRide.id;
-    const estimatedTotal = Number(selectedRide?.priceValue || 0) * seats + (luggage * DEFAULT_LUGGAGE_SURCHARGE_EUR);
-
-    if (!specialRequest) {
-      try {
-        setActionMessage('Autorizzazione pagamento mock in corso...');
-        await processMockCheckout({
-          rideId: String(rideId),
-          seats,
-          luggage,
-          specialRequest,
-          amount: estimatedTotal,
-          paymentMethod,
-        });
-      } catch (error) {
-        setActionMessage(error.message || 'Pagamento mock non riuscito.');
-        Alert.alert('Pagamento non riuscito', error.message || 'Riprova tra poco.');
+      if (!Number.isInteger(seats) || seats < 1) {
+        setActionMessage('Inserisci un numero di posti valido.');
+        Alert.alert('Errore', 'Inserisci un numero di posti valido.');
         return;
       }
-    }
 
-    const completed = await handleBookRide(rideId, {
-      seats,
-      luggage,
-      specialRequest,
-      paymentMethod,
-      paymentAmount: estimatedTotal,
-    });
+      if (!Number.isInteger(luggage) || luggage < 0) {
+        setActionMessage('Inserisci un numero di valigie valido.');
+        Alert.alert('Errore', 'Inserisci un numero di valigie valido.');
+        return;
+      }
 
-    if (completed) {
-      setBookingModalVisible(false);
-      setSelectedRide(null);
-      setBookingRequest({ seats: '1', luggage: '0', specialRequest: '', paymentMethod: 'card' });
+      if (typeof selectedRide.seatsLeft === 'number' && seats > selectedRide.seatsLeft) {
+        setActionMessage('I posti richiesti superano la disponibilita della corsa.');
+        Alert.alert('Posti insufficienti', 'I posti richiesti superano la disponibilita della corsa.');
+        return;
+      }
+
+      if (typeof selectedRide.luggageLeft === 'number' && luggage > selectedRide.luggageLeft) {
+        setActionMessage('Le valigie richieste superano la disponibilita della corsa.');
+        Alert.alert('Bagagliaio insufficiente', 'Le valigie richieste superano la disponibilita della corsa.');
+        return;
+      }
+
+      const rideId = selectedRide._id || selectedRide.id;
+      const estimatedTotal = Number(selectedRide?.priceValue || 0) * seats + (luggage * DEFAULT_LUGGAGE_SURCHARGE_EUR);
+
+      if (!specialRequest) {
+        try {
+          setActionMessage('Autorizzazione pagamento mock in corso...');
+          await processMockCheckout({
+            rideId: String(rideId),
+            seats,
+            luggage,
+            specialRequest,
+            amount: estimatedTotal,
+            paymentMethod,
+          });
+        } catch (error) {
+          setActionMessage(error.message || 'Pagamento mock non riuscito.');
+          Alert.alert('Pagamento non riuscito', error.message || 'Riprova tra poco.');
+          return;
+        }
+      }
+
+      const completed = await handleBookRide(rideId, {
+        seats,
+        luggage,
+        specialRequest,
+        paymentMethod,
+        paymentAmount: estimatedTotal,
+      });
+
+      if (completed) {
+        setBookingModalVisible(false);
+        setSelectedRide(null);
+        setBookingRequest({ seats: '1', luggage: '0', specialRequest: '', paymentMethod: 'card' });
+      }
+    } finally {
+      setBookingActionLoading(false);
     }
   };
 
@@ -2618,7 +2625,7 @@ export default function App() {
     }
 
     setPendingReviewTarget(trip);
-    setReviewForm({ rating: 0, comment: '' });
+    setReviewForm({ rating: 0 });
     setReviewSubmissionStatus({ loading: false, error: '', success: '' });
   }, []);
 
@@ -2648,7 +2655,6 @@ export default function App() {
       const payload = await reviewsClient.submitReview({
         bookingId,
         rating: reviewForm.rating,
-        comment: reviewForm.comment,
       });
 
       const moderationLabel = deriveReviewModerationLabel(payload?.review?.status);
@@ -3165,11 +3171,17 @@ export default function App() {
         const bookingStatus = String(booking.status || '').toLowerCase();
         const specialStatus = String(booking.specialRequestStatus || '').toLowerCase();
         const passengerId = resolveEntityId(booking.passengerId);
-        return bookingStatus === 'pending_special_request'
-          && specialStatus === 'surcharge_proposed'
-          && viewerId
-          && passengerId
-          && String(passengerId) === String(viewerId);
+        const isPassenger = viewerId && passengerId && String(passengerId) === String(viewerId);
+        if (!isPassenger) {
+          return false;
+        }
+
+        const needsSurchargePayment =
+          bookingStatus === 'pending_special_request' && specialStatus === 'surcharge_proposed';
+        const needsBasePayment =
+          bookingStatus === 'pending' && specialStatus === 'accepted';
+
+        return needsSurchargePayment || needsBasePayment;
       })
       .sort((left, right) => new Date(left.rawDate || 0).getTime() - new Date(right.rawDate || 0).getTime());
   }, [bookings, user?._id, user?.id]);
@@ -3679,7 +3691,7 @@ export default function App() {
     setChatNotificationsVisible(false);
   }, [bookings, chatBookings]);
 
-  const handleDriverSpecialRequestDecision = async ({ bookingId, decision, reason = '', surchargeAmount = 0 }) => {
+  const handleDriverSpecialRequestDecision = async ({ bookingId, decision, reason = '' }) => {
     if (!bookingId || !decision) {
       return;
     }
@@ -3702,10 +3714,9 @@ export default function App() {
         body: JSON.stringify({
           decision,
           reason,
-          surchargeAmount,
         }),
       });
-      setActionMessage('Decisione inviata al passeggero.');
+      setActionMessage('Decisione richiesta speciale applicata.');
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
       setChatError(error.message || 'Impossibile aggiornare la richiesta speciale.');
@@ -3745,12 +3756,85 @@ export default function App() {
     }
   };
 
+  const handlePassengerSpecialRequestPayment = async ({ bookingId, paymentMethod = 'card' }) => {
+    if (!bookingId) {
+      return;
+    }
+
+    if (useMockData) {
+      setActionMessage('Pagamento completato (demo).');
+      return;
+    }
+
+    if (authToken && !isVerified) {
+      setChatError('Completa la verifica del profilo per completare il pagamento.');
+      return;
+    }
+
+    const bookingHint = bookings.find(item => String(item.id || item.bookingId) === String(bookingId))
+      || chatBookings.find(item => String(item.id || item.bookingId) === String(bookingId))
+      || null;
+
+    const rideId = bookingHint?.rideId;
+    const seats = Number(bookingHint?.seats || 1);
+    const luggage = Number(bookingHint?.luggage || 0);
+    const specialRequest = String(bookingHint?.specialRequestText || bookingHint?.specialRequest?.text || '').trim();
+    const amount = Number(bookingHint?.priceValue || 0);
+
+    if (!rideId) {
+      setChatError('RideId non disponibile per il pagamento.');
+      return;
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setChatError('Importo pagamento non valido.');
+      return;
+    }
+
+    setChatError('');
+    setChatActionLoading(true);
+    try {
+      setActionMessage('Autorizzazione pagamento mock in corso...');
+      await processMockCheckout({
+        rideId: String(rideId),
+        seats,
+        luggage,
+        specialRequest,
+        amount,
+        paymentMethod,
+      });
+
+      await apiFetch(`/bookings/${bookingId}/special-request/pay`, {
+        method: 'POST',
+        body: JSON.stringify({ paymentMethod, amount }),
+      });
+
+      setActionMessage('Pagamento completato. Prenotazione confermata.');
+      await Promise.all([fetchChatMessages(), loadData()]);
+    } catch (error) {
+      setChatError(error.message || 'Impossibile completare il pagamento.');
+    } finally {
+      setChatActionLoading(false);
+    }
+  };
+
   const handlePaySpecialRequestFromHome = useCallback(async (bookingId) => {
     if (!bookingId) {
       return;
     }
+
+    const bookingHint = bookings.find(item => String(item.id || item.bookingId) === String(bookingId))
+      || chatBookings.find(item => String(item.id || item.bookingId) === String(bookingId))
+      || null;
+    const specialStatus = String(bookingHint?.specialRequestStatus || '').toLowerCase();
+
+    if (specialStatus === 'accepted') {
+      await handlePassengerSpecialRequestPayment({ bookingId, paymentMethod: 'card' });
+      return;
+    }
+
     await handlePassengerSpecialRequestResponse({ bookingId, accept: true });
-  }, [handlePassengerSpecialRequestResponse]);
+  }, [bookings, chatBookings, handlePassengerSpecialRequestPayment, handlePassengerSpecialRequestResponse]);
 
   const updateBookingCollections = useCallback((bookingId, updater) => {
     if (!bookingId || typeof updater !== 'function') {
@@ -4593,7 +4677,7 @@ export default function App() {
             onCompleteRide={handleCompleteRide}
             rideLifecycleLoading={rideLifecycleLoading}
             onDriverSpecialRequestDecision={handleDriverSpecialRequestDecision}
-            onPassengerSpecialRequestResponse={handlePassengerSpecialRequestResponse}
+            onPassengerSpecialRequestPayment={handlePassengerSpecialRequestPayment}
             actionLoading={chatActionLoading}
             notifications={chatNotifications}
             notificationsLoading={chatNotificationsLoading}
@@ -5254,7 +5338,7 @@ export default function App() {
                     </View>
                     {bookingRequest.specialRequest.trim() ? (
                       <Text style={styles.subtleText}>
-                        Se inserisci una richiesta speciale il pagamento resta in attesa finche il driver non risponde in chat.
+                        Se inserisci una richiesta speciale, il driver dovrà accettarla o rifiutarla in chat.
                       </Text>
                     ) : null}
                   </View>
@@ -5300,10 +5384,15 @@ export default function App() {
                   <TouchableOpacity
                     style={[styles.btn, styles.btnPrimary]}
                     onPress={handleConfirmPurchase}
+                    disabled={bookingActionLoading}
                   >
-                    <Text style={styles.btnTextPrimary}>
-                      {bookingRequest.specialRequest.trim() ? 'Invia richiesta' : 'Paga'}
-                    </Text>
+                    {bookingActionLoading ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.btnTextPrimary}>
+                        {bookingRequest.specialRequest.trim() ? 'Invia richiesta' : 'Paga'}
+                      </Text>
+                    )}
                   </TouchableOpacity>
                 </>
               )}
@@ -5410,14 +5499,6 @@ function HomeScreen({
               </TouchableOpacity>
             ))}
           </View>
-          <TextInput
-            style={[styles.inputField, { minHeight: 80, textAlignVertical: 'top' }]}
-            multiline
-            value={reviewForm.comment}
-            onChangeText={value => onChangeReviewForm('comment', value)}
-            placeholder="Commento opzionale"
-            placeholderTextColor="#64748b"
-          />
           {reviewSubmissionStatus.error ? <Text style={styles.errorText}>{reviewSubmissionStatus.error}</Text> : null}
           {reviewSubmissionStatus.success ? <Text style={styles.successText}>{reviewSubmissionStatus.success}</Text> : null}
           {pendingReviewTarget.reviewStatus ? (
@@ -6394,7 +6475,7 @@ function ChatScreen({
   onCompleteRide,
   rideLifecycleLoading,
   onDriverSpecialRequestDecision,
-  onPassengerSpecialRequestResponse,
+  onPassengerSpecialRequestPayment,
   actionLoading,
   notifications = [],
   notificationsLoading,
@@ -6617,11 +6698,11 @@ function ChatScreen({
     && activeBookingStatus === 'pending_special_request'
     && activeSpecialRequestStatus === 'pending_driver_review'
   );
-  const canPassengerPaySpecialRequest = Boolean(
+  const canPassengerPayAcceptedSpecialRequest = Boolean(
     resolvedActiveBookingId
     && isCurrentUserPassengerForActiveBooking
-    && activeBookingStatus === 'pending_special_request'
-    && activeSpecialRequestStatus === 'surcharge_proposed'
+    && (activeBookingStatus === 'pending' || activeBookingStatus === 'pending_special_request')
+    && activeSpecialRequestStatus === 'accepted'
   );
   const pendingSpecialReasonKey = `pending-special-${resolvedActiveBookingId || 'none'}`;
 
@@ -6654,16 +6735,15 @@ function ChatScreen({
             <View style={styles.chatNotificationsPanel}>
               <View style={styles.cardHeader}>
                 <Text style={styles.summaryLabel}>Nuovi messaggi</Text>
-                {notificationsLoading ? <ActivityIndicator color="#0a8f4b" size="small" /> : null}
               </View>
               {!notifications.length ? <Text style={styles.subtleText}>Nessuna notifica non letta.</Text> : null}
               <ScrollView style={{ maxHeight: 220 }}>
                 {notifications.map((item) => (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={styles.notificationItem}
-                    onPress={() => onOpenNotification?.(item)}
-                  >
+	                  <TouchableOpacity
+	                    key={item.id}
+	                    style={styles.notificationItem}
+	                    onPress={() => onOpenNotification?.(item)}
+	                  >
                     <Text style={styles.summaryLabel}>{resolveSenderLabel(item)}</Text>
                     <Text style={styles.subtleText}>{item.routeLabel}</Text>
                     <Text style={styles.subtleText}>{item.text}</Text>
@@ -6763,25 +6843,24 @@ function ChatScreen({
             ) : null}
           </View>
 
-          {!showPrivateChat ? (
-            <>
-              <View style={styles.chatAnnouncementCard}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.summaryLabel}>Avvisi corsa</Text>
-              <TouchableOpacity style={styles.linkButton} onPress={onRefreshAnnouncements}>
-                <Text style={styles.link}>Aggiorna</Text>
-              </TouchableOpacity>
-            </View>
-            {announcementsLoading ? <ActivityIndicator color="#0a8f4b" /> : null}
-            {announcementsError ? <Text style={styles.errorText}>{announcementsError}</Text> : null}
-            <ScrollView style={{ maxHeight: 160 }}>
-              {!announcements?.length ? <Text style={styles.subtleText}>Nessun avviso pubblicato.</Text> : null}
-              {announcements?.map((item, index) => (
-                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
-                  <Text style={styles.messageAuthor}>{item.sender?.name || 'Autista'}</Text>
-                  <Text style={styles.messageText}>{item.text}</Text>
-                  <Text style={styles.messageTime}>{formatTime(item.timestamp || item.createdAt)}</Text>
-                </View>
+	          {!showPrivateChat ? (
+	            <>
+	              <View style={styles.chatAnnouncementCard}>
+	                <View style={styles.cardHeader}>
+	                  <Text style={styles.summaryLabel}>Avvisi corsa</Text>
+	                  <TouchableOpacity style={styles.linkButton} onPress={onRefreshAnnouncements}>
+	                    <Text style={styles.link}>Aggiorna</Text>
+	                  </TouchableOpacity>
+	                </View>
+	                {announcementsError ? <Text style={styles.errorText}>{announcementsError}</Text> : null}
+	                <ScrollView style={{ maxHeight: 160 }}>
+	                  {!announcements?.length ? <Text style={styles.subtleText}>Nessun avviso pubblicato.</Text> : null}
+	                  {announcements?.map((item, index) => (
+	                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
+	                  <Text style={styles.messageAuthor}>{item.sender?.name || 'Autista'}</Text>
+	                  <Text style={styles.messageText}>{item.text}</Text>
+	                  <Text style={styles.messageTime}>{formatTime(item.timestamp || item.createdAt)}</Text>
+	                </View>
               ))}
             </ScrollView>
             {isCurrentUserDriverForThread ? (
@@ -6911,18 +6990,18 @@ function ChatScreen({
                 </View>
               ) : null}
 
-              {canPassengerPaySpecialRequest ? (
+              {canPassengerPayAcceptedSpecialRequest ? (
                 <View style={styles.specialRequestDecisionCard}>
-                  <Text style={styles.summaryLabel}>Richiesta speciale approvata</Text>
+                  <Text style={styles.summaryLabel}>Pagamento richiesto</Text>
                   <Text style={styles.subtleText}>
-                    Completa il pagamento per confermare la prenotazione.
+                    Il driver ha accettato la tua richiesta speciale. Completa il pagamento per diventare passeggero confermato.
                   </Text>
                   <TouchableOpacity
                     style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                    onPress={() => onPassengerSpecialRequestResponse({ bookingId: resolvedActiveBookingId, accept: true })}
+                    onPress={() => onPassengerSpecialRequestPayment?.({ bookingId: resolvedActiveBookingId, paymentMethod: 'card' })}
                     disabled={actionLoading}
                   >
-                    <Text style={styles.ctaText}>Procedi al pagamento</Text>
+                    <Text style={styles.ctaText}>Paga e conferma</Text>
                   </TouchableOpacity>
                 </View>
               ) : null}
@@ -6932,46 +7011,44 @@ function ChatScreen({
                   Seleziona un passeggero per aprire la chat privata.
                 </Text>
               ) : (
-                <>
-                  {loading ? <ActivityIndicator color="#0a8f4b" style={{ marginVertical: 8 }} /> : null}
-                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
-                  {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
-
-                  <ScrollView style={{ maxHeight: 260 }}>
-                    {messages.map((msg, index) => {
-                      const messageId = msg._id || msg.id || `msg-${index}`;
-                      const bookingId = getBookingIdFromMessage(msg);
+	                <>
+	                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
+	                  {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
+	
+	                  <ScrollView style={{ maxHeight: 260 }}>
+	                    {messages.map((msg, index) => {
+	                      const messageId = msg._id || msg.id || `msg-${index}`;
+	                      const bookingId = getBookingIdFromMessage(msg);
                       const linkedBooking = availableBookings.find(booking => (
                         String(booking.id) === String(bookingId)
                         || String(booking.bookingId) === String(bookingId)
                       )) || (activeBooking && String(activeBooking.id) === String(bookingId) ? activeBooking : null);
                       const author = resolveSenderLabel(msg, linkedBooking);
                       const senderId = resolveEntityId(msg.sender);
-                      const isSelf = Boolean(currentUserId && senderId && String(senderId) === String(currentUserId));
+                      const isSelf = Boolean(
+                        currentUserId
+                        && senderId
+                        && String(senderId) === String(currentUserId)
+                        && !isAutomatedChatMessage(msg.type)
+                      );
                       const bookingDriverId = resolveEntityId(linkedBooking?.driverId);
-                      const bookingPassengerId = resolveEntityId(linkedBooking?.passengerId);
                       const isCurrentUserDriverForBooking = Boolean(
                         currentUserId
                         && bookingDriverId
                         && String(bookingDriverId) === String(currentUserId)
                       );
-                      const isCurrentUserPassengerForBooking = Boolean(
-                        currentUserId
-                        && bookingPassengerId
-                        && String(bookingPassengerId) === String(currentUserId)
-                      );
-                      const decision = msg.metadata?.decision;
                       const isDriverSpecialRequest = Boolean(linkedBooking)
                         && isCurrentUserDriverForBooking
                         && msg.type === 'special_request_notification'
                         && linkedBooking.specialRequestStatus === 'pending_driver_review'
                         && !canDriverDecideSpecialRequest;
-                      const isPassengerSpecialPayment = Boolean(linkedBooking)
-                        && isCurrentUserPassengerForBooking
-                        && msg.type === 'special_request_driver_decision'
-                        && decision === 'surcharge_proposed'
-                        && linkedBooking.specialRequestStatus === 'surcharge_proposed'
-                        && !canPassengerPaySpecialRequest;
+                      const isPassengerJoinSystemMessage = msg.type === 'system'
+                        && String(msg.metadata?.event || '').toLowerCase() === 'passenger_joined';
+                      const joinedPassengerName = sanitizeSenderLabel(msg.metadata?.passengerName);
+                      const joinedPassengerId = resolveEntityId(msg.metadata?.passengerId);
+                      const passengerJoinText = joinedPassengerName
+                        ? `${joinedPassengerName} si è unito al viaggio!`
+                        : (msg.text || msg.message || '');
 
                       return (
                         <View
@@ -6982,7 +7059,21 @@ function ChatScreen({
                           {msg.type && msg.type !== 'chat' ? (
                             <Text style={styles.messageTypeBadge}>{getMessageTypeLabel(msg.type)}</Text>
                           ) : null}
-                          <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+                          {isPassengerJoinSystemMessage ? (
+                            <Text style={styles.messageText}>
+                              {joinedPassengerName && joinedPassengerId ? (
+                                <Text
+                                  style={styles.messageInlineProfileLink}
+                                  onPress={() => onOpenPublicProfile?.(joinedPassengerId, joinedPassengerName)}
+                                >
+                                  {joinedPassengerName}
+                                </Text>
+                              ) : null}
+                              <Text>{joinedPassengerName ? ' si è unito al viaggio!' : passengerJoinText}</Text>
+                            </Text>
+                          ) : (
+                            <Text style={styles.messageText}>{msg.text || msg.message}</Text>
+                          )}
 
                           {isDriverSpecialRequest && bookingId ? (
                             <View style={styles.specialRequestActions}>
@@ -7014,32 +7105,6 @@ function ChatScreen({
                                   disabled={actionLoading}
                                 >
                                   <Text style={styles.ctaText}>Rifiuta</Text>
-                                </TouchableOpacity>
-                              </View>
-                            </View>
-                          ) : null}
-
-                          {isPassengerSpecialPayment && bookingId ? (
-                            <View style={styles.specialRequestActions}>
-                              <Text style={styles.subtleText}>
-                                {Number(msg.metadata?.surchargeAmount || 0) > 0
-                                  ? `Richiesta approvata. Totale extra da pagare: €${Number(msg.metadata?.surchargeAmount || 0).toFixed(2)}`
-                                  : 'Richiesta approvata dal driver. Procedi al pagamento per confermare la corsa.'}
-                              </Text>
-                              <View style={styles.inlineInputs}>
-                                <TouchableOpacity
-                                  style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                                  onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: true })}
-                                  disabled={actionLoading}
-                                >
-                                  <Text style={styles.ctaText}>Procedi al pagamento</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                  style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
-                                  onPress={() => onPassengerSpecialRequestResponse({ bookingId, accept: false })}
-                                  disabled={actionLoading}
-                                >
-                                  <Text style={styles.ctaText}>Rifiuta richiesta</Text>
                                 </TouchableOpacity>
                               </View>
                             </View>
@@ -8141,6 +8206,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   messageText: { color: '#111827', marginBottom: 6 },
+  messageInlineProfileLink: { color: '#0a8f4b', fontWeight: '700', textDecorationLine: 'underline' },
   messageTime: { color: '#6b7280', fontSize: 12, textAlign: 'right' },
   additionalRequestPanel: {
     marginBottom: 12,

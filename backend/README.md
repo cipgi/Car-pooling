@@ -23,7 +23,7 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
    - `PII_ENCRYPTION_KEY`: chiave base64 da 32 byte per cifrare dati sensibili (AES-256-GCM)
    - `PII_ENCRYPTION_KEY_ID`: identificativo della chiave attiva (usato per la rotazione)
    - `PII_ENCRYPTION_PREVIOUS_KEYS`: lista `keyId:base64` separata da virgole per decifrare dati storici
-   - `GOOGLE_PLACES_API_KEY`: chiave API Google Places (autocomplete indirizzi lato server)
+   - `GOOGLE_PLACES_API_KEY`: chiave Google Maps Platform (Places + Geocoding + Routes: distanza/durata e stima pedaggi)
    - Opzionale ma consigliato: metti i segreti locali in `backend/.env.local` (sovrascrive `.env` in sviluppo)
 2. Installa le dipendenze del workspace dalla root del monorepo:
    ```bash
