@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
+import Joi from 'joi';
 import jwt from 'jsonwebtoken';
 import {
   OAUTH_GOOGLE_CLIENT_ID,
@@ -39,6 +40,14 @@ const ALLOWED_DRIVER_DOC_MIME_TYPES = new Set([
 ]);
 const DRIVER_VERIFICATION_ACTIVE_STATUSES = ['submitted', 'in_review'];
 const UNITN_EMAIL_DOMAINS = ['@unitn.it', '@studenti.unitn.it'];
+const profileSettingsSchema = Joi.object({
+  bio: Joi.string().trim().allow('').max(800).default(''),
+  musicGenres: Joi.array().items(Joi.string().trim().min(1).max(60)).max(20).default([]),
+  talkativeness: Joi.string().valid('Tranquillo', 'Socievole').default('Tranquillo'),
+  petsAllowed: Joi.boolean().default(false),
+  studyPathType: Joi.string().trim().allow('').max(80).default(''),
+  studyCourseName: Joi.string().trim().allow('').max(180).default(''),
+});
 
 function normalizeDriverVerificationStatus(status) {
   if (status === 'denied') {
@@ -59,6 +68,22 @@ function serializeDriverVerificationRequest(request) {
     reviewedAt: request.review?.reviewedAt || null,
     reviewNotes: request.review?.notes || '',
   };
+}
+
+function normalizeProfileSettings(rawValue = {}) {
+  const { value, error } = profileSettingsSchema.validate(rawValue, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+
+  if (error) {
+    const details = error.details?.map((item) => item.message).join(', ');
+    const validationError = new Error(details || 'Profile settings non validi');
+    validationError.statusCode = 400;
+    throw validationError;
+  }
+
+  return value;
 }
 
 function resolveDriverVerificationOperatorEmail() {
@@ -822,6 +847,48 @@ router.get(
       verification: user.verification,
       gdpr: user.gdpr,
       driverVerification: serializeDriverVerificationRequest(latestDriverVerification),
+    });
+  })
+);
+
+router.patch(
+  '/me/profile-settings',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const nextSettings = normalizeProfileSettings(req.body || {});
+    req.user.profileSettings = nextSettings;
+    await req.user.save();
+
+    return res.json({
+      message: 'Profilo aggiornato con successo',
+      profileSettings: req.user.profileSettings,
+      user: req.user.toJSON(),
+    });
+  })
+);
+
+router.get(
+  '/users/:userId/public',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.params.userId)
+      .select('name role profileSettings driverRatingAvg driverRatingCount driverTrustScore')
+      .lean();
+
+    if (!user) {
+      return res.status(404).json({ message: 'Utente non trovato' });
+    }
+
+    return res.json({
+      user: {
+        id: user._id?.toString?.() || user._id,
+        name: user.name || 'Utente',
+        role: user.role || 'passenger',
+        profileSettings: user.profileSettings || {},
+        driverRatingAvg: user.driverRatingAvg ?? null,
+        driverRatingCount: Number(user.driverRatingCount || 0),
+        driverTrustScore: user.driverTrustScore ?? null,
+      },
     });
   })
 );

@@ -29,6 +29,7 @@ const messageSchema = new mongoose.Schema(
       type: String,
       enum: [
         'chat',
+        'announcement',
         'system',
         'special_request_notification',
         'special_request_driver_decision',
@@ -40,6 +41,10 @@ const messageSchema = new mongoose.Schema(
       ],
       default: 'chat',
       index: true,
+    },
+    readBy: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      default: [],
     },
     metadata: {
       type: mongoose.Schema.Types.Mixed,
@@ -56,6 +61,22 @@ const messageSchema = new mongoose.Schema(
 
 messageSchema.index({ ride: 1, timestamp: 1 });
 messageSchema.index({ booking: 1, type: 1, timestamp: 1 });
+messageSchema.index({ sender: 1, timestamp: -1 });
+
+messageSchema.pre('validate', function ensureSenderReadState(next) {
+  if (!this.sender) {
+    return next();
+  }
+
+  const senderId = this.sender.toString();
+  const currentReadBy = Array.isArray(this.readBy) ? this.readBy : [];
+  const alreadyRead = currentReadBy.some((entry) => String(entry) === senderId);
+  if (!alreadyRead) {
+    this.readBy = [...currentReadBy, this.sender];
+  }
+
+  return next();
+});
 
 const Message = mongoose.model('Message', messageSchema);
 

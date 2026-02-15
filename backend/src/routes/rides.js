@@ -5,7 +5,8 @@ import Message from '../models/Message.js';
 import RequestedTrip from '../models/RequestedTrip.js';
 import Ride from '../models/Ride.js';
 import User from '../models/User.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
+import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import {
@@ -37,6 +38,7 @@ const DEFAULT_MOTORWAY_DISTANCE_SHARE = 0.72;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
 const RIDE_CHANGE_LOCK_HOURS = 2;
+const REWARD_POINTS_PER_100KM = 250;
 
 const rideCreationSchema = Joi.object({
   fromName: Joi.string().trim().required(),
@@ -109,6 +111,10 @@ const messageSchema = Joi.object({
 
 const messageQuerySchema = Joi.object({
   bookingId: Joi.string().hex().length(24),
+});
+
+const announcementSchema = Joi.object({
+  text: Joi.string().trim().min(1).max(2000).required(),
 });
 
 const placesAutocompleteQuerySchema = Joi.object({
@@ -501,15 +507,58 @@ async function ensureRideParticipant(rideId, userId) {
 }
 
 async function syncCompletedRides() {
-  await Ride.updateMany(
-    {
-      status: 'scheduled',
-      time: { $lte: new Date() },
-    },
-    {
-      $set: { status: 'completed' },
+  return;
+}
+
+function isSameCalendarDay(leftDate, rightDate) {
+  if (!leftDate || !rightDate) {
+    return false;
+  }
+  return leftDate.getFullYear() === rightDate.getFullYear()
+    && leftDate.getMonth() === rightDate.getMonth()
+    && leftDate.getDate() === rightDate.getDate();
+}
+
+function calculateRideRewardPoints(distanceMeters) {
+  const distanceKm = Number(distanceMeters || 0) / 1000;
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
+    return 0;
+  }
+
+  const hundredKmBlocks = Math.floor(distanceKm / 100);
+  return Math.max(0, hundredKmBlocks * REWARD_POINTS_PER_100KM);
+}
+
+async function grantRideRewardsIfNeeded(ride) {
+  if (!ride || ride.rewardsGranted) {
+    return { pointsPerParticipant: Number(ride?.rewardPointsGranted || 0), participantCount: 0 };
+  }
+
+  const pointsPerParticipant = calculateRideRewardPoints(ride.distanceValue);
+  const participantIds = new Set();
+  participantIds.add(String(ride.driverId));
+  (ride.passengers || []).forEach((passengerEntry) => {
+    if (passengerEntry?.passenger) {
+      participantIds.add(String(passengerEntry.passenger));
     }
-  );
+  });
+  const participantObjectIds = [...participantIds];
+
+  if (pointsPerParticipant > 0 && participantObjectIds.length > 0) {
+    await User.updateMany(
+      { _id: { $in: participantObjectIds } },
+      {
+        $inc: {
+          rewardBalance: pointsPerParticipant,
+          rewardLifetimePoints: pointsPerParticipant,
+        },
+      }
+    );
+  }
+
+  ride.rewardsGranted = true;
+  ride.rewardPointsGranted = pointsPerParticipant;
+  return { pointsPerParticipant, participantCount: participantObjectIds.length };
 }
 
 
@@ -1035,6 +1084,177 @@ router.delete(
 );
 
 router.post(
+  '/:rideId/start',
+  authenticate,
+  requireIdentityVerified,
+  requireRole('driver'),
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const ride = await Ride.findById(rideId);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo l autista puo avviare la corsa' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(409).json({ message: 'La corsa non e in stato pianificato' });
+    }
+
+    const now = new Date();
+    if (!isSameCalendarDay(new Date(ride.time), now)) {
+      return res.status(409).json({ message: 'La corsa puo essere avviata solo il giorno della partenza' });
+    }
+
+    ride.status = 'in_progress';
+    ride.startedAt = now;
+    await ride.save();
+
+    const announcement = await Message.create({
+      ride: ride._id,
+      sender: req.user._id,
+      text: 'La corsa è iniziata. Buon viaggio a tutti!',
+      type: 'announcement',
+      metadata: { event: 'ride_started' },
+      timestamp: now,
+    });
+
+    const populatedAnnouncement = await announcement.populate('sender', 'name email');
+    return res.json({
+      message: 'Corsa avviata con successo',
+      ride,
+      announcement: populatedAnnouncement,
+    });
+  })
+);
+
+router.post(
+  '/:rideId/complete',
+  authenticate,
+  requireIdentityVerified,
+  requireRole('driver'),
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const ride = await Ride.findById(rideId);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo l autista puo chiudere la corsa' });
+    }
+
+    if (ride.status !== 'in_progress') {
+      return res.status(409).json({ message: 'La corsa non e in stato iniziata' });
+    }
+
+    const now = new Date();
+    ride.status = 'completed';
+    ride.completedAt = now;
+    if (!ride.startedAt) {
+      ride.startedAt = now;
+    }
+    const rewardsPayload = await grantRideRewardsIfNeeded(ride);
+    await ride.save();
+
+    const rewardSnippet = rewardsPayload.pointsPerParticipant > 0
+      ? ` Sono stati assegnati ${rewardsPayload.pointsPerParticipant} punti reward per partecipante.`
+      : '';
+    const announcement = await Message.create({
+      ride: ride._id,
+      sender: req.user._id,
+      text: `La corsa è terminata.${rewardSnippet}`.trim(),
+      type: 'announcement',
+      metadata: {
+        event: 'ride_completed',
+        rewardPointsPerParticipant: rewardsPayload.pointsPerParticipant,
+      },
+      timestamp: now,
+    });
+
+    const populatedAnnouncement = await announcement.populate('sender', 'name email');
+    return res.json({
+      message: 'Corsa conclusa con successo',
+      ride,
+      rewards: rewardsPayload,
+      announcement: populatedAnnouncement,
+    });
+  })
+);
+
+router.get(
+  '/:rideId/announcements',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const { ride, allowed } = await ensureRideParticipant(rideId, req.user._id);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (!allowed) {
+      return res.status(403).json({ message: 'Non autorizzato a leggere gli avvisi di questa corsa' });
+    }
+
+    const messages = await Message.find({ ride: ride._id, type: 'announcement' })
+      .sort({ timestamp: 1 })
+      .populate('sender', 'name email');
+
+    await Message.updateMany(
+      {
+        _id: { $in: messages.map(item => item._id) },
+      },
+      {
+        $addToSet: { readBy: req.user._id },
+      }
+    );
+
+    return res.json(messages);
+  })
+);
+
+router.post(
+  '/:rideId/announcements',
+  authenticate,
+  requireIdentityVerified,
+  requireRole('driver'),
+  validate(announcementSchema),
+  asyncHandler(async (req, res) => {
+    const { rideId } = req.params;
+    const { text } = req.body;
+    const ride = await Ride.findById(rideId);
+
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Solo l autista puo inviare avvisi' });
+    }
+
+    if (ride.status === 'cancelled' || ride.status === 'completed') {
+      return res.status(409).json({ message: 'Gli avvisi non sono disponibili su corse chiuse' });
+    }
+
+    const message = await Message.create({
+      ride: ride._id,
+      sender: req.user._id,
+      text,
+      type: 'announcement',
+      timestamp: new Date(),
+    });
+
+    const populated = await message.populate('sender', 'name email');
+    return res.status(201).json(populated);
+  })
+);
+
+router.post(
   '/:id/book',
   authenticate,
   validate(bookingSchema),
@@ -1051,10 +1271,6 @@ router.post(
     }
 
     if (ride.status !== 'scheduled' || new Date(ride.time).getTime() <= Date.now()) {
-      if (new Date(ride.time).getTime() <= Date.now() && ride.status === 'scheduled') {
-        ride.status = 'completed';
-        await ride.save();
-      }
       return res.status(400).json({ message: 'Questa corsa non e disponibile per la prenotazione.' });
     }
 
@@ -1321,6 +1537,15 @@ router.get(
     const messages = await Message.find(filter)
       .sort({ timestamp: 1 })
       .populate('sender', 'name email');
+
+    await Message.updateMany(
+      {
+        _id: { $in: messages.map(item => item._id) },
+      },
+      {
+        $addToSet: { readBy: req.user._id },
+      }
+    );
 
     return res.json(messages);
   })

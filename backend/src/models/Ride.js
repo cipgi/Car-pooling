@@ -81,10 +81,14 @@ const rideSchema = new mongoose.Schema(
     
     status: {
       type: String,
-      enum: ['scheduled', 'cancelled', 'completed'],
+      enum: ['scheduled', 'in_progress', 'cancelled', 'completed'],
       default: 'scheduled',
       index: true,
     },
+    startedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+    rewardsGranted: { type: Boolean, default: false },
+    rewardPointsGranted: { type: Number, default: 0, min: 0 },
     passengers: {
       type: [passengerSchema],
       default: [],

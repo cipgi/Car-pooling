@@ -49,6 +49,22 @@ const rewardTierBonusesSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const profileSettingsSchema = new mongoose.Schema(
+  {
+    bio: { type: String, trim: true, maxlength: 800, default: '' },
+    musicGenres: { type: [String], default: [] },
+    talkativeness: {
+      type: String,
+      enum: ['Tranquillo', 'Socievole'],
+      default: 'Tranquillo',
+    },
+    petsAllowed: { type: Boolean, default: false },
+    studyPathType: { type: String, trim: true, default: '' },
+    studyCourseName: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -139,6 +155,10 @@ const userSchema = new mongoose.Schema(
       min: 0,
       max: 1,
       default: 0.65,
+    },
+    profileSettings: {
+      type: profileSettingsSchema,
+      default: () => ({}),
     },
   },
   {

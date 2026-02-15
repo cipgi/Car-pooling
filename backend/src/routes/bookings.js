@@ -43,6 +43,29 @@ const additionalRequestDecisionSchema = Joi.object({
   accept: Joi.boolean().required(),
 });
 
+const AUTOMATED_MESSAGE_TYPES = new Set([
+  'system',
+  'special_request_notification',
+  'special_request_driver_decision',
+  'special_request_passenger_decision',
+  'additional_request_submitted',
+  'additional_request_surcharge_proposed',
+  'additional_request_passenger_decision',
+  'additional_request_payment',
+]);
+
+function isAutomatedMessageType(type) {
+  return AUTOMATED_MESSAGE_TYPES.has(String(type || '').toLowerCase());
+}
+
+function sanitizeSenderLabel(value) {
+  const label = String(value || '').trim();
+  if (!label || label.includes('@') || label.toLowerCase() === 'utente') {
+    return '';
+  }
+  return label;
+}
+
 function roundCurrency(value) {
   const normalized = Number(value || 0);
   return Math.max(0, Number(normalized.toFixed(2)));
@@ -134,27 +157,10 @@ function reserveRideCapacity(ride, booking) {
 }
 
 async function syncCompletedRides() {
-  await Ride.updateMany(
-    {
-      status: 'scheduled',
-      time: { $lte: new Date() },
-    },
-    {
-      $set: { status: 'completed' },
-    }
-  );
+  return;
 }
 
 async function markRideCompletedIfPast(ride) {
-  if (!ride) {
-    return null;
-  }
-
-  if (ride.status === 'scheduled' && new Date(ride.time).getTime() <= Date.now()) {
-    ride.status = 'completed';
-    await ride.save();
-  }
-
   return ride;
 }
 
@@ -201,6 +207,8 @@ router.get(
         ...bookingObject,
         driver: booking.driverId ? booking.driverId.name : 'Autista',
         driverId: booking.driverId ? booking.driverId._id : booking.driverId,
+        passengerName: booking.passengerId ? booking.passengerId.name : 'Passeggero',
+        driverName: booking.driverId ? booking.driverId.name : 'Autista',
         passengerId: booking.passengerId ? booking.passengerId._id : booking.passengerId,
         viewerRole,
         additionalRequestTotals,
@@ -208,6 +216,87 @@ router.get(
     });
 
     return res.json(formattedBookings);
+  })
+);
+
+router.get(
+  '/chat-notifications',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const userId = req.user._id;
+
+    const bookings = await Booking.find({
+      $or: [{ passengerId: userId }, { driverId: userId }],
+    })
+      .select('_id ride from to time driverId passengerId')
+      .populate('driverId', 'name')
+      .populate('passengerId', 'name')
+      .lean();
+
+    const bookingIds = bookings.map(item => item._id);
+    const rideIds = [...new Set(bookings.map(item => String(item.ride)))];
+    const rides = await Ride.find({ _id: { $in: rideIds } })
+      .select('_id from to time')
+      .lean();
+    const rideById = rides.reduce((acc, item) => {
+      acc[String(item._id)] = item;
+      return acc;
+    }, {});
+    const bookingById = bookings.reduce((acc, item) => {
+      acc[String(item._id)] = item;
+      return acc;
+    }, {});
+
+    const notifications = await Message.find({
+      sender: { $ne: userId },
+      ride: { $in: rideIds },
+      $or: [
+        { booking: null },
+        { booking: { $in: bookingIds } },
+      ],
+      readBy: { $ne: userId },
+      type: {
+        $in: [
+          'chat',
+          'announcement',
+          'special_request_notification',
+          'special_request_driver_decision',
+          'special_request_passenger_decision',
+          'additional_request_submitted',
+          'additional_request_surcharge_proposed',
+          'additional_request_passenger_decision',
+          'additional_request_payment',
+        ],
+      },
+    })
+      .sort({ timestamp: -1 })
+      .limit(100)
+      .populate('sender', 'name email');
+
+    const payload = notifications.map((item) => {
+      const booking = item.booking ? bookingById[String(item.booking)] : null;
+      const ride = rideById[String(item.ride)] || null;
+      const routeFrom = booking?.from?.name || ride?.from?.name || 'Partenza';
+      const routeTo = booking?.to?.name || ride?.to?.name || 'Destinazione';
+      return {
+        id: item._id?.toString?.() || item._id,
+        messageId: item._id?.toString?.() || item._id,
+        type: item.type,
+        text: item.text,
+        timestamp: item.timestamp || item.createdAt,
+        rideId: item.ride?.toString?.() || item.ride,
+        bookingId: item.booking?.toString?.() || item.booking || null,
+        routeLabel: `${routeFrom} → ${routeTo}`,
+        sender: {
+          id: item.sender?._id?.toString?.() || item.sender?._id || null,
+          name: isAutomatedMessageType(item.type)
+            ? 'bot'
+            : sanitizeSenderLabel(item.sender?.name) || 'Partecipante',
+        },
+      };
+    });
+
+    return res.json({ notifications: payload });
   })
 );
 
@@ -230,6 +319,15 @@ router.get(
     const messages = await Message.find({ booking: booking._id })
       .sort({ timestamp: 1 })
       .populate('sender', 'name email');
+
+    await Message.updateMany(
+      {
+        _id: { $in: messages.map(item => item._id) },
+      },
+      {
+        $addToSet: { readBy: req.user._id },
+      }
+    );
 
     return res.json(messages);
   })
@@ -565,13 +663,8 @@ router.post(
     const now = new Date();
 
     if (decision === 'accept') {
-      const reserveResult = reserveRideCapacity(ride, booking);
-      if (!reserveResult.ok) {
-        return res.status(409).json({ message: reserveResult.message });
-      }
-
-      booking.status = 'confirmed';
-      booking.specialRequest.status = 'accepted';
+      booking.status = 'pending_special_request';
+      booking.specialRequest.status = 'surcharge_proposed';
       booking.specialRequest.driverResponseReason = reason || '';
       booking.specialRequest.surchargeAmount = 0;
       booking.specialRequest.driverDecisionAt = now;
@@ -582,24 +675,24 @@ router.post(
       );
       booking.price = booking.pricing.totalAmount;
 
-      await Promise.all([ride.save(), booking.save()]);
+      await booking.save();
 
       await Message.create({
         ride: ride._id,
         booking: booking._id,
         sender: req.user._id,
         type: 'special_request_driver_decision',
-        text: 'Richiesta speciale accettata dal driver.',
+        text: 'Richiesta speciale accettata dal driver. Il passeggero puo procedere al pagamento.',
         metadata: {
           bookingId: booking._id,
-          decision: 'accepted',
+          decision: 'surcharge_proposed',
           reason: reason || '',
           surchargeAmount: 0,
         },
         timestamp: now,
       });
 
-      return res.json({ message: 'Richiesta speciale accettata', booking });
+      return res.json({ message: 'Richiesta speciale accettata. In attesa pagamento passeggero.', booking });
     }
 
     if (decision === 'reject') {
@@ -715,16 +808,16 @@ router.post(
         booking: booking._id,
         sender: req.user._id,
         type: 'special_request_passenger_decision',
-        text: 'Sovrapprezzo accettato dal passeggero. Prenotazione confermata.',
+        text: 'Pagamento completato dal passeggero. Prenotazione confermata.',
         metadata: {
           bookingId: booking._id,
-          decision: 'surcharge_accepted',
+          decision: 'payment_confirmed',
           surchargeAmount: booking.specialRequest?.surchargeAmount || 0,
         },
         timestamp: now,
       });
 
-      return res.json({ message: 'Sovrapprezzo accettato. Prenotazione confermata.', booking });
+      return res.json({ message: 'Pagamento completato. Prenotazione confermata.', booking });
     }
 
     booking.status = 'cancelled';
