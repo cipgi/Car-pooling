@@ -62,7 +62,9 @@ Server Express con autenticazione JWT e persistenza su MongoDB.
 - `POST /auth/refresh`: rigenera i token usando un refresh token valido.
 - `POST /auth/logout`: revoca la sessione corrente o quella associata a un refresh token.
 - `GET /auth/me`: restituisce il profilo dell'utente autenticato (Authorization: `Bearer <access_token>`).
-- `POST /rides`: crea una corsa (campi principali + `luggage`, calcolo prezzo automatico con fee servizio).
+- `POST /rides`: crea una corsa (campi principali + `luggage`, calcolo prezzo automatico con fee servizio). Non sono supportate soste/tratte intermedie.
+- `PATCH /rides/:id`: modifica una corsa (partenza/destinazione/orario/capienza) solo fino a 2 ore prima della partenza.
+- `DELETE /rides/:id`: cancella una corsa solo fino a 2 ore prima della partenza.
 - `GET /rides?from&to&date&seats&luggage`: ricerca corse disponibili filtrando anche posti/valigie richiesti.
 - `GET /rides/public/:rideId`: link pubblico dettagli corsa.
 - `GET /rides/places/autocomplete?input`: suggerimenti indirizzi da Google Places.
@@ -89,6 +91,8 @@ La documentazione OpenAPI è disponibile all'endpoint `/docs`.
 - Eventi con email integrate:
   - creazione prenotazione (`POST /rides/:rideId/book`)
   - aggiornamento stato prenotazione (`PATCH /bookings/:bookingId/status`)
+  - modifica corsa da parte dell'autista (`PATCH /rides/:id`) con avviso ai passeggeri prenotati
+  - cancellazione corsa da parte dell'autista (`DELETE /rides/:id`) con avviso ai passeggeri prenotati
   - apertura ticket/segnalazione (`POST /reports`)
 - In ambiente locale puoi lasciare `EMAIL_ENABLED=false` per evitare invii reali.
 - Provider disponibili:

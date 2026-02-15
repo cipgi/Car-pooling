@@ -12,6 +12,8 @@ import { decryptField } from '../utils/crypto.js';
 import {
   sendBookingCreatedEmails,
   sendRequestedTripMatchEmail,
+  sendRideCancelledEmailToPassenger,
+  sendRideUpdatedEmailToPassenger,
 } from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
@@ -73,6 +75,7 @@ const CO2_SAVED_PER_KM_KG = 0.12;
 const CHAT_WRITE_WINDOW_MS = 3 * 60 * 60 * 1000;
 const FALLBACK_FROM_COORDS = { lat: 46.06748, lng: 11.12118 };
 const FALLBACK_TO_COORDS = { lat: 46.06642, lng: 11.14966 };
+const RIDE_CHANGE_LOCK_HOURS = 2;
 
 const rideCreationSchema = Joi.object({
   fromName: Joi.string().trim().required(),
@@ -90,7 +93,29 @@ const rideCreationSchema = Joi.object({
   luggage: Joi.number().integer().min(0).default(0),
   fuelCost: Joi.number().min(0).optional(),
   tollCost: Joi.number().min(0).optional(),
+  stops: Joi.forbidden(),
+  intermediateStops: Joi.forbidden(),
 });
+
+const rideUpdateSchema = Joi.object({
+  fromName: Joi.string().trim(),
+  fromLat: Joi.number().allow(null),
+  fromLng: Joi.number().allow(null),
+  fromPlaceId: Joi.string().allow(''),
+
+  toName: Joi.string().trim(),
+  toLat: Joi.number().allow(null),
+  toLng: Joi.number().allow(null),
+  toPlaceId: Joi.string().allow(''),
+
+  time: Joi.date().iso(),
+  seats: Joi.number().integer().min(1),
+  luggage: Joi.number().integer().min(0),
+  fuelCost: Joi.number().min(0).optional(),
+  tollCost: Joi.number().min(0).optional(),
+  stops: Joi.forbidden(),
+  intermediateStops: Joi.forbidden(),
+}).min(1);
 
 const rideQuerySchema = Joi.object({
   from: Joi.string().trim(),
@@ -201,6 +226,62 @@ function computeCompositeScore(ride, from, to) {
 function roundCurrency(value) {
   const normalized = Number(value || 0);
   return Math.max(0, Number(normalized.toFixed(2)));
+}
+
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeLocationText(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isStreetLikeToken(token) {
+  const normalized = normalizeLocationText(token);
+  return normalized.startsWith('via ')
+    || normalized.startsWith('viale ')
+    || normalized.startsWith('piazza ')
+    || normalized.startsWith('corso ')
+    || normalized.startsWith('strada ')
+    || normalized.startsWith('vicolo ')
+    || normalized.startsWith('largo ');
+}
+
+function isAdministrativeToken(rawToken) {
+  const token = String(rawToken || '').trim();
+  const normalized = token.toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  if (normalized === 'italia' || normalized === 'italy') {
+    return true;
+  }
+  return /^[A-Z]{2}$/.test(token);
+}
+
+function extractCityToken(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+
+  const chunks = raw.split(',').map(chunk => chunk.trim()).filter(Boolean);
+  if (!chunks.length) {
+    return normalizeLocationText(raw);
+  }
+
+  if (chunks.length >= 2 && isStreetLikeToken(chunks[0])) {
+    return normalizeLocationText(chunks[1]);
+  }
+
+  for (const chunk of chunks) {
+    if (isAdministrativeToken(chunk)) {
+      continue;
+    }
+    return normalizeLocationText(chunk);
+  }
+
+  return normalizeLocationText(chunks[0]);
 }
 
 function toRadians(value) {
@@ -447,17 +528,17 @@ function requestMatchesRide(request, ride) {
     return false;
   }
 
-  const requestFromPlaceId = sanitizePlaceId(request?.from?.placeId);
-  const requestToPlaceId = sanitizePlaceId(request?.to?.placeId);
-  const rideFromPlaceId = sanitizePlaceId(ride?.from?.placeId);
-  const rideToPlaceId = sanitizePlaceId(ride?.to?.placeId);
+  const requestFromCity = normalizeRouteName(request?.from?.city) || extractCityToken(request?.from?.name);
+  const requestToCity = normalizeRouteName(request?.to?.city) || extractCityToken(request?.to?.name);
+  const rideFromCity = extractCityToken(ride?.from?.name);
+  const rideToCity = extractCityToken(ride?.to?.name);
 
-  const fromMatches = requestFromPlaceId && rideFromPlaceId
-    ? requestFromPlaceId === rideFromPlaceId
+  const fromMatches = requestFromCity && rideFromCity
+    ? requestFromCity === rideFromCity
     : normalizeRouteName(request?.from?.name) === normalizeRouteName(ride?.from?.name);
 
-  const toMatches = requestToPlaceId && rideToPlaceId
-    ? requestToPlaceId === rideToPlaceId
+  const toMatches = requestToCity && rideToCity
+    ? requestToCity === rideToCity
     : normalizeRouteName(request?.to?.name) === normalizeRouteName(ride?.to?.name);
 
   const seatsNeeded = Number(request?.seats || 1);
@@ -549,6 +630,19 @@ async function ensureRideParticipant(rideId, userId) {
 
 async function syncCompletedRides() {
   return null;
+}
+
+
+function getRemainingHoursBeforeRide(rideTime) {
+  return (new Date(rideTime).getTime() - Date.now()) / (1000 * 60 * 60);
+}
+
+function hasRideChangeWindowExpired(rideTime) {
+  return getRemainingHoursBeforeRide(rideTime) < RIDE_CHANGE_LOCK_HOURS;
+}
+
+function bookingIsActive(booking) {
+  return String(booking?.status || '').toLowerCase() !== 'cancelled';
 }
 
 async function calculateTripMetrics(fromLat, fromLng, toLat, toLng, fromPlaceId, toPlaceId) {
@@ -832,6 +926,240 @@ router.get(
   })
 );
 
+
+router.patch(
+  '/:id',
+  authenticate,
+  validate(rideUpdateSchema),
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Non autorizzato a modificare questa corsa' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(400).json({ message: 'Solo le corse pianificate possono essere modificate' });
+    }
+
+    if (hasRideChangeWindowExpired(ride.time)) {
+      return res.status(400).json({
+        message: `La corsa puo essere modificata solo fino a ${RIDE_CHANGE_LOCK_HOURS} ore prima della partenza.`,
+      });
+    }
+
+    const bookings = await Booking.find({ ride: ride._id });
+    const activeBookings = bookings.filter(bookingIsActive);
+    const bookedSeats = ride.passengers.reduce((sum, passenger) => sum + Number(passenger?.seats || 0), 0);
+    const bookedLuggage = ride.passengers.reduce((sum, passenger) => sum + Number(passenger?.luggage || 0), 0);
+
+    if (typeof req.body.seats === 'number' && req.body.seats < bookedSeats) {
+      return res.status(400).json({
+        message: `Impossibile impostare meno di ${bookedSeats} posti: gia occupati dalle prenotazioni confermate.`,
+      });
+    }
+
+    if (typeof req.body.luggage === 'number' && req.body.luggage < bookedLuggage) {
+      return res.status(400).json({
+        message: `Impossibile impostare meno di ${bookedLuggage} valigie: gia occupate dalle prenotazioni confermate.`,
+      });
+    }
+
+    const fromName = req.body.fromName ?? ride.from.name;
+    const toName = req.body.toName ?? ride.to.name;
+    const fromPlaceId = sanitizePlaceId(req.body.fromPlaceId ?? ride.from.placeId);
+    const toPlaceId = sanitizePlaceId(req.body.toPlaceId ?? ride.to.placeId);
+
+    const [currFromLng, currFromLat] = Array.isArray(ride?.from?.geometry?.coordinates)
+      ? ride.from.geometry.coordinates
+      : [FALLBACK_FROM_COORDS.lng, FALLBACK_FROM_COORDS.lat];
+    const [currToLng, currToLat] = Array.isArray(ride?.to?.geometry?.coordinates)
+      ? ride.to.geometry.coordinates
+      : [FALLBACK_TO_COORDS.lng, FALLBACK_TO_COORDS.lat];
+
+    const originCoords = await resolveCoordinates(
+      req.body.fromLat ?? currFromLat,
+      req.body.fromLng ?? currFromLng,
+      fromPlaceId,
+      fromName,
+      FALLBACK_FROM_COORDS,
+    );
+    const destinationCoords = await resolveCoordinates(
+      req.body.toLat ?? currToLat,
+      req.body.toLng ?? currToLng,
+      toPlaceId,
+      toName,
+      FALLBACK_TO_COORDS,
+    );
+
+    const totalSeats = typeof req.body.seats === 'number' ? req.body.seats : ride.seats + bookedSeats;
+    const totalLuggage = typeof req.body.luggage === 'number' ? req.body.luggage : ride.luggage + bookedLuggage;
+
+    const metrics = await calculateTripMetrics(
+      originCoords.lat,
+      originCoords.lng,
+      destinationCoords.lat,
+      destinationCoords.lng,
+      fromPlaceId,
+      toPlaceId,
+    );
+
+    const tripPricing = computeRidePricing({
+      distanceMeters: metrics.distanceValue,
+      motorwayDistanceMeters: metrics.motorwayDistanceValue,
+      seats: totalSeats,
+      fuelCost: req.body.fuelCost,
+      tollCost: req.body.tollCost,
+    });
+
+    const rideBefore = {
+      from: { name: ride.from.name },
+      to: { name: ride.to.name },
+      time: ride.time,
+    };
+
+    ride.from = {
+      name: fromName,
+      placeId: fromPlaceId,
+      geometry: { type: 'Point', coordinates: [originCoords.lng, originCoords.lat] },
+    };
+    ride.to = {
+      name: toName,
+      placeId: toPlaceId,
+      geometry: { type: 'Point', coordinates: [destinationCoords.lng, destinationCoords.lat] },
+    };
+    ride.time = req.body.time ?? ride.time;
+    ride.distanceValue = metrics.distanceValue;
+    ride.durationValue = metrics.durationValue;
+    ride.price = tripPricing.pricePerPerson;
+    ride.pricing = {
+      distanceKm: tripPricing.distanceKm,
+      fuelCost: tripPricing.fuelCost,
+      tollCost: tripPricing.tollCost,
+      baseTripCost: tripPricing.baseTripCost,
+      serviceFeeRate: tripPricing.serviceFeeRate,
+      serviceFeeAmount: tripPricing.serviceFeeAmount,
+      grossTripCost: tripPricing.grossTripCost,
+      splitPeopleCount: tripPricing.splitPeopleCount,
+      pricePerPerson: tripPricing.pricePerPerson,
+      minimumServiceFeeAmount: tripPricing.minimumServiceFeeAmount,
+    };
+    ride.seats = totalSeats - bookedSeats;
+    ride.luggage = totalLuggage - bookedLuggage;
+
+    await ride.save();
+
+    await Booking.updateMany(
+      {
+        ride: ride._id,
+        status: { $ne: 'cancelled' },
+      },
+      {
+        $set: {
+          from: ride.from,
+          to: ride.to,
+          time: ride.time,
+        },
+      }
+    );
+
+    const passengers = await User.find({
+      _id: { $in: activeBookings.map(booking => booking.passengerId) },
+    }).select('name email');
+
+    await Promise.all(passengers.map((passenger) => sendRideUpdatedEmailToPassenger({
+      passenger,
+      rideBefore,
+      rideAfter: {
+        from: ride.from,
+        to: ride.to,
+        time: ride.time,
+      },
+    }).catch((error) => {
+      console.error('Invio email modifica tratta fallito', {
+        rideId: ride._id.toString(),
+        passengerId: passenger._id.toString(),
+        error: error.message,
+      });
+    })));
+
+    return res.json({
+      message: 'Corsa modificata con successo',
+      ride,
+      pricing: ride.pricing,
+    });
+  })
+);
+
+router.delete(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) {
+      return res.status(404).json({ message: 'Corsa non trovata' });
+    }
+
+    if (ride.driverId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Non autorizzato a cancellare questa corsa' });
+    }
+
+    if (ride.status !== 'scheduled') {
+      return res.status(400).json({ message: 'Solo le corse pianificate possono essere cancellate' });
+    }
+
+    if (hasRideChangeWindowExpired(ride.time)) {
+      return res.status(400).json({
+        message: `La corsa puo essere cancellata solo fino a ${RIDE_CHANGE_LOCK_HOURS} ore prima della partenza.`,
+      });
+    }
+
+    const activeBookings = await Booking.find({
+      ride: ride._id,
+      status: { $ne: 'cancelled' },
+    });
+
+    ride.status = 'cancelled';
+    ride.seats = 0;
+    ride.luggage = 0;
+    await ride.save();
+
+    await Booking.updateMany(
+      {
+        ride: ride._id,
+        status: { $ne: 'cancelled' },
+      },
+      {
+        $set: { status: 'cancelled' },
+      }
+    );
+
+    const passengers = await User.find({
+      _id: { $in: activeBookings.map(booking => booking.passengerId) },
+    }).select('name email');
+
+    await Promise.all(passengers.map((passenger) => sendRideCancelledEmailToPassenger({
+      passenger,
+      ride,
+    }).catch((error) => {
+      console.error('Invio email cancellazione tratta fallito', {
+        rideId: ride._id.toString(),
+        passengerId: passenger._id.toString(),
+        error: error.message,
+      });
+    })));
+
+    return res.json({ message: 'Corsa cancellata con successo' });
+  })
+);
+
 router.post(
   '/:id/book',
   authenticate,
@@ -1008,11 +1336,13 @@ router.get(
         };
 
     if (from) {
-      query['from.name'] = new RegExp(from, 'i');
+      const fromCity = extractCityToken(from) || normalizeLocationText(from);
+      query['from.name'] = new RegExp(escapeRegExp(fromCity), 'i');
     }
 
     if (to) {
-      query['to.name'] = new RegExp(to, 'i');
+      const toCity = extractCityToken(to) || normalizeLocationText(to);
+      query['to.name'] = new RegExp(escapeRegExp(toCity), 'i');
     }
 
     if (typeof seats === 'number') {
@@ -1359,6 +1689,8 @@ router.post(
     const { start } = getDayBounds(date);
     const cleanFromPlaceId = sanitizePlaceId(fromPlaceId) || '';
     const cleanToPlaceId = sanitizePlaceId(toPlaceId) || '';
+    const fromCity = extractCityToken(from);
+    const toCity = extractCityToken(to);
 
     const existingQuery = {
       userId: req.user._id,
@@ -1366,7 +1698,10 @@ router.post(
       status: { $in: ['active', 'matched'] },
     };
 
-    if (cleanFromPlaceId && cleanToPlaceId) {
+    if (fromCity && toCity) {
+      existingQuery['from.city'] = fromCity;
+      existingQuery['to.city'] = toCity;
+    } else if (cleanFromPlaceId && cleanToPlaceId) {
       existingQuery['from.placeId'] = cleanFromPlaceId;
       existingQuery['to.placeId'] = cleanToPlaceId;
     } else {
@@ -1379,7 +1714,9 @@ router.post(
     let requestedTrip;
     if (existingRequest) {
       existingRequest.from.name = from;
+      existingRequest.from.city = fromCity;
       existingRequest.to.name = to;
+      existingRequest.to.city = toCity;
       existingRequest.seats = seats;
       existingRequest.luggage = luggage;
       existingRequest.status = 'active';
@@ -1392,10 +1729,12 @@ router.post(
         from: {
           name: from,
           placeId: cleanFromPlaceId,
+          city: fromCity,
         },
         to: {
           name: to,
           placeId: cleanToPlaceId,
+          city: toCity,
         },
         date: start,
         seats,

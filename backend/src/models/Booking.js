@@ -40,6 +40,47 @@ const specialRequestSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const additionalRequestItemSchema = new mongoose.Schema(
+  {
+    passengerSummary: {
+      type: String,
+      trim: true,
+      required: true,
+      maxlength: 500,
+    },
+    driverSummary: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: 500,
+    },
+    surchargeAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    status: {
+      type: String,
+      enum: ['submitted', 'surcharge_proposed', 'accepted', 'rejected', 'paid'],
+      default: 'submitted',
+    },
+    createdAt: {
+      type: Date,
+      default: Date.now,
+    },
+    proposedAt: {
+      type: Date,
+    },
+    passengerDecisionAt: {
+      type: Date,
+    },
+    paidAt: {
+      type: Date,
+    },
+  },
+  { _id: true }
+);
+
 const bookingPricingSchema = new mongoose.Schema(
   {
     seatUnitPrice: { type: Number, default: 0, min: 0 },
@@ -104,6 +145,10 @@ const bookingSchema = new mongoose.Schema(
     specialRequest: {
       type: specialRequestSchema,
       default: () => ({}),
+    },
+    additionalRequests: {
+      type: [additionalRequestItemSchema],
+      default: [],
     },
     status: {
       type: String,
