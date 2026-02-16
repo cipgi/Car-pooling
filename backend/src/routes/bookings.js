@@ -72,6 +72,32 @@ function sanitizeSenderLabel(value) {
   return label;
 }
 
+function buildSenderPayload(sender, type) {
+  if (!sender) {
+    return sender;
+  }
+  if (typeof sender !== 'object') {
+    return sender;
+  }
+  const senderId = sender._id?.toString?.() || sender._id || sender.id || null;
+  if (!senderId) {
+    return sender;
+  }
+  const senderName = isAutomatedMessageType(type)
+    ? 'bot'
+    : sanitizeSenderLabel(sender.name || sender.email) || 'Partecipante';
+  return { _id: senderId, id: senderId, name: senderName };
+}
+
+function serializeMessage(message) {
+  const raw = message?.toObject ? message.toObject() : message;
+  const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
+  if (senderPayload) {
+    raw.sender = senderPayload;
+  }
+  return raw;
+}
+
 function roundCurrency(value) {
   const normalized = Number(value || 0);
   return Math.max(0, Number(normalized.toFixed(2)));
@@ -204,7 +230,7 @@ router.get(
     const bookings = await Booking.find(filter)
       .sort({ time: 1 })
       .populate('driverId')
-      .populate('passengerId', 'name email')
+      .populate('passengerId', 'nameEncrypted email')
       .populate('ride');
 
     const formattedBookings = bookings.map((booking) => {
@@ -286,7 +312,7 @@ router.get(
     })
       .sort({ timestamp: -1 })
       .limit(100)
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     const payload = notifications.map((item) => {
       const booking = item.booking ? bookingById[String(item.booking)] : null;
@@ -333,7 +359,7 @@ router.get(
 
     const messages = await Message.find({ booking: booking._id })
       .sort({ timestamp: 1 })
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     await Message.updateMany(
       {
@@ -344,7 +370,7 @@ router.get(
       }
     );
 
-    return res.json(messages);
+    return res.json(messages.map(serializeMessage));
   })
 );
 
@@ -375,9 +401,9 @@ router.post(
       timestamp: new Date(),
     });
 
-    const populated = await message.populate('sender', 'name email');
+    const populated = await message.populate('sender', 'nameEncrypted email');
 
-    return res.status(201).json(populated);
+    return res.status(201).json(serializeMessage(populated));
   })
 );
 

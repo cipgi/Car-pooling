@@ -118,6 +118,54 @@ const announcementSchema = Joi.object({
   text: Joi.string().trim().min(1).max(2000).required(),
 });
 
+const AUTOMATED_MESSAGE_TYPES = new Set([
+  'system',
+  'special_request_driver_decision',
+  'special_request_passenger_decision',
+  'additional_request_submitted',
+  'additional_request_surcharge_proposed',
+  'additional_request_passenger_decision',
+  'additional_request_payment',
+]);
+
+function isAutomatedMessageType(type) {
+  return AUTOMATED_MESSAGE_TYPES.has(String(type || '').toLowerCase());
+}
+
+function sanitizeSenderLabel(value) {
+  const label = String(value || '').trim();
+  if (!label || label.includes('@') || label.toLowerCase() === 'utente') {
+    return '';
+  }
+  return label;
+}
+
+function buildSenderPayload(sender, type) {
+  if (!sender) {
+    return sender;
+  }
+  if (typeof sender !== 'object') {
+    return sender;
+  }
+  const senderId = sender._id?.toString?.() || sender._id || sender.id || null;
+  if (!senderId) {
+    return sender;
+  }
+  const senderName = isAutomatedMessageType(type)
+    ? 'bot'
+    : sanitizeSenderLabel(sender.name || sender.email) || 'Partecipante';
+  return { _id: senderId, id: senderId, name: senderName };
+}
+
+function serializeMessage(message) {
+  const raw = message?.toObject ? message.toObject() : message;
+  const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
+  if (senderPayload) {
+    raw.sender = senderPayload;
+  }
+  return raw;
+}
+
 const placesAutocompleteQuerySchema = Joi.object({
   input: Joi.string().trim().min(3).max(200).required(),
   language: Joi.string().trim().lowercase().length(2).default('it'),
@@ -1203,11 +1251,11 @@ router.post(
       timestamp: now,
     });
 
-    const populatedAnnouncement = await announcement.populate('sender', 'name email');
+    const populatedAnnouncement = await announcement.populate('sender', 'nameEncrypted email');
     return res.json({
       message: 'Corsa avviata con successo',
       ride,
-      announcement: populatedAnnouncement,
+      announcement: serializeMessage(populatedAnnouncement),
     });
   })
 );
@@ -1257,12 +1305,12 @@ router.post(
       timestamp: now,
     });
 
-    const populatedAnnouncement = await announcement.populate('sender', 'name email');
+    const populatedAnnouncement = await announcement.populate('sender', 'nameEncrypted email');
     return res.json({
       message: 'Corsa conclusa con successo',
       ride,
       rewards: rewardsPayload,
-      announcement: populatedAnnouncement,
+      announcement: serializeMessage(populatedAnnouncement),
     });
   })
 );
@@ -1290,7 +1338,7 @@ router.get(
       ],
     })
       .sort({ timestamp: 1 })
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     await Message.updateMany(
       {
@@ -1301,7 +1349,7 @@ router.get(
       }
     );
 
-    return res.json(messages);
+    return res.json(messages.map(serializeMessage));
   })
 );
 
@@ -1336,8 +1384,8 @@ router.post(
       timestamp: new Date(),
     });
 
-    const populated = await message.populate('sender', 'name email');
-    return res.status(201).json(populated);
+    const populated = await message.populate('sender', 'nameEncrypted email');
+    return res.status(201).json(serializeMessage(populated));
   })
 );
 
@@ -1641,7 +1689,7 @@ router.get(
 
     const messages = await Message.find(filter)
       .sort({ timestamp: 1 })
-      .populate('sender', 'name email');
+      .populate('sender', 'nameEncrypted email');
 
     await Message.updateMany(
       {
@@ -1652,7 +1700,7 @@ router.get(
       }
     );
 
-    return res.json(messages);
+    return res.json(messages.map(serializeMessage));
   })
 );
 
@@ -1695,9 +1743,9 @@ router.post(
       timestamp: new Date(),
     });
 
-    const populated = await message.populate('sender', 'name email');
+    const populated = await message.populate('sender', 'nameEncrypted email');
 
-    return res.status(201).json(populated);
+    return res.status(201).json(serializeMessage(populated));
   })
 );
 

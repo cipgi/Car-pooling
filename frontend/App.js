@@ -1683,18 +1683,28 @@ export default function App() {
         co2Saved += (distM / 1000) * 0.12; // 0.12 kg di CO2 risparmiata al km
       });
 
-      setUser(prev => ({
-        ...fallbackUser,
-        ...prev,
-        ...userPayload,
-        bio: activeProfileSettings.bio,
-        preferences: buildPreferenceChips(activeProfileSettings),
-        stats: {
-          ...(userPayload.stats || {}), // Tieni il livello e punti attuali
-          trips: driverTripsCount + passengerTripsCount, 
-          co2SavedKg: parseFloat(co2Saved.toFixed(1))
-        }
-      }));
+      setUser(prev => {
+        const previousStats = prev?.stats || fallbackUser.stats;
+        const payloadStats = userPayload.stats || {};
+        const nextTravelPoints = payloadStats.travelPoints ?? previousStats.travelPoints;
+        const nextLevel = payloadStats.level ?? previousStats.level;
+
+        return {
+          ...fallbackUser,
+          ...prev,
+          ...userPayload,
+          bio: activeProfileSettings.bio,
+          preferences: buildPreferenceChips(activeProfileSettings),
+          stats: {
+            ...previousStats,
+            ...payloadStats,
+            travelPoints: nextTravelPoints,
+            level: nextLevel,
+            trips: driverTripsCount + passengerTripsCount,
+            co2SavedKg: parseFloat(co2Saved.toFixed(1)),
+          },
+        };
+      });
       setDriverVerification(profileResult.value.driverVerification || null);
     }
 
@@ -1812,7 +1822,7 @@ export default function App() {
         item => String(item?.type || '').toLowerCase() === 'special_request_notification'
       );
       if (hasSpecialRequestNotifications) {
-        void fetchChatBookings({ silent: true });
+        await fetchChatBookings({ silent: true });
       }
     } catch (_error) {
       if (!silent) {
@@ -2983,55 +2993,149 @@ export default function App() {
     setActiveNewRideAutocompleteField(null);
   }, [clearNewRideSuggestions]);
 
-  const handleSearchRides = async () => {
+  const searchTabRefreshRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
+
+  const refreshSearchTabData = useCallback(async () => {
+    if (!authToken || useMockData) {
+      return;
+    }
+
+    const requestId = searchTabRefreshRequestRef.current + 1;
+    searchTabRefreshRequestRef.current = requestId;
+
+    const [ridesResult, myRidesResult, bookingsResult] = await Promise.allSettled([
+      apiFetch('/rides'),
+      apiFetch('/rides/mine'),
+      apiFetch('/bookings/mine'),
+    ]);
+
+    if (searchTabRefreshRequestRef.current !== requestId) {
+      return;
+    }
+
+    try {
+      let normalizedPublicRides = [];
+      let normalizedMyRides = [];
+
+      if (ridesResult.status === 'fulfilled') {
+        const ridesData = ridesResult.value?.rides ?? ridesResult.value ?? [];
+        normalizedPublicRides = Array.isArray(ridesData) ? ridesData.map(normalizeRide) : [];
+      }
+
+      if (myRidesResult.status === 'fulfilled') {
+        const myRidesData = myRidesResult.value?.rides ?? myRidesResult.value ?? [];
+        normalizedMyRides = Array.isArray(myRidesData) ? myRidesData.map(normalizeRide) : [];
+      }
+
+      const ridesMap = new Map();
+      [...normalizedPublicRides, ...normalizedMyRides].forEach((rideItem) => {
+        if (rideItem?.id) {
+          ridesMap.set(String(rideItem.id), rideItem);
+        }
+      });
+      const normalizedRides = [...ridesMap.values()]
+        .sort((left, right) => new Date(left.rawDate || 0).getTime() - new Date(right.rawDate || 0).getTime());
+      setRides(normalizedRides);
+
+      if (bookingsResult.status === 'fulfilled') {
+        const bookingsData = bookingsResult.value?.bookings ?? bookingsResult.value ?? [];
+        let normalizedBookings = Array.isArray(bookingsData) ? bookingsData.map(normalizeBooking) : [];
+
+        const previousReviewByBookingId = (bookings || []).reduce((acc, item) => {
+          const id = item?.bookingId || item?.id;
+          if (id && item?.reviewStatus) {
+            acc[String(id)] = item.reviewStatus;
+          }
+          return acc;
+        }, {});
+
+        normalizedBookings = normalizedBookings.map((item) => {
+          const id = item?.bookingId || item?.id;
+          const key = id ? String(id) : '';
+          return {
+            ...item,
+            reviewStatus: item.reviewStatus || (key ? previousReviewByBookingId[key] : null) || null,
+          };
+        });
+
+        setBookings(normalizedBookings);
+      }
+    } catch (_error) {
+      // Mantieni i dati correnti se il refresh fallisce.
+    }
+  }, [apiFetch, authToken, bookings, useMockData]);
+
+  const performSearchRides = useCallback(async (options = {}) => {
+    const { background = false } = options;
+
     if (useMockData) {
-      setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
+      if (!background) {
+        setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
+      }
       return;
     }
 
     if (!formState.from.trim() || !formState.to.trim() || !formState.date.trim() || !formState.time.trim()) {
-      setFormStatus({
-        loading: false,
-        error: 'Completa tutti i campi per cercare.',
-        success: ''
-      });
+      if (!background) {
+        setFormStatus({
+          loading: false,
+          error: 'Completa tutti i campi per cercare.',
+          success: ''
+        });
+      }
       return;
     }
 
     if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
-      setFormStatus({
-        loading: false,
-        error: 'Seleziona partenza e destinazione dai suggerimenti disponibili.',
-        success: ''
-      });
+      if (!background) {
+        setFormStatus({
+          loading: false,
+          error: 'Seleziona partenza e destinazione dai suggerimenti disponibili.',
+          success: ''
+        });
+      }
       return;
     }
 
     const seatsNeeded = Number.parseInt(formState.seats, 10);
     if (!Number.isInteger(seatsNeeded) || seatsNeeded < 1) {
-      setFormStatus({ loading: false, error: 'Inserisci un numero posti valido.', success: '' });
+      if (!background) {
+        setFormStatus({ loading: false, error: 'Inserisci un numero posti valido.', success: '' });
+      }
       return;
     }
 
     const luggageNeeded = Number.parseInt(formState.luggage, 10);
     if (!Number.isInteger(luggageNeeded) || luggageNeeded < 0) {
-      setFormStatus({ loading: false, error: 'Inserisci un numero valigie valido.', success: '' });
+      if (!background) {
+        setFormStatus({ loading: false, error: 'Inserisci un numero valigie valido.', success: '' });
+      }
       return;
     }
 
     const requestedDateTime = parseDateAndTimeInput(formState.date, formState.time);
     if (!requestedDateTime) {
-      setFormStatus({ loading: false, error: 'Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.', success: '' });
+      if (!background) {
+        setFormStatus({ loading: false, error: 'Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.', success: '' });
+      }
       return;
     }
     if (isDateTimeInPast(formState.date, formState.time)) {
-      setFormStatus({ loading: false, error: 'Non puoi cercare viaggi nel passato.', success: '' });
+      if (!background) {
+        setFormStatus({ loading: false, error: 'Non puoi cercare viaggi nel passato.', success: '' });
+      }
       return;
     }
 
-    setFormStatus({ loading: true, error: '', success: '' });
-    setSearchHasRun(true);
-    setSearchResults([]);
+    const requestId = searchRequestRef.current + 1;
+    searchRequestRef.current = requestId;
+
+    if (!background) {
+      setFormStatus({ loading: true, error: '', success: '' });
+      setSearchHasRun(true);
+      setSearchResults([]);
+    }
 
     try {
       const params = new URLSearchParams();
@@ -3043,17 +3147,38 @@ export default function App() {
       params.append('luggage', String(luggageNeeded));
 
       const response = await apiFetch(`/rides?${params.toString()}`);
+      if (searchRequestRef.current !== requestId) {
+        return;
+      }
 
       const results = Array.isArray(response) ? response : (response.rides || []);
       const normalized = results.map(normalizeRide);
       setSearchResults(normalized);
 
-      setFormStatus({ loading: false, error: '', success: '' });
-    } catch (error) {
-      setFormStatus({ loading: false, error: "Errore durante la ricerca", success: '' });
-      console.error(error);
+      if (!background) {
+        setFormStatus({ loading: false, error: '', success: '' });
+      }
+    } catch (_error) {
+      if (!background) {
+        setFormStatus({ loading: false, error: 'Errore durante la ricerca', success: '' });
+      }
     }
-  };
+  }, [apiFetch, formState, useMockData]);
+
+  const previousTabRef = useRef(activeTab);
+  useEffect(() => {
+    const previousTab = previousTabRef.current;
+    previousTabRef.current = activeTab;
+
+    if (activeTab !== 'search' || previousTab === 'search') {
+      return;
+    }
+
+    refreshSearchTabData();
+    if (searchHasRun) {
+      performSearchRides({ background: true });
+    }
+  }, [activeTab, performSearchRides, refreshSearchTabData, searchHasRun]);
 
   const handleOpenRouteInGoogleMaps = async () => {
     if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
@@ -3736,11 +3861,14 @@ export default function App() {
       }
 
       const payload = await apiFetch(`/auth/users/${userId}/public`);
+      const resolvedUser = payload?.user || null;
+      const resolvedName = resolvedUser?.name;
+      const safeName = resolvedName && resolvedName !== 'Utente' ? resolvedName : fallbackName;
       setPublicProfileModal({
         visible: true,
         loading: false,
         error: '',
-        data: payload?.user || null,
+        data: resolvedUser ? { ...resolvedUser, name: safeName } : null,
       });
     } catch (error) {
       setPublicProfileModal({
@@ -4719,7 +4847,7 @@ export default function App() {
               });
             }}
             onFetchLocationSuggestions={handleFetchLocationSuggestions}
-            onSearch={handleSearchRides}
+            onSearch={() => performSearchRides({ background: false })}
             onRequestNotification={handleRequestNotification}
             searchHasRun={searchHasRun}
             formStatus={formStatus}
@@ -4788,6 +4916,10 @@ export default function App() {
             onToggleNotifications={() => {
               setChatNotificationsVisible(prev => !prev);
               fetchChatNotifications({ silent: true });
+            }}
+            onRefreshSpecialRequests={() => {
+              fetchChatNotifications({ silent: true });
+              fetchChatBookings({ silent: true });
             }}
             onOpenNotification={handleOpenChatNotification}
             unreadByBookingId={unreadByBookingId}
@@ -6579,6 +6711,7 @@ function ChatScreen({
   notificationsLoading,
   notificationsVisible,
   onToggleNotifications,
+  onRefreshSpecialRequests,
   onOpenNotification,
   unreadByBookingId = {},
   unreadByRideId = {},
@@ -6593,7 +6726,8 @@ function ChatScreen({
 }) {
   const [driverReasons, setDriverReasons] = useState({});
   const [showPrivateChat, setShowPrivateChat] = useState(false);
-  const [showSpecialRequestsPanel, setShowSpecialRequestsPanel] = useState(false);
+  const [showPrivatePassengerMenu, setShowPrivatePassengerMenu] = useState(false);
+  const [rightPaneMode, setRightPaneMode] = useState('chat'); // chat | notifications | specialRequests
   const currentUserId = resolveEntityId(user?._id || user?.id);
   const resolvedActiveBookingId = activeBooking?.id || activeBooking?.bookingId || activeBookingId || null;
   const activeBookingDriverId = resolveEntityId(activeBooking?.driverId);
@@ -6637,6 +6771,8 @@ function ChatScreen({
 
   useEffect(() => {
     setShowPrivateChat(false);
+    setShowPrivatePassengerMenu(false);
+    setRightPaneMode('chat');
   }, [activeRideId]);
 
   useEffect(() => {
@@ -6648,6 +6784,7 @@ function ChatScreen({
   useEffect(() => {
     if (closePrivateChatSignal > 0) {
       setShowPrivateChat(false);
+      setShowPrivatePassengerMenu(false);
     }
   }, [closePrivateChatSignal]);
 
@@ -6679,13 +6816,20 @@ function ChatScreen({
     if (type === 'system') return 'Sistema';
     return '';
   };
+  const isSpecialRequestNotification = useCallback((item) => {
+    const type = String(item?.type || '').toLowerCase();
+    if (type === 'special_request_notification') {
+      return true;
+    }
+    return /^richiesta speciale:/i.test(String(item?.text || '').trim());
+  }, []);
   const specialRequestNotifications = useMemo(
-    () => notifications.filter((item) => String(item?.type || '').toLowerCase() === 'special_request_notification'),
-    [notifications]
+    () => notifications.filter(isSpecialRequestNotification),
+    [isSpecialRequestNotification, notifications]
   );
   const regularNotifications = useMemo(
-    () => notifications.filter((item) => String(item?.type || '').toLowerCase() !== 'special_request_notification'),
-    [notifications]
+    () => notifications.filter((item) => !isSpecialRequestNotification(item)),
+    [isSpecialRequestNotification, notifications]
   );
   const regularUnreadCount = regularNotifications.length;
   const extractSpecialRequestBody = useCallback((value) => {
@@ -6714,6 +6858,81 @@ function ChatScreen({
     }
     return label;
   }, []);
+  const passengerIndexByBookingId = useMemo(() => {
+    const map = new Map();
+    (activeThread?.privateBookings || []).forEach((booking, index) => {
+      const bookingId = booking?.id || booking?.bookingId || null;
+      if (!bookingId) {
+        return;
+      }
+      map.set(String(bookingId), index);
+    });
+    return map;
+  }, [activeThread?.privateBookings]);
+  const passengerNameByBookingId = useMemo(() => {
+    const map = new Map();
+    const addBookingName = (booking) => {
+      const bookingId = booking?.id || booking?.bookingId || null;
+      if (!bookingId) {
+        return;
+      }
+      const name = sanitizeSenderLabel(
+        booking?.passengerName
+        || booking?.passenger?.name
+        || booking?.passengerId?.name
+      );
+      if (name) {
+        map.set(String(bookingId), name);
+      }
+    };
+
+    (activeThread?.privateBookings || []).forEach(addBookingName);
+    (availableBookings || []).forEach(addBookingName);
+    (activeThread?.participants || []).forEach((participant) => {
+      const bookingId = participant?.bookingId || null;
+      if (!bookingId) {
+        return;
+      }
+      const name = sanitizeSenderLabel(participant?.name);
+      if (name) {
+        map.set(String(bookingId), name);
+      }
+    });
+
+    return map;
+  }, [activeThread?.participants, activeThread?.privateBookings, availableBookings, sanitizeSenderLabel]);
+  const getBookingPassengerDisplayName = useCallback((booking, index = null) => {
+    if (!booking) {
+      return '';
+    }
+
+    const bookingId = booking?.id || booking?.bookingId || null;
+    if (bookingId) {
+      const cachedName = passengerNameByBookingId.get(String(bookingId));
+      if (cachedName) {
+        return cachedName;
+      }
+    }
+
+    const normalizedName = sanitizeSenderLabel(
+      booking.passengerName
+      || booking.passenger?.name
+      || booking.passengerId?.name
+      || booking.sender?.name
+    );
+    if (normalizedName) {
+      return normalizedName;
+    }
+
+    const resolvedIndex = index !== null && index !== undefined
+      ? index
+      : (bookingId ? passengerIndexByBookingId.get(String(bookingId)) : null);
+    if (resolvedIndex !== null && resolvedIndex !== undefined) {
+      return `Passeggero ${Number(resolvedIndex) + 1}`;
+    }
+
+    return 'Passeggero';
+  }, [passengerIndexByBookingId, passengerNameByBookingId, sanitizeSenderLabel]);
   const resolveNameFromBooking = useCallback((booking, senderId) => {
     if (!booking || !senderId) {
       return '';
@@ -6727,16 +6946,11 @@ function ChatScreen({
 
     const bookingPassengerId = resolveEntityId(booking.passengerId);
     if (bookingPassengerId && String(bookingPassengerId) === normalizedSenderId) {
-      return sanitizeSenderLabel(booking.passengerName)
-        || sanitizeSenderLabel(
-          (activeThread?.privateBookings || []).find(
-            item => String(item.id || item.bookingId) === String(booking.id || booking.bookingId)
-          )?.passengerName
-        );
+      return getBookingPassengerDisplayName(booking);
     }
 
     return '';
-  }, [activeThread?.driverName, driverLabel, sanitizeSenderLabel]);
+  }, [activeThread?.driverName, driverLabel, getBookingPassengerDisplayName, sanitizeSenderLabel]);
   const resolveSenderLabel = useCallback((item, bookingHint = null) => {
     if (isAutomatedChatMessage(item?.type)) {
       return 'bot';
@@ -6775,7 +6989,7 @@ function ChatScreen({
       const hintDriverId = resolveEntityId(bookingHint.driverId);
       const hintPassengerId = resolveEntityId(bookingHint.passengerId);
       if (currentUserId && hintDriverId && String(hintDriverId) === String(currentUserId)) {
-        return sanitizeSenderLabel(bookingHint.passengerName) || 'Nome non disponibile';
+        return getBookingPassengerDisplayName(bookingHint) || 'Nome non disponibile';
       }
       if (currentUserId && hintPassengerId && String(hintPassengerId) === String(currentUserId)) {
         return sanitizeSenderLabel(bookingHint.driver || bookingHint.driverName || activeThread?.driverName || driverLabel)
@@ -6784,8 +6998,9 @@ function ChatScreen({
     }
 
     if (isCurrentUserDriverForActiveBooking) {
-      return sanitizeSenderLabel(activeBooking?.passengerName)
-        || sanitizeSenderLabel(activeThread?.participants?.[0]?.name)
+      const firstParticipantName = sanitizeSenderLabel(activeThread?.participants?.[0]?.name);
+      return getBookingPassengerDisplayName(activeBooking)
+        || firstParticipantName
         || 'Nome non disponibile';
     }
 
@@ -6797,14 +7012,45 @@ function ChatScreen({
     availableBookings,
     currentUserId,
     driverLabel,
+    getBookingPassengerDisplayName,
     isCurrentUserDriverForActiveBooking,
     resolveNameFromBooking,
     sanitizeSenderLabel,
     user?.name,
   ]);
+  const privateChatBookingOptions = useMemo(() => {
+    return (activeThread?.privateBookings || [])
+      .map((booking, index) => {
+        const bookingId = booking.id || booking.bookingId || null;
+        if (!bookingId) {
+          return null;
+        }
+        return {
+          ...booking,
+          bookingId,
+          bookingKey: String(bookingId),
+          label: getBookingPassengerDisplayName(booking, index),
+          unreadBooking: Number(unreadByBookingId[String(bookingId)] || 0),
+        };
+      })
+      .filter(Boolean);
+  }, [activeThread?.privateBookings, getBookingPassengerDisplayName, unreadByBookingId]);
+  const selectedPrivateChatBooking = useMemo(() => {
+    return privateChatBookingOptions.find(
+      item => String(item.bookingId) === String(activeBookingId)
+    ) || privateChatBookingOptions[0] || null;
+  }, [activeBookingId, privateChatBookingOptions]);
+  useEffect(() => {
+    if (!showPrivateChat || !isCurrentUserDriverForThread) {
+      setShowPrivatePassengerMenu(false);
+    }
+  }, [isCurrentUserDriverForThread, showPrivateChat]);
+  useEffect(() => {
+    setShowPrivatePassengerMenu(false);
+  }, [activeBookingId]);
 
   const unreadPrivateCount = (activeThread?.privateBookings || []).reduce((acc, booking) => (
-    acc + Number(unreadByBookingId[String(booking.id)] || 0)
+    acc + Number(unreadByBookingId[String(booking.id || booking.bookingId)] || 0)
   ), 0);
   const hasActiveSelection = Boolean(activeRideId && activeThread);
   const canDriverDecideSpecialRequest = Boolean(
@@ -6914,10 +7160,14 @@ function ChatScreen({
   const pendingSpecialReasonKey = `pending-special-${resolvedActiveBookingId || 'none'}`;
 
   useEffect(() => {
-    if (!canManageSpecialRequests && showSpecialRequestsPanel) {
-      setShowSpecialRequestsPanel(false);
+    if (!canManageSpecialRequests && rightPaneMode === 'specialRequests') {
+      setRightPaneMode('chat');
     }
-  }, [canManageSpecialRequests, showSpecialRequestsPanel]);
+  }, [canManageSpecialRequests, rightPaneMode]);
+
+  const shouldShowNotificationsPane = rightPaneMode === 'notifications';
+  const shouldShowSpecialRequestsPane = rightPaneMode === 'specialRequests';
+  const shouldShowChatPane = !shouldShowNotificationsPane && !shouldShowSpecialRequestsPane;
 
   return (
     <View style={styles.chatPageContainer}>
@@ -6925,14 +7175,29 @@ function ChatScreen({
         <View style={styles.chatSidebar}>
           <Text style={styles.sectionTitle}>Viaggi</Text>
           <View style={styles.chatSidebarActionRow}>
-            <TouchableOpacity style={[styles.chatNotificationButton, styles.chatNotificationButtonSidebar, styles.chatSidebarActionButton]} onPress={onToggleNotifications}>
+            <TouchableOpacity
+              style={[styles.chatNotificationButton, styles.chatNotificationButtonSidebar, styles.chatSidebarActionButton]}
+              onPress={() => {
+                const nextMode = rightPaneMode === 'notifications' ? 'chat' : 'notifications';
+                setRightPaneMode(nextMode);
+                if (nextMode === 'notifications') {
+                  onToggleNotifications?.();
+                }
+              }}
+            >
               <Text style={styles.link}>Notifiche</Text>
               {regularUnreadCount > 0 ? <View style={styles.unreadDotLarge} /> : null}
             </TouchableOpacity>
             {canManageSpecialRequests ? (
               <TouchableOpacity
                 style={[styles.chatNotificationButton, styles.chatNotificationButtonSidebar, styles.chatSidebarActionButton]}
-                onPress={() => setShowSpecialRequestsPanel(prev => !prev)}
+                onPress={() => {
+                  const nextMode = rightPaneMode === 'specialRequests' ? 'chat' : 'specialRequests';
+                  setRightPaneMode(nextMode);
+                  if (nextMode === 'specialRequests') {
+                    onRefreshSpecialRequests?.();
+                  }
+                }}
               >
                 <Text style={styles.link}>Gestisci richieste</Text>
                 {pendingDriverSpecialRequestsWithFallback.length > 0 ? <View style={styles.unreadDotLarge} /> : null}
@@ -6955,100 +7220,6 @@ function ChatScreen({
               );
             })}
           </View>
-          {notificationsVisible ? (
-            <View style={styles.chatNotificationsPanel}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.summaryLabel}>Nuovi messaggi</Text>
-              </View>
-              {!regularNotifications.length ? <Text style={styles.subtleText}>Nessuna notifica non letta.</Text> : null}
-              <ScrollView style={{ maxHeight: 220 }}>
-                {regularNotifications.map((item) => (
-	                  <TouchableOpacity
-	                    key={item.id}
-	                    style={styles.notificationItem}
-	                    onPress={() => onOpenNotification?.(item)}
-	                  >
-                    <Text style={styles.summaryLabel}>{resolveSenderLabel(item)}</Text>
-                    <Text style={styles.subtleText}>{item.routeLabel}</Text>
-                    <Text style={styles.subtleText}>{item.text}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
-          {showSpecialRequestsPanel && canManageSpecialRequests ? (
-            <View style={styles.chatNotificationsPanel}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.summaryLabel}>Richieste speciali</Text>
-              </View>
-              {!pendingDriverSpecialRequestsWithFallback.length ? (
-                <Text style={styles.subtleText}>Nessuna richiesta speciale in attesa.</Text>
-              ) : null}
-              <ScrollView style={{ maxHeight: 280 }}>
-                {pendingDriverSpecialRequestsWithFallback.map((requestItem, index) => {
-                  const bookingId = requestItem.id || requestItem.bookingId;
-                  const reasonKey = `chat-sidebar-special-${bookingId || index}`;
-                  const reason = driverReasons[reasonKey] || '';
-                  return (
-                    <View key={`chat-special-${bookingId || index}`} style={styles.specialRequestDecisionCard}>
-                      <Text style={styles.summaryLabel}>{requestItem.from} → {requestItem.to}</Text>
-                      <Text style={styles.subtleText}>
-                        {requestItem.date && requestItem.time ? `${requestItem.date} · ${requestItem.time}` : 'Nuova richiesta speciale'}
-                      </Text>
-                      {requestItem.passengerId ? (
-                        <TouchableOpacity
-                          onPress={() => onOpenPublicProfile?.(requestItem.passengerId, requestItem.passengerName || 'Passeggero')}
-                        >
-                          <Text style={styles.profileLinkText}>
-                            Passeggero: {requestItem.passengerName || 'Passeggero'}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : (
-                        <Text style={styles.subtleText}>Passeggero: {requestItem.passengerName || 'Passeggero'}</Text>
-                      )}
-                      <Text style={styles.subtleText}>
-                        Richiesta: {requestItem.specialRequestText || requestItem.specialRequest?.text || 'Non disponibile'}
-                      </Text>
-                      <TextInput
-                        style={[styles.inputField, styles.specialRequestCompactInput]}
-                        placeholder="Motivazione (obbligatoria se rifiuti)"
-                        placeholderTextColor="#6b7280"
-                        value={reason}
-                        onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [reasonKey]: value }))}
-                      />
-                      <View style={styles.inlineInputs}>
-                        <TouchableOpacity
-                          style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
-                          onPress={() => onDriverSpecialRequestDecision?.({ bookingId, decision: 'accept' })}
-                          disabled={actionLoading || !bookingId}
-                        >
-                          <Text style={styles.ctaText}>Accetta richiesta</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
-                          onPress={() => {
-                            const normalizedReason = String(reason || '').trim();
-                            if (!normalizedReason) {
-                              showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
-                              return;
-                            }
-                            onDriverSpecialRequestDecision?.({
-                              bookingId,
-                              decision: 'reject',
-                              reason: normalizedReason,
-                            });
-                          }}
-                          disabled={actionLoading || !bookingId}
-                        >
-                          <Text style={styles.ctaText}>Rifiuta richiesta</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
           {!availableThreads.length ? (
             <Text style={styles.subtleText}>Nessun viaggio disponibile in chat.</Text>
           ) : null}
@@ -7076,7 +7247,122 @@ function ChatScreen({
         </View>
 
         <View style={styles.chatMainPane}>
-          {hasActiveSelection ? (
+          {shouldShowNotificationsPane ? (
+            <View style={styles.chatPrivateCard}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.summaryLabel}>Notifiche</Text>
+                <View style={styles.inlineInputs}>
+                  <TouchableOpacity style={styles.linkButton} onPress={() => onToggleNotifications?.()}>
+                    <Text style={styles.link}>Aggiorna</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.linkButton} onPress={() => setRightPaneMode('chat')}>
+                    <Text style={styles.link}>Chiudi</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+              {notificationsLoading ? <ActivityIndicator color="#0a8f4b" /> : null}
+              {!regularNotifications.length ? <Text style={styles.subtleText}>Nessuna notifica non letta.</Text> : null}
+              <ScrollView style={{ maxHeight: 520 }}>
+                {regularNotifications.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.notificationItem}
+                    onPress={() => {
+                      onOpenNotification?.(item);
+                      setRightPaneMode('chat');
+                    }}
+                  >
+                    <Text style={styles.summaryLabel}>{resolveSenderLabel(item)}</Text>
+                    <Text style={styles.subtleText}>{item.routeLabel}</Text>
+                    <Text style={styles.subtleText}>{item.text}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          ) : shouldShowSpecialRequestsPane ? (
+            <View style={styles.chatPrivateCard}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.summaryLabel}>Richieste speciali</Text>
+                <View style={styles.inlineInputs}>
+                  <TouchableOpacity style={styles.linkButton} onPress={() => onRefreshSpecialRequests?.()}>
+                    <Text style={styles.link}>Aggiorna</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.linkButton} onPress={() => setRightPaneMode('chat')}>
+                    <Text style={styles.link}>Chiudi</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+              {!canManageSpecialRequests ? (
+                <Text style={styles.subtleText}>Solo gli autisti possono gestire le richieste.</Text>
+              ) : !pendingDriverSpecialRequestsWithFallback.length ? (
+                <Text style={styles.subtleText}>Nessuna richiesta speciale in attesa.</Text>
+              ) : (
+                <ScrollView style={{ maxHeight: 560 }}>
+                  {pendingDriverSpecialRequestsWithFallback.map((requestItem, index) => {
+                    const bookingId = requestItem.id || requestItem.bookingId;
+                    const reasonKey = `chat-main-special-${bookingId || index}`;
+                    const reason = driverReasons[reasonKey] || '';
+                    return (
+                      <View key={`chat-special-${bookingId || index}`} style={styles.specialRequestDecisionCard}>
+                        <Text style={styles.summaryLabel}>{requestItem.from} → {requestItem.to}</Text>
+                        <Text style={styles.subtleText}>
+                          {requestItem.date && requestItem.time ? `${requestItem.date} · ${requestItem.time}` : 'Nuova richiesta speciale'}
+                        </Text>
+                        {requestItem.passengerId ? (
+                          <TouchableOpacity
+                            onPress={() => onOpenPublicProfile?.(requestItem.passengerId, requestItem.passengerName || 'Passeggero')}
+                          >
+                            <Text style={styles.profileLinkText}>
+                              Passeggero: {requestItem.passengerName || 'Passeggero'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <Text style={styles.subtleText}>Passeggero: {requestItem.passengerName || 'Passeggero'}</Text>
+                        )}
+                        <Text style={styles.subtleText}>
+                          Richiesta: {requestItem.specialRequestText || requestItem.specialRequest?.text || 'Non disponibile'}
+                        </Text>
+                        <TextInput
+                          style={[styles.inputField, styles.specialRequestCompactInput]}
+                          placeholder="Motivazione (obbligatoria se rifiuti)"
+                          placeholderTextColor="#6b7280"
+                          value={reason}
+                          onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [reasonKey]: value }))}
+                        />
+                        <View style={styles.inlineInputs}>
+                          <TouchableOpacity
+                            style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
+                            onPress={() => onDriverSpecialRequestDecision?.({ bookingId, decision: 'accept' })}
+                            disabled={actionLoading || !bookingId}
+                          >
+                            <Text style={styles.ctaText}>Accetta richiesta</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
+                            onPress={() => {
+                              const normalizedReason = String(reason || '').trim();
+                              if (!normalizedReason) {
+                                showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                                return;
+                              }
+                              onDriverSpecialRequestDecision?.({
+                                bookingId,
+                                decision: 'reject',
+                                reason: normalizedReason,
+                              });
+                            }}
+                            disabled={actionLoading || !bookingId}
+                          >
+                            <Text style={styles.ctaText}>Rifiuta richiesta</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          ) : shouldShowChatPane && hasActiveSelection ? (
             <>
           <View style={styles.chatMainHeader}>
             <View style={{ flex: 1 }}>
@@ -7258,22 +7544,56 @@ function ChatScreen({
               {isCurrentUserDriverForThread ? (
                 <View style={styles.driverSelectorWrap}>
                   <Text style={styles.subtleText}>Seleziona il passeggero con cui chattare:</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    {(activeThread?.privateBookings || []).map((booking) => {
-                      const isActive = String(booking.id) === String(activeBookingId);
-                      const unreadBooking = Number(unreadByBookingId[String(booking.id)] || 0);
-                      return (
-                        <TouchableOpacity
-                          key={booking.id}
-                          style={[styles.privateChatSelector, isActive && styles.privateChatSelectorActive]}
-                          onPress={() => onChangeTarget({ rideId: activeRideId, bookingId: booking.id })}
-                        >
-                          <Text style={styles.privateChatSelectorText}>{booking.passengerName || 'Passeggero'}</Text>
-                          {unreadBooking > 0 ? <View style={styles.unreadDot} /> : null}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
+                  {!privateChatBookingOptions.length ? (
+                    <Text style={styles.subtleText}>Nessun passeggero disponibile.</Text>
+                  ) : (
+                    <>
+                      <TouchableOpacity
+                        style={[
+                          styles.privateChatDropdownTrigger,
+                          showPrivatePassengerMenu && styles.privateChatDropdownTriggerActive,
+                        ]}
+                        onPress={() => setShowPrivatePassengerMenu(prev => !prev)}
+                      >
+                        <View style={styles.privateChatDropdownTriggerContent}>
+                          <Text style={styles.privateChatDropdownTriggerText}>
+                            {selectedPrivateChatBooking?.label || 'Seleziona passeggero'}
+                          </Text>
+                          {selectedPrivateChatBooking?.unreadBooking > 0 ? <View style={styles.unreadDot} /> : null}
+                        </View>
+                        <Text style={styles.privateChatDropdownChevron}>
+                          {showPrivatePassengerMenu ? '▲' : '▼'}
+                        </Text>
+                      </TouchableOpacity>
+                      {showPrivatePassengerMenu ? (
+                        <ScrollView style={styles.privateChatDropdownMenu} nestedScrollEnabled>
+                          {privateChatBookingOptions.map((booking) => {
+                            const isActive = String(booking.bookingId) === String(activeBookingId);
+                            return (
+                              <TouchableOpacity
+                                key={booking.bookingKey}
+                                style={[styles.privateChatDropdownOption, isActive && styles.privateChatDropdownOptionActive]}
+                                onPress={() => {
+                                  onChangeTarget({ rideId: activeRideId, bookingId: booking.bookingId });
+                                  setShowPrivatePassengerMenu(false);
+                                }}
+                              >
+                                <Text
+                                  style={[
+                                    styles.privateChatDropdownOptionText,
+                                    isActive && styles.privateChatDropdownOptionTextActive,
+                                  ]}
+                                >
+                                  {booking.label}
+                                </Text>
+                                {booking.unreadBooking > 0 ? <View style={styles.unreadDot} /> : null}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                      ) : null}
+                    </>
+                  )}
                 </View>
               ) : null}
 
@@ -9495,6 +9815,65 @@ const styles = StyleSheet.create({
   driverSelectorWrap: {
     gap: 6,
   },
+  privateChatDropdownTrigger: {
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#fff',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  privateChatDropdownTriggerActive: {
+    borderColor: '#16a34a',
+    backgroundColor: '#ecfdf3',
+  },
+  privateChatDropdownTriggerContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  privateChatDropdownTriggerText: {
+    color: '#0f172a',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  privateChatDropdownChevron: {
+    color: '#0f172a',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  privateChatDropdownMenu: {
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 10,
+    marginTop: 6,
+    maxHeight: 180,
+    backgroundColor: '#fff',
+  },
+  privateChatDropdownOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  privateChatDropdownOptionActive: {
+    backgroundColor: '#ecfdf3',
+  },
+  privateChatDropdownOptionText: {
+    color: '#0f172a',
+    fontWeight: '600',
+    fontSize: 13,
+  },
+  privateChatDropdownOptionTextActive: {
+    color: '#166534',
+    fontWeight: '700',
+  },
   specialRequestDecisionCard: {
     borderWidth: 1,
     borderColor: '#dbe2ea',
@@ -9502,26 +9881,6 @@ const styles = StyleSheet.create({
     padding: 10,
     backgroundColor: '#f8fafc',
     gap: 8,
-  },
-  privateChatSelector: {
-    borderWidth: 1,
-    borderColor: '#dbe2ea',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 8,
-    backgroundColor: '#fff',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  privateChatSelectorActive: {
-    borderColor: '#16a34a',
-    backgroundColor: '#ecfdf3',
-  },
-  privateChatSelectorText: {
-    color: '#0f172a',
-    fontWeight: '700',
-    fontSize: 12,
   },
   chatPrivateCard: {
     borderWidth: 1,

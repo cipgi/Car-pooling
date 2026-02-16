@@ -872,22 +872,23 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.params.userId)
-      .select('name role profileSettings driverRatingAvg driverRatingCount driverTrustScore')
-      .lean();
+      .select('nameEncrypted role profileSettings driverRatingAvg driverRatingCount driverTrustScore');
 
     if (!user) {
       return res.status(404).json({ message: 'Utente non trovato' });
     }
 
+    const userPayload = user.toJSON();
+
     return res.json({
       user: {
-        id: user._id?.toString?.() || user._id,
-        name: user.name || 'Utente',
-        role: user.role || 'passenger',
-        profileSettings: user.profileSettings || {},
-        driverRatingAvg: user.driverRatingAvg ?? null,
-        driverRatingCount: Number(user.driverRatingCount || 0),
-        driverTrustScore: user.driverTrustScore ?? null,
+        id: userPayload._id?.toString?.() || userPayload._id,
+        name: userPayload.name || 'Utente',
+        role: userPayload.role || 'passenger',
+        profileSettings: userPayload.profileSettings || {},
+        driverRatingAvg: userPayload.driverRatingAvg ?? null,
+        driverRatingCount: Number(userPayload.driverRatingCount || 0),
+        driverTrustScore: userPayload.driverTrustScore ?? null,
       },
     });
   })
