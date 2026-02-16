@@ -8,7 +8,10 @@ import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { sendBookingStatusUpdatedEmail } from '../services/notifications.js';
+import {
+  sendBookingStatusUpdatedEmail,
+  sendSpecialRequestRejectedEmail,
+} from '../services/notifications.js';
 
 const router = express.Router();
 
@@ -49,7 +52,6 @@ const additionalRequestDecisionSchema = Joi.object({
 
 const AUTOMATED_MESSAGE_TYPES = new Set([
   'system',
-  'special_request_notification',
   'special_request_driver_decision',
   'special_request_passenger_decision',
   'additional_request_submitted',
@@ -191,8 +193,13 @@ router.get(
 
     const scope = String(req.query.scope || '').toLowerCase();
     const filter = scope === 'chat'
-      ? { $or: [{ passengerId: req.user._id }, { driverId: req.user._id }] }
-      : { passengerId: req.user._id };
+      ? {
+          $or: [
+            { passengerId: req.user._id, status: { $ne: 'cancelled' } },
+            { driverId: req.user._id },
+          ],
+        }
+      : { passengerId: req.user._id, status: { $ne: 'cancelled' } };
 
     const bookings = await Booking.find(filter)
       .sort({ time: 1 })
@@ -230,7 +237,10 @@ router.get(
     const userId = req.user._id;
 
     const bookings = await Booking.find({
-      $or: [{ passengerId: userId }, { driverId: userId }],
+      $or: [
+        { passengerId: userId, status: { $ne: 'cancelled' } },
+        { driverId: userId },
+      ],
     })
       .select('_id ride from to time driverId passengerId')
       .populate('driverId', 'name')
@@ -731,6 +741,23 @@ router.post(
         timestamp: now,
       });
 
+      const passenger = await User.findById(booking.passengerId).select('email name');
+      void sendSpecialRequestRejectedEmail({
+        booking,
+        ride: {
+          from: ride?.from?.name || '-',
+          to: ride?.to?.name || '-',
+          time: ride?.time,
+        },
+        passenger,
+        reason,
+      }).catch((error) => {
+        console.error('Invio email rifiuto richiesta speciale fallito', {
+          bookingId: booking._id.toString(),
+          error: error.message,
+        });
+      });
+
       return res.json({ message: 'Richiesta speciale rifiutata', booking });
     }
     return res.status(400).json({ message: 'Decisione non valida' });
@@ -784,8 +811,7 @@ router.post(
 
     await Promise.all([ride.save(), booking.save()]);
 
-    const passenger = await User.findById(booking.passengerId).select('name').lean();
-    const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
+    const passengerName = String(req.user?.name || '').trim() || 'Passeggero';
 
     await Message.create({
       ride: ride._id,
@@ -879,8 +905,7 @@ router.post(
           timestamp: now,
         });
 
-        const passenger = await User.findById(booking.passengerId).select('name').lean();
-        const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
+        const passengerName = String(req.user?.name || '').trim() || 'Passeggero';
 
         await Message.create({
           ride: ride._id,

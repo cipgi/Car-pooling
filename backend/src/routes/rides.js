@@ -515,6 +515,7 @@ async function ensureRideParticipant(rideId, userId) {
   const booking = await Booking.findOne({
     ride: ride._id,
     passengerId: userId,
+    status: { $ne: 'cancelled' },
   });
 
   return { ride, allowed: Boolean(booking) };
@@ -856,6 +857,25 @@ router.post(
       ride,
       pricing: ride.pricing,
     });
+  })
+);
+
+router.get(
+  '/mine',
+  authenticate,
+  requireIdentityVerified,
+  asyncHandler(async (req, res) => {
+    await syncCompletedRides();
+
+    const rides = await Ride.find({
+      driverId: req.user._id,
+      status: { $ne: 'cancelled' },
+    })
+      .sort({ time: 1 })
+      .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
+      .lean();
+
+    return res.json({ rides });
   })
 );
 
@@ -1262,7 +1282,13 @@ router.get(
       return res.status(403).json({ message: 'Non autorizzato a leggere gli avvisi di questa corsa' });
     }
 
-    const messages = await Message.find({ ride: ride._id, type: 'announcement' })
+    const messages = await Message.find({
+      ride: ride._id,
+      $or: [
+        { type: 'announcement' },
+        { type: 'system', 'metadata.event': 'passenger_joined' },
+      ],
+    })
       .sort({ timestamp: 1 })
       .populate('sender', 'name email');
 
@@ -1422,7 +1448,7 @@ router.post(
     ]);
 
     if (!hasSpecialRequest) {
-      const passengerName = String(passenger?.name || '').trim() || 'Nuovo passeggero';
+      const passengerName = String(passenger?.name || req.user?.name || '').trim() || 'Passeggero';
       await Message.create({
         ride: ride._id,
         booking: booking._id,

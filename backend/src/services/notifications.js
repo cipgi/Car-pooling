@@ -97,6 +97,25 @@ export async function sendBookingStatusUpdatedEmail({ booking, ride, passenger }
   });
 }
 
+export async function sendSpecialRequestRejectedEmail({ booking, ride, passenger, reason }) {
+  if (!passenger?.email) {
+    return;
+  }
+
+  const routeLabel = fullRouteLabel(ride);
+  const rideTime = formatRideTime(ride.time);
+  const totalPrice = formatEuro(booking.price);
+  const safeReason = String(reason || '').trim() || 'Nessuna motivazione fornita.';
+  const safeReasonHtml = escapeHtml(safeReason);
+
+  await sendEmail({
+    to: passenger.email,
+    subject: 'Richiesta speciale rifiutata',
+    text: `Ciao ${safeName(passenger)}, la tua richiesta speciale e stata rifiutata dall'autista.\nMotivazione: ${safeReason}\nPercorso: ${routeLabel}\nPartenza: ${rideTime}\nPosti: ${booking.seats}\nTotale: ${totalPrice}\nLa prenotazione e stata annullata.`,
+    html: `<p>Ciao ${safeName(passenger)},</p><p>la tua richiesta speciale e stata <strong>rifiutata</strong> dall'autista.</p><ul><li><strong>Motivazione:</strong> ${safeReasonHtml}</li><li><strong>Percorso:</strong> ${routeLabel}</li><li><strong>Partenza:</strong> ${rideTime}</li><li><strong>Posti:</strong> ${booking.seats}</li><li><strong>Totale:</strong> ${totalPrice}</li></ul><p>La prenotazione e stata annullata.</p>`,
+  });
+}
+
 export async function sendReportCreatedEmails({ report }) {
   const tasks = [];
   const supportEmail = process.env.SUPPORT_EMAIL || 'trentingo.unitn@gmail.com';
