@@ -4,6 +4,8 @@ import {
   View,
   Text,
   StyleSheet,
+  Animated,
+  Easing,
   ScrollView,
   TouchableOpacity,
   TextInput,
@@ -1690,6 +1692,51 @@ function AppContent() {
   });
   const newRideAutocompleteDebounceRef = useRef({ from: null, to: null });
   const newRideAutocompleteRequestRef = useRef({ from: 0, to: 0 });
+  const ambientFloat = useRef(new Animated.Value(0)).current;
+  const ambientPulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const floatLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ambientFloat, {
+          toValue: 1,
+          duration: 5200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(ambientFloat, {
+          toValue: 0,
+          duration: 5200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ambientPulse, {
+          toValue: 1,
+          duration: 2600,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(ambientPulse, {
+          toValue: 0,
+          duration: 2600,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+
+    floatLoop.start();
+    pulseLoop.start();
+
+    return () => {
+      floatLoop.stop();
+      pulseLoop.stop();
+    };
+  }, [ambientFloat, ambientPulse]);
 
   useEffect(() => {
     setAppLanguage(language);
@@ -2745,7 +2792,7 @@ function AppContent() {
   const handleDeleteAccount = async () => {
     // Definiamo l'azione di cancellazione
     const performDelete = async () => {
-      setActionMessage('Anonimizzazione account...');
+      setActionMessage('Cancellazione account...');
       try {
         await apiFetch('/auth/me', { method: 'DELETE' });
         await storage.removeItem(TERMS_ACCEPTED_KEY);
@@ -2754,9 +2801,9 @@ function AppContent() {
         await handleLogout();
         // Su web usiamo un semplice alert, su mobile Alert.alert
         if (Platform.OS === 'web') {
-          window.alert("Account anonimizzato.");
+          window.alert("Account cancellato.");
         } else {
-          Alert.alert("Fatto", "Account anonimizzato.");
+          Alert.alert("Fatto", "Account cancellato.");
         }
       } catch (error) {
         if (Platform.OS === 'web') {
@@ -2771,14 +2818,14 @@ function AppContent() {
     // Logica diversa per Web vs Mobile
     if (Platform.OS === 'web') {
       // Su Web usiamo il confirm nativo del browser
-      if (window.confirm("Elimina Account\n\nSei sicuro? Questa azione anonimizza i tuoi dati (nome, email, bio) e chiude le sessioni attive.")) {
+      if (window.confirm("Elimina Account\n\nSei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.")) {
         await performDelete();
       }
     } else {
       // Su Mobile usiamo l'Alert nativo bello
       Alert.alert(
         "Elimina Account",
-        "Sei sicuro? Questa azione anonimizza i tuoi dati (nome, email, bio) e chiude le sessioni attive.",
+        "Sei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.",
         [
           { text: "Annulla", style: "cancel" },
           {
@@ -5722,17 +5769,71 @@ function AppContent() {
     }
   };
 
+  const topBlobTranslateY = ambientFloat.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-6, 8],
+  });
+  const topBlobTranslateX = ambientFloat.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-4, 6],
+  });
+  const bottomBlobTranslateY = ambientFloat.interpolate({
+    inputRange: [0, 1],
+    outputRange: [8, -6],
+  });
+  const bottomBlobTranslateX = ambientFloat.interpolate({
+    inputRange: [0, 1],
+    outputRange: [6, -5],
+  });
+  const midBlobScale = ambientPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.96, 1.04],
+  });
+  const ambientDotOneOpacity = ambientPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.35, 0.75],
+  });
+  const ambientDotTwoOpacity = ambientPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.5, 0.2],
+  });
+  const sparkleShift = ambientFloat.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-2, 2],
+  });
+
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
       <View pointerEvents="none" style={styles.backgroundLayer}>
-        <View style={[styles.backgroundBlob, styles.backgroundBlobTop]} />
-        <View style={[styles.backgroundBlob, styles.backgroundBlobBottom]} />
+        <Animated.View
+          style={[
+            styles.backgroundBlob,
+            styles.backgroundBlobTop,
+            { transform: [{ translateY: topBlobTranslateY }, { translateX: topBlobTranslateX }] },
+          ]}
+        />
+        <Animated.View
+          style={[
+            styles.backgroundBlob,
+            styles.backgroundBlobMid,
+            { transform: [{ scale: midBlobScale }] },
+          ]}
+        />
+        <Animated.View
+          style={[
+            styles.backgroundBlob,
+            styles.backgroundBlobBottom,
+            { transform: [{ translateY: bottomBlobTranslateY }, { translateX: bottomBlobTranslateX }] },
+          ]}
+        />
+        <Animated.View style={[styles.ambientDot, styles.ambientDotOne, { opacity: ambientDotOneOpacity }]} />
+        <Animated.View style={[styles.ambientDot, styles.ambientDotTwo, { opacity: ambientDotTwoOpacity }]} />
       </View>
       <View style={styles.header}>
         <View style={styles.brandBlock}>
           <Image source={TRENTINGO_LOGO_MARK} style={styles.brandMarkImage} resizeMode="contain" />
-          <View>
+          <View style={styles.brandTextWrap}>
             <Text style={styles.appName}>
               <Text style={styles.appNameGreen}>Trentin</Text>
               <Text style={styles.appNameBlue}>Go</Text>
@@ -5740,6 +5841,8 @@ function AppContent() {
             <Text style={styles.subtleText}>
               {localize('Condividi il viaggio, libera la città.', 'Share the ride, free the city.')}
             </Text>
+            <Animated.View style={[styles.brandSpark, { transform: [{ translateY: sparkleShift }] }]} />
+            <Animated.View style={[styles.brandSpark, styles.brandSparkAlt, { transform: [{ translateY: sparkleShift }] }]} />
           </View>
         </View>
         <TouchableOpacity style={styles.menuButton} onPress={() => setIsBurgerMenuOpen(true)}>
@@ -5817,7 +5920,7 @@ function AppContent() {
                     ]}
                   >
                     {isDeleteAction && accountDeleteLoading
-                      ? localize('Anonimizzazione...', 'Anonymizing...')
+                      ? localize('Cancellazione...', 'Deleting...')
                       : isExportAction && dataExportLoading
                         ? localize('Esportazione...', 'Exporting...')
                         : getMenuLabel(item.id, language)}
@@ -6506,7 +6609,7 @@ function HomeScreen({
         </View>
         <View style={styles.actionRow}>
           <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
-            <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Proponi corsa', 'Offer ride')}</Text>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Offri un passaggio!', 'Offer ride')}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>
             <Text style={styles.ctaText}>{localize('Prenota passaggio', 'Book ride')}</Text>
@@ -9663,12 +9766,37 @@ const styles = StyleSheet.create({
     left: -70,
     backgroundColor: 'rgba(31, 138, 68, 0.11)',
   },
+  backgroundBlobMid: {
+    width: 220,
+    height: 220,
+    top: 140,
+    left: 110,
+    backgroundColor: 'rgba(245, 158, 11, 0.11)',
+  },
   backgroundBlobBottom: {
     width: 320,
     height: 320,
     right: -110,
     top: 180,
     backgroundColor: 'rgba(31, 124, 207, 0.12)',
+  },
+  ambientDot: {
+    position: 'absolute',
+    borderRadius: 999,
+  },
+  ambientDotOne: {
+    width: 12,
+    height: 12,
+    top: 128,
+    right: 72,
+    backgroundColor: '#1f7ccf',
+  },
+  ambientDotTwo: {
+    width: 16,
+    height: 16,
+    top: 220,
+    left: 46,
+    backgroundColor: '#1f8a44',
   },
   header: {
     paddingHorizontal: 20,
@@ -9692,6 +9820,9 @@ const styles = StyleSheet.create({
     gap: 10,
     flex: 1,
   },
+  brandTextWrap: {
+    position: 'relative',
+  },
   brandMarkImage: {
     width: 56,
     height: 42,
@@ -9699,6 +9830,24 @@ const styles = StyleSheet.create({
   appName: { fontSize: 20, fontWeight: '800', color: '#0f2742', lineHeight: 22 },
   appNameGreen: { color: '#1f8a44' },
   appNameBlue: { color: '#1f7ccf' },
+  brandSpark: {
+    position: 'absolute',
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    top: -5,
+    right: 12,
+    backgroundColor: '#f59e0b',
+    opacity: 0.75,
+  },
+  brandSparkAlt: {
+    width: 5,
+    height: 5,
+    top: 3,
+    right: 2,
+    backgroundColor: '#1f8a44',
+    opacity: 0.65,
+  },
   subtleText: { color: '#48617a', fontSize: 13, fontWeight: '500' },
   subtleTextLight: { color: '#335470', fontSize: 13, fontWeight: '500' },
   subtleLight: { color: '#3a5f7f', fontSize: 13, fontWeight: '500' },
