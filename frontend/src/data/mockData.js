@@ -2,7 +2,7 @@ export const user = {
   name: 'Alessandro',
   location: 'Trento',
   role: 'Passeggero',
-  greeting: 'Ciao, Alessandro! 👋',
+  greeting: 'Ciao, Alessandro!',
   stats: {
     co2SavedKg: 45.2,
     travelPoints: 1250,
