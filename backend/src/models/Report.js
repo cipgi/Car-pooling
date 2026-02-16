@@ -1,5 +1,28 @@
 import mongoose from 'mongoose';
 
+const reportAttachmentSchema = new mongoose.Schema(
+  {
+    originalFileName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 255,
+    },
+    mimeType: {
+      type: String,
+      enum: ['image/png', 'image/jpeg'],
+      required: true,
+    },
+    sizeBytes: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 4 * 1024 * 1024,
+    },
+  },
+  { _id: false }
+);
+
 const reportStatusHistorySchema = new mongoose.Schema(
   {
     status: {
@@ -83,6 +106,16 @@ const reportSchema = new mongoose.Schema(
       type: String,
       enum: ['app', 'web', 'api'],
       default: 'app',
+    },
+    attachments: {
+      type: [reportAttachmentSchema],
+      default: [],
+      validate: {
+        validator(value) {
+          return Array.isArray(value) && value.length <= 3;
+        },
+        message: 'Sono consentiti al massimo 3 allegati',
+      },
     },
   },
   {

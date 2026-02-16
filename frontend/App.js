@@ -43,7 +43,8 @@ const PAYMENT_METHOD_OPTIONS = [
   { value: 'apple_pay', label: 'Apple Pay' },
   { value: 'google_pay', label: 'Google Pay' },
 ];
-const LUGGAGE_POLICY_TEXT = 'Ogni passeggero ha diritto a portare uno zaino. Se vuoi aggiungere una valigia (max 55x40x20 cm) e previsto un piccolo sovrapprezzo.';
+const LUGGAGE_POLICY_TEXT = `Ogni passeggero ha diritto a portare uno zaino.
+Per il passeggero che desidera aggiungere anche una valigia (dimensioni massime 55x40x20 cm), è previsto un supplemento da pagare al momento della prenotazione.`;
 const WEB_DATE_INPUT_STYLE = {
   width: '100%',
   height: 42,
@@ -77,14 +78,79 @@ const AUTH_MODE_KEY = 'authMode';
 const PROFILE_SETTINGS_KEY = 'profileSettings';
 const PROFILE_HISTORY_KEY = 'profileHistory';
 const TERMS_ACCEPTED_KEY = 'termsAccepted';
+const LANGUAGE_KEY = 'appLanguage';
+const DEFAULT_APP_LANGUAGE = 'it';
+const SUPPORTED_APP_LANGUAGES = new Set(['it', 'en']);
+const APP_LOCALE_BY_LANGUAGE = {
+  it: 'it-IT',
+  en: 'en-US',
+};
+let appLanguage = DEFAULT_APP_LANGUAGE;
+const normalizeLanguage = value => (SUPPORTED_APP_LANGUAGES.has(value) ? value : DEFAULT_APP_LANGUAGE);
+const setAppLanguage = value => {
+  appLanguage = normalizeLanguage(value);
+};
+const getAppLanguage = () => appLanguage;
+const isEnglishLanguage = () => getAppLanguage() === 'en';
+const getAppLocale = () => APP_LOCALE_BY_LANGUAGE[getAppLanguage()] || APP_LOCALE_BY_LANGUAGE[DEFAULT_APP_LANGUAGE];
+const localize = (itText, enText) => (isEnglishLanguage() ? enText : itText);
 const DRIVER_VERIFICATION_MAX_DOC_BYTES = 5 * 1024 * 1024;
 const DRIVER_VERIFICATION_ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'image/png',
   'image/jpeg',
 ]);
+const REPORT_MAX_ATTACHMENTS = 3;
+const REPORT_MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+const REPORT_ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+]);
 const DRIVER_VERIFICATION_PENDING_STATUSES = new Set(['submitted', 'in_review']);
 const DRIVER_VERIFICATION_DENIED_STATUSES = new Set(['denied', 'rejected']);
+const DRIVER_VERIFICATION_TERMS_TEXT = `Condizioni specifiche per l’abilitazione come Autista e per il caricamento dei documenti
+
+Le presenti condizioni disciplinano il caricamento e il trattamento dei documenti richiesti per l’abilitazione come Autista sulla piattaforma TrentinGO e integrano i Termini e Condizioni d’Uso generali già accettati dall’utente.
+
+Per poter offrire passaggi tramite l’app, l’utente è tenuto a caricare copia della patente di guida in corso di validità, copia della polizza assicurativa del veicolo, nonché gli ulteriori dati richiesti (ad esempio numero di targa e carta di circolazione, ove previsto). Tali informazioni costituiscono dati personali ai sensi del Regolamento (UE) 2016/679 (GDPR) e della normativa nazionale applicabile.
+
+I documenti forniti sono trattati esclusivamente per le finalità di verifica dell’idoneità alla guida, della validità dell’assicurazione e dell’abilitazione del profilo Autista, nonché per finalità di prevenzione di frodi e per l’adempimento di eventuali obblighi di legge. I dati non saranno utilizzati per finalità commerciali o promozionali.
+
+La trasmissione dei documenti avviene tramite connessione protetta e cifrata. I file caricati sono archiviati in forma cifrata e sono accessibili esclusivamente al personale autorizzato incaricato della verifica. Ogni accesso ai documenti è tracciato. Il trattamento avviene nel rispetto dei principi di minimizzazione, necessità e riservatezza previsti dal GDPR.
+
+La verifica dei documenti è effettuata manualmente. L’abilitazione come Autista non è automatica ed è subordinata all’esito positivo del controllo. In caso di documentazione incompleta, non leggibile o non conforme, potrà essere richiesto l’invio di integrazioni o la richiesta potrà essere respinta. L’esito della verifica sarà comunicato all’utente tramite notifica in-app o email.
+
+I documenti saranno conservati per il tempo strettamente necessario alla verifica e, in caso di approvazione, per la durata dell’abilitazione come Autista, fatti salvi eventuali obblighi di conservazione previsti dalla legge o esigenze di tutela in sede giudiziaria. In caso di revoca dell’abilitazione o cancellazione dell’account, i documenti saranno eliminati, salvo obblighi normativi contrari.
+
+L’utente dichiara sotto la propria responsabilità che i documenti caricati sono autentici, veritieri, aggiornati e riferiti alla propria persona e al veicolo utilizzato. L’invio di documentazione falsa, alterata o non valida comporta il rigetto immediato della richiesta, la possibile sospensione o cancellazione dell’account e l’eventuale segnalazione alle autorità competenti nei casi previsti dalla legge.
+
+L’abilitazione come Autista non costituisce certificazione pubblica né garanzia permanente della validità dei documenti nel tempo. L’utente si impegna a comunicare tempestivamente eventuali sospensioni, revoche o scadenze relative alla patente o all’assicurazione.
+
+Il consenso al trattamento dei documenti può essere revocato in qualsiasi momento, fermo restando che tale revoca comporterà l’impossibilità di ottenere o mantenere lo status di Autista e la disattivazione delle relative funzionalità.
+
+Procedendo con il caricamento dei documenti, l’utente dichiara di aver letto e compreso le presenti condizioni e presta consenso esplicito al trattamento dei dati personali per le finalità sopra indicate.`;
+const REPORT_TERMS_TEXT = `Il sistema di segnalazione (di seguito “Report”) consente agli utenti di TrentinGO di comunicare comportamenti scorretti, violazioni dei Termini e Condizioni, problemi tecnici, incidenti o altre situazioni rilevanti relative all’utilizzo della piattaforma o allo svolgimento di un viaggio.
+
+L’invio di un Report deve avvenire in buona fede, in modo veritiero, circostanziato e pertinente ai fatti. L’utente si assume la piena responsabilità del contenuto della segnalazione trasmessa.
+
+Non è consentito utilizzare il sistema di Report per:
+• inviare segnalazioni false o strumentali;
+• formulare accuse diffamatorie o non verificabili;
+• inserire contenuti offensivi, discriminatori o lesivi della dignità altrui;
+• comunicare informazioni non pertinenti rispetto all’oggetto della segnalazione;
+• esercitare pressioni indebite su altri utenti.
+
+Ogni segnalazione viene registrata nel sistema con data e ora di invio e può essere esaminata dal personale autorizzato incaricato della gestione dei ticket. TrentinGO si riserva il diritto di valutare autonomamente la fondatezza delle segnalazioni ricevute e di adottare, ove necessario, provvedimenti nei confronti degli utenti coinvolti, quali richiami, sospensioni o cancellazioni dell’account, nel rispetto dei Termini e della normativa applicabile.
+
+Le segnalazioni sono trattate in modo riservato. I dati personali contenuti nel Report sono trattati esclusivamente per la gestione della segnalazione, per la tutela della sicurezza della piattaforma e per l’adempimento di eventuali obblighi di legge, in conformità al Regolamento (UE) 2016/679 (GDPR) e alla normativa nazionale vigente. I dati non saranno utilizzati per finalità commerciali.
+
+Qualora la segnalazione riguardi comportamenti potenzialmente illeciti o incidenti gravi, TrentinGO potrà, nei casi previsti dalla legge, collaborare con le autorità competenti fornendo le informazioni richieste.
+
+L’utente prende atto che l’invio di un Report non garantisce automaticamente l’adozione di un provvedimento nei confronti dell’utente segnalato. Ogni decisione sarà presa a seguito di una valutazione interna, eventualmente anche dopo aver ascoltato le parti coinvolte.
+
+L’uso abusivo o reiteratamente infondato del sistema di segnalazione può comportare la sospensione o la cancellazione dell’account dell’utente che ne abbia fatto uso improprio.
+
+Procedendo con l’invio della segnalazione, l’utente dichiara di aver letto e compreso le presenti condizioni e conferma che le informazioni fornite sono veritiere e complete secondo la propria conoscenza.`;
 
 const MUSIC_GENRE_OPTIONS = [
   'Rock/Indie',
@@ -314,7 +380,6 @@ function DateInputWithPicker({
             <Text style={styles.webDateButtonText}>Calendario</Text>
           </TouchableOpacity>
         </View>
-        <Text style={styles.webDateHint}>Puoi anche digitare il giorno manualmente.</Text>
       </View>
     );
   }
@@ -542,40 +607,91 @@ const storage = {
   }
 };
 
+const getStorageItemSafe = async (key, fallbackValue = null, timeoutMs = 1500) => {
+  try {
+    const value = await Promise.race([
+      storage.getItem(key),
+      new Promise(resolve => setTimeout(() => resolve(fallbackValue), timeoutMs)),
+    ]);
+    return value ?? fallbackValue;
+  } catch (_error) {
+    return fallbackValue;
+  }
+};
+
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    console.error('Runtime error in app root:', error);
+  }
+
+  render() {
+    const { error } = this.state;
+    if (error) {
+      return (
+        <SafeAreaView style={[styles.safe, styles.centered, { padding: 20 }]}>
+          <Text style={styles.sectionTitle}>{localize('Errore applicazione', 'Application error')}</Text>
+          <Text style={styles.errorText}>
+            {localize(
+              'Si è verificato un errore inatteso durante il rendering.',
+              'An unexpected rendering error occurred.'
+            )}
+          </Text>
+          <Text style={styles.subtleText}>{String(error?.message || error)}</Text>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart'];
 
 const tabs = [
-  { id: 'home', label: 'Home', icon: '🏠' },
-  { id: 'search', label: 'Cerca', icon: '🔍' },
-  { id: 'rewards', label: 'Premi', icon: '🎁' },
-  { id: 'chat', label: 'Chat', icon: '💬' },
-  { id: 'profile', label: 'Profilo', icon: '👤' }
+  { id: 'home', icon: '🏠' },
+  { id: 'search', icon: '🔍' },
+  { id: 'rewards', icon: '🎁' },
+  { id: 'chat', icon: '💬' },
+  { id: 'profile', icon: '👤' }
 ];
 const menuItems = [
-  { id: 'report', label: 'Report', icon: '🚩' },
-  { id: 'rewards-history', label: 'Storico rewards', icon: '📜' },
-  { id: 'driver-verification', label: 'Diventa autista', icon: '🛡️' },
-  { id: 'delete-account', label: 'Elimina account', icon: '🗑️' },
+  { id: 'faq', icon: '❓' },
+  { id: 'report', icon: '🚩' },
+  { id: 'rewards-history', icon: '📜' },
+  { id: 'export-data', icon: '⬇️' },
+  { id: 'language-toggle', icon: '🌐' },
+  { id: 'driver-verification', icon: '🛡️' },
+  { id: 'delete-account', icon: '🗑️' },
 ];
 const REPORT_TYPE_OPTIONS = [
-  { value: 'report bug', label: 'Report bug' },
-  { value: 'report profilo', label: 'Report profilo' },
-  { value: 'report viaggio', label: 'Report viaggio' },
-  { value: 'report pagamento', label: 'Report pagamento' },
-  { value: 'altro', label: 'Altro' },
+  { value: 'report bug', labelIt: 'Bug', labelEn: 'Bug' },
+  { value: 'report profilo', labelIt: 'Profilo', labelEn: 'Profile' },
+  { value: 'report viaggio', labelIt: 'Viaggio', labelEn: 'Trip' },
+  { value: 'report pagamento', labelIt: 'Pagamento', labelEn: 'Payment' },
+  { value: 'altro', labelIt: 'Altro', labelEn: 'Other' },
 ];
-const DEFAULT_REPORT_FORM = {
+const createDefaultReportForm = () => ({
   reportType: REPORT_TYPE_OPTIONS[0].value,
   subject: '',
   description: '',
-};
+  attachments: [],
+  termsAccepted: false,
+});
 const TRIP_FILTER_OPTIONS = [
-  { value: 'all', label: 'Tutti' },
-  { value: 'confirmed', label: 'Confermati' },
-  { value: 'pending', label: 'Da confermare' },
-  { value: 'in_progress', label: 'In corso' },
-  { value: 'completed', label: 'Conclusi' },
+  { value: 'all', labelIt: 'Tutti', labelEn: 'All' },
+  { value: 'confirmed', labelIt: 'Confermati', labelEn: 'Confirmed' },
+  { value: 'pending', labelIt: 'Da confermare', labelEn: 'Pending' },
+  { value: 'in_progress', labelIt: 'In corso', labelEn: 'In progress' },
+  { value: 'completed', labelIt: 'Conclusi', labelEn: 'Completed' },
 ];
 const AUTOMATED_CHAT_MESSAGE_TYPES = new Set([
   'system',
@@ -594,26 +710,69 @@ const DEFAULT_TIER_LEVELS = [
 ];
 const buildDemoTicketCode = () => `TKT-DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
 
+const getTabLabel = tabId => {
+  if (tabId === 'home') return localize('Home', 'Home');
+  if (tabId === 'search') return localize('Cerca', 'Search');
+  if (tabId === 'rewards') return localize('Premi', 'Rewards');
+  if (tabId === 'chat') return localize('Chat', 'Chat');
+  if (tabId === 'profile') return localize('Profilo', 'Profile');
+  return tabId;
+};
+
+const getMenuLabel = (itemId, language) => {
+  if (itemId === 'faq') return 'FAQ';
+  if (itemId === 'report') return localize('Segnalazioni', 'Reports');
+  if (itemId === 'rewards-history') return localize('Storico premi', 'Rewards history');
+  if (itemId === 'export-data') return localize('Esporta dati (ZIP)', 'Export data (ZIP)');
+  if (itemId === 'language-toggle') {
+    return language === 'it' ? "Passa all'inglese" : 'Switch to Italian';
+  }
+  if (itemId === 'driver-verification') return localize('Diventa autista', 'Become a driver');
+  if (itemId === 'delete-account') return localize('Elimina account', 'Delete account');
+  return itemId;
+};
+
+const getTripFilterLabel = value => {
+  const found = TRIP_FILTER_OPTIONS.find(option => option.value === value);
+  if (!found) {
+    return localize('Tutti', 'All');
+  }
+  return isEnglishLanguage() ? found.labelEn : found.labelIt;
+};
+
 const getReportStatusProps = status => {
   if (status === 'chiusa' || status === 'chiuso') {
-    return { label: 'Chiuso', style: [styles.badge, styles.reportBadgeClosed] };
+    return { label: localize('Chiuso', 'Closed'), style: [styles.badge, styles.reportBadgeClosed] };
   }
 
   if (status === 'letta') {
-    return { label: 'Letta', style: [styles.badge, styles.reportBadgeReview] };
+    return { label: localize('Letta', 'Read'), style: [styles.badge, styles.reportBadgeReview] };
   }
 
-  return { label: 'Inviata', style: [styles.badge, styles.reportBadgeOpen] };
+  return { label: localize('Inviata', 'Sent'), style: [styles.badge, styles.reportBadgeOpen] };
 };
 
 const getReportTypeLabel = value => {
   const found = REPORT_TYPE_OPTIONS.find(option => option.value === value);
-  return found?.label || 'Altro';
+  if (!found) {
+    return localize('Altro', 'Other');
+  }
+  return isEnglishLanguage() ? found.labelEn : found.labelIt;
 };
 
 const normalizeReportItem = report => {
   const createdAt = report?.createdAt || new Date().toISOString();
   const resolvedDate = typeof report?.date === 'string' ? report.date : createdAt.slice(0, 10);
+  const resolvedAttachments = Array.isArray(report?.attachments)
+    ? report.attachments
+      .map((item, index) => ({
+        id: item?.id || `attachment-${index + 1}`,
+        originalFileName: item?.originalFileName || `allegato-${index + 1}`,
+        mimeType: item?.mimeType || '',
+        sizeBytes: Number(item?.sizeBytes || 0),
+      }))
+      .slice(0, REPORT_MAX_ATTACHMENTS)
+    : [];
 
   return {
     id: report?._id || report?.id || `report-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -622,6 +781,7 @@ const normalizeReportItem = report => {
     subject: report?.subject || '',
     reportType: report?.reportType || 'altro',
     description: report?.description || '',
+    attachments: resolvedAttachments,
     status: report?.status || 'inviata',
     date: resolvedDate,
     createdAt,
@@ -637,7 +797,7 @@ const formatTime = value => {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString(getAppLocale(), { hour: '2-digit', minute: '2-digit' });
 };
 
 const formatDate = value => {
@@ -646,7 +806,7 @@ const formatDate = value => {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return date.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return date.toLocaleDateString(getAppLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
 const formatDateTime = value => {
@@ -655,7 +815,7 @@ const formatDateTime = value => {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return date.toLocaleString('it-IT', {
+  return date.toLocaleString(getAppLocale(), {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -695,7 +855,9 @@ const formatReportDate = value => {
   if (!value) return '—';
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (match) {
-    return `${match[3]}/${match[2]}/${match[1]}`;
+    return isEnglishLanguage()
+      ? `${match[2]}/${match[3]}/${match[1]}`
+      : `${match[3]}/${match[2]}/${match[1]}`;
   }
   return formatDate(value);
 };
@@ -766,8 +928,8 @@ const normalizeAdditionalRequest = (request = {}, index = 0) => {
 const normalizeRide = ride => {
   const fromLocation = typeof ride.from === 'object' ? ride.from : { name: ride.from };
   const toLocation = typeof ride.to === 'object' ? ride.to : { name: ride.to };
-  const fromLabel = fromLocation?.name || 'Partenza';
-  const toLabel = toLocation?.name || 'Destinazione';
+  const fromLabel = fromLocation?.name || localize('Partenza', 'Departure');
+  const toLabel = toLocation?.name || localize('Destinazione', 'Destination');
 
   const seatsLeft = typeof ride.seats === 'number'
     ? Math.max(ride.seats, 0)
@@ -779,7 +941,7 @@ const normalizeRide = ride => {
   const dateObj = new Date(ride.time);
   const isValidDate = !Number.isNaN(dateObj.getTime());
 
-  let driverName = 'Autista';
+  let driverName = localize('Autista', 'Driver');
   if (ride.driverId && typeof ride.driverId === 'object' && ride.driverId.name) {
     driverName = ride.driverId.name;
   } else if (ride.driver && typeof ride.driver === 'object' && ride.driver.name) {
@@ -805,8 +967,8 @@ const normalizeRide = ride => {
     id: rideId,
     from: fromLabel,
     to: toLabel,
-    date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '',
-    time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ride.time,
+    date: isValidDate ? dateObj.toLocaleDateString(getAppLocale(), { day: 'numeric', month: 'short' }) : '',
+    time: isValidDate ? dateObj.toLocaleTimeString(getAppLocale(), { hour: '2-digit', minute: '2-digit' }) : ride.time,
     rawDate: isValidDate ? dateObj : new Date(0),
     duration: ride.duration,
     driver: driverName,
@@ -833,8 +995,8 @@ const normalizeBooking = booking => {
   const isValidDate = !Number.isNaN(dateObj.getTime());
   const fromLocation = typeof booking.from === 'object' ? booking.from : { name: booking.from };
   const toLocation = typeof booking.to === 'object' ? booking.to : { name: booking.to };
-  const fromLabel = fromLocation?.name || 'Partenza';
-  const toLabel = toLocation?.name || 'Destinazione';
+  const fromLabel = fromLocation?.name || localize('Partenza', 'Departure');
+  const toLabel = toLocation?.name || localize('Destinazione', 'Destination');
   const rideId = booking.ride?._id || booking.ride;
   const specialRequest = booking.specialRequest || {};
   const pricing = booking.pricing || {};
@@ -880,8 +1042,8 @@ const normalizeBooking = booking => {
     rideId,
     from: fromLabel,
     to: toLabel,
-    date: isValidDate ? dateObj.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : formatDate(booking.time),
-    time: isValidDate ? dateObj.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : formatTime(booking.time),
+    date: isValidDate ? dateObj.toLocaleDateString(getAppLocale(), { day: 'numeric', month: 'short' }) : formatDate(booking.time),
+    time: isValidDate ? dateObj.toLocaleTimeString(getAppLocale(), { hour: '2-digit', minute: '2-digit' }) : formatTime(booking.time),
     rawDate: isValidDate ? dateObj : new Date(0),
     pickup: booking.pickup || booking.meetingPoint,
     status: displayStatus,
@@ -920,38 +1082,38 @@ const normalizeBooking = booking => {
 const getStatusProps = status => {
   const normalized = (status || '').toLowerCase();
   if (normalized === 'scheduled') {
-    return { label: 'Confermato', style: [styles.badge, styles.badgeSuccess] };
+    return { label: localize('Confermato', 'Confirmed'), style: [styles.badge, styles.badgeSuccess] };
   }
 
   if (normalized === 'completed') {
-    return { label: 'Terminato', style: [styles.badge, styles.badgeNeutral] };
+    return { label: localize('Terminato', 'Completed'), style: [styles.badge, styles.badgeNeutral] };
   }
 
   if (normalized === 'review_pending') {
-    return { label: 'Terminato', style: [styles.badge, styles.badgeNeutral] };
+    return { label: localize('Terminato', 'Completed'), style: [styles.badge, styles.badgeNeutral] };
   }
 
   if (normalized === 'pending_special_request') {
-    return { label: 'Da confermare', style: [styles.badge, styles.badgePending] };
+    return { label: localize('Da confermare', 'Pending'), style: [styles.badge, styles.badgePending] };
   }
 
   if (normalized === 'pending') {
-    return { label: 'Da confermare', style: [styles.badge, styles.badgePending] };
+    return { label: localize('Da confermare', 'Pending'), style: [styles.badge, styles.badgePending] };
   }
 
   if (normalized === 'confirmed') {
-    return { label: 'Confermato', style: [styles.badge, styles.badgeSuccess] };
+    return { label: localize('Confermato', 'Confirmed'), style: [styles.badge, styles.badgeSuccess] };
   }
 
   if (normalized === 'in_progress') {
-    return { label: 'In corso', style: [styles.badge, styles.badgeInfo] };
+    return { label: localize('In corso', 'In progress'), style: [styles.badge, styles.badgeInfo] };
   }
 
   if (normalized === 'cancelled') {
-    return { label: 'Annullato', style: [styles.badge, styles.badgeDanger] };
+    return { label: localize('Annullato', 'Cancelled'), style: [styles.badge, styles.badgeDanger] };
   }
 
-  return { label: 'Confermato', style: [styles.badge, styles.badgeSuccess] };
+  return { label: localize('Confermato', 'Confirmed'), style: [styles.badge, styles.badgeSuccess] };
 };
 
 const isPendingTripStatus = (status) => {
@@ -1180,8 +1342,9 @@ const mergeRewardsState = (baseState, payload) => {
   };
 };
 
-export default function App() {
+function AppContent() {
   const [activeTab, setActiveTab] = useState('home');
+  const [language, setLanguage] = useState(DEFAULT_APP_LANGUAGE);
   const [authToken, setAuthToken] = useState(null);
   const [refreshToken, setRefreshToken] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -1232,7 +1395,7 @@ export default function App() {
   const [chatNotifications, setChatNotifications] = useState([]);
   const [chatNotificationsLoading, setChatNotificationsLoading] = useState(false);
   const [chatNotificationsVisible, setChatNotificationsVisible] = useState(false);
-  const [chatStatusFilter, setChatStatusFilter] = useState('all');
+  const [chatStatusFilter, setChatStatusFilter] = useState('confirmed');
   const [chatOpenPrivateSignal, setChatOpenPrivateSignal] = useState(0);
   const [chatClosePrivateSignal, setChatClosePrivateSignal] = useState(0);
   const [chatPrivateModeOpen, setChatPrivateModeOpen] = useState(false);
@@ -1242,7 +1405,8 @@ export default function App() {
   const [rewardExpiredNotice, setRewardExpiredNotice] = useState(false);
   const [isBurgerMenuOpen, setIsBurgerMenuOpen] = useState(false);
   const [accountDeleteLoading, setAccountDeleteLoading] = useState(false);
-  const [reportForm, setReportForm] = useState(DEFAULT_REPORT_FORM);
+  const [dataExportLoading, setDataExportLoading] = useState(false);
+  const [reportForm, setReportForm] = useState(createDefaultReportForm());
   const [reportFormStatus, setReportFormStatus] = useState({ loading: false, error: '', success: '' });
   const [reports, setReports] = useState([]);
   const [reportNotifications, setReportNotifications] = useState([]);
@@ -1283,7 +1447,7 @@ export default function App() {
   const [reviewForm, setReviewForm] = useState({ rating: 0 });
   const [reviewSubmissionStatus, setReviewSubmissionStatus] = useState({ loading: false, error: '', success: '' });
   const [missingReviewReminder, setMissingReviewReminder] = useState(null);
-  const [tripStatusFilter, setTripStatusFilter] = useState('all');
+  const [tripStatusFilter, setTripStatusFilter] = useState('confirmed');
   const [rideLifecycleLoading, setRideLifecycleLoading] = useState('');
   const [publicProfileModal, setPublicProfileModal] = useState({
     visible: false,
@@ -1299,10 +1463,12 @@ export default function App() {
   const [searchHasRun, setSearchHasRun] = useState(false);
   const [driverVerification, setDriverVerification] = useState(null);
   const [driverVerificationModalVisible, setDriverVerificationModalVisible] = useState(false);
+  const [driverVerificationTermsModalVisible, setDriverVerificationTermsModalVisible] = useState(false);
   const [driverVerificationSubmitting, setDriverVerificationSubmitting] = useState(false);
   const [driverVerificationForm, setDriverVerificationForm] = useState({
     licenseDocument: null,
     rcAutoCoverageDocument: null,
+    termsAccepted: false,
   });
   const [activeNewRideAutocompleteField, setActiveNewRideAutocompleteField] = useState(null);
   const [newRideAutocompleteState, setNewRideAutocompleteState] = useState({
@@ -1311,6 +1477,10 @@ export default function App() {
   });
   const newRideAutocompleteDebounceRef = useRef({ from: null, to: null });
   const newRideAutocompleteRequestRef = useRef({ from: 0, to: 0 });
+
+  useEffect(() => {
+    setAppLanguage(language);
+  }, [language]);
 
   // GESTIONE DEEP LINKING (Login OAuth)
   useEffect(() => {
@@ -1401,13 +1571,15 @@ export default function App() {
         savedProfileSettings,
         savedProfileHistory,
         savedTermsAccepted,
+        savedLanguage,
       ] = await Promise.all([
-        storage.getItem('authToken'),
-        storage.getItem('refreshToken'),
-        storage.getItem(AUTH_MODE_KEY),
-        storage.getItem(PROFILE_SETTINGS_KEY),
-        storage.getItem(PROFILE_HISTORY_KEY),
-        storage.getItem(TERMS_ACCEPTED_KEY),
+        getStorageItemSafe('authToken'),
+        getStorageItemSafe('refreshToken'),
+        getStorageItemSafe(AUTH_MODE_KEY),
+        getStorageItemSafe(PROFILE_SETTINGS_KEY),
+        getStorageItemSafe(PROFILE_HISTORY_KEY),
+        getStorageItemSafe(TERMS_ACCEPTED_KEY),
+        getStorageItemSafe(LANGUAGE_KEY, DEFAULT_APP_LANGUAGE),
       ]);
 
       const isDemoSession =
@@ -1424,6 +1596,9 @@ export default function App() {
       if (savedRefreshToken) {
         setRefreshToken(savedRefreshToken);
       }
+      const restoredLanguage = normalizeLanguage(savedLanguage);
+      setAppLanguage(restoredLanguage);
+      setLanguage(restoredLanguage);
       setTermsAccepted(savedTermsAccepted === 'true');
       setTermsReady(true);
       const parsedProfileSettings = normalizeProfileSettings(
@@ -1977,7 +2152,7 @@ export default function App() {
       }));
     }
     setDriverVerification(payload?.driverVerification || null);
-    setReportForm(DEFAULT_REPORT_FORM);
+    setReportForm(createDefaultReportForm());
     setReportFormStatus({ loading: false, error: '', success: '' });
     setReports([]);
     setReportNotifications([]);
@@ -2070,7 +2245,7 @@ export default function App() {
             rideId: request.rideId || fallbackRide?.id || null,
             from: request.from || labelFrom || fallbackRide?.from || 'Trento',
             to: request.to || labelTo || fallbackRide?.to || 'Povo',
-            date: request.date || 'Oggi',
+            date: request.date || localize('Oggi', 'Today'),
             time: request.time || '14:00',
           };
         })
@@ -2078,7 +2253,7 @@ export default function App() {
       setRewards({
         balance: Number(mockRewards?.balance || 0),
         status: mockRewards?.status || 'Bronze',
-        historyLink: mockRewards?.historyLink || 'Vedi Storico',
+	        historyLink: mockRewards?.historyLink || localize('Vedi storico', 'View history'),
         items: normalizeRewardItems(mockRewards?.items),
         history: normalizeRewardHistoryItems(mockRewards?.history),
         tierProgress: deriveTierProgress({
@@ -2091,7 +2266,7 @@ export default function App() {
         rideId: mockNextTrips[0]?.id || null,
         bookingId: mockRideRequests[0]?.id || null,
       });
-      setReportForm(DEFAULT_REPORT_FORM);
+      setReportForm(createDefaultReportForm());
       setReportFormStatus({ loading: false, error: '', success: '' });
       setReports([]);
       setReportNotifications([]);
@@ -2101,7 +2276,7 @@ export default function App() {
       await storage.removeItem('refreshToken');
       setLastActiveAt(Date.now());
       setActiveTab('home');
-      setAuthError(error.message || 'Backend demo non disponibile: attivata modalita mock locale.');
+      setAuthError(error.message || localize('Backend demo non disponibile: attivata modalità mock locale.', 'Demo backend unavailable: local mock mode enabled.'));
     } finally {
       setAuthLoading(false);
     }
@@ -2123,7 +2298,7 @@ export default function App() {
     setRewards({
       balance: 0,
       status: 'Bronze',
-      historyLink: 'Vedi Storico',
+	      historyLink: localize('Vedi storico', 'View history'),
       items: [],
       history: [],
       tierProgress: deriveTierProgress({ totalAccumulatedPoints: 0 }),
@@ -2141,17 +2316,19 @@ export default function App() {
     setIsBurgerMenuOpen(false);
     setDriverVerification(null);
     setDriverVerificationModalVisible(false);
+    setDriverVerificationTermsModalVisible(false);
     setDriverVerificationSubmitting(false);
     setDriverVerificationForm({
       licenseDocument: null,
       rcAutoCoverageDocument: null,
+      termsAccepted: false,
     });
-    setReportForm(DEFAULT_REPORT_FORM);
+    setReportForm(createDefaultReportForm());
     setReportFormStatus({ loading: false, error: '', success: '' });
     setReports([]);
     setReportNotifications([]);
-    setTripStatusFilter('all');
-    setChatStatusFilter('all');
+    setTripStatusFilter('confirmed');
+    setChatStatusFilter('confirmed');
     setRideLifecycleLoading('');
     setPublicProfileModal({
       visible: false,
@@ -2197,6 +2374,7 @@ export default function App() {
     setDriverVerificationForm({
       licenseDocument: null,
       rcAutoCoverageDocument: null,
+      termsAccepted: false,
     });
   };
 
@@ -2217,6 +2395,7 @@ export default function App() {
       return;
     }
 
+    setDriverVerificationTermsModalVisible(false);
     setDriverVerificationModalVisible(true);
   };
 
@@ -2225,6 +2404,7 @@ export default function App() {
       return;
     }
     setDriverVerificationModalVisible(false);
+    setDriverVerificationTermsModalVisible(false);
     resetDriverVerificationForm();
   };
 
@@ -2296,6 +2476,13 @@ export default function App() {
       );
       return;
     }
+    if (!driverVerificationForm.termsAccepted) {
+      showDialog(
+        'Consenso richiesto',
+        'Per inviare i documenti devi accettare i termini e condizioni dedicati agli autisti.'
+      );
+      return;
+    }
 
     const confirmed = await confirmDriverVerificationSubmit();
     if (!confirmed) {
@@ -2317,6 +2504,7 @@ export default function App() {
       }
       setDriverVerification(payload?.driverVerification || null);
       setDriverVerificationModalVisible(false);
+      setDriverVerificationTermsModalVisible(false);
       resetDriverVerificationForm();
       showDialog(
         'Richiesta inviata',
@@ -2333,7 +2521,7 @@ export default function App() {
   const handleDeleteAccount = async () => {
     // Definiamo l'azione di cancellazione
     const performDelete = async () => {
-      setActionMessage('Eliminazione account...');
+      setActionMessage('Anonimizzazione account...');
       try {
         await apiFetch('/auth/me', { method: 'DELETE' });
         await storage.removeItem(TERMS_ACCEPTED_KEY);
@@ -2342,9 +2530,9 @@ export default function App() {
         await handleLogout();
         // Su web usiamo un semplice alert, su mobile Alert.alert
         if (Platform.OS === 'web') {
-          window.alert("Account eliminato.");
+          window.alert("Account anonimizzato.");
         } else {
-          Alert.alert("Fatto", "Account eliminato.");
+          Alert.alert("Fatto", "Account anonimizzato.");
         }
       } catch (error) {
         if (Platform.OS === 'web') {
@@ -2359,14 +2547,14 @@ export default function App() {
     // Logica diversa per Web vs Mobile
     if (Platform.OS === 'web') {
       // Su Web usiamo il confirm nativo del browser
-      if (window.confirm("Elimina Account (DEV)\n\nSei sicuro? Questa azione cancellerà il tuo utente dal database permanentemente.")) {
+      if (window.confirm("Elimina Account\n\nSei sicuro? Questa azione anonimizza i tuoi dati (nome, email, bio) e chiude le sessioni attive.")) {
         await performDelete();
       }
     } else {
       // Su Mobile usiamo l'Alert nativo bello
       Alert.alert(
-        "Elimina Account (DEV)",
-        "Sei sicuro? Questa azione cancellerà il tuo utente dal database permanentemente.",
+        "Elimina Account",
+        "Sei sicuro? Questa azione anonimizza i tuoi dati (nome, email, bio) e chiude le sessioni attive.",
         [
           { text: "Annulla", style: "cancel" },
           {
@@ -2376,6 +2564,73 @@ export default function App() {
           }
         ]
       );
+    }
+  };
+
+  const handleExportData = async () => {
+    if (dataExportLoading) {
+      return;
+    }
+    setIsBurgerMenuOpen(false);
+    if (useMockData) {
+      showDialog('Export non disponibile', 'La demo non supporta l’esportazione dati.');
+      return;
+    }
+    if (!authToken) {
+      showDialog('Errore', 'Devi effettuare il login per esportare i dati.');
+      return;
+    }
+    if (Platform.OS !== 'web') {
+      showDialog('Export non disponibile', 'Apri la versione web per scaricare lo ZIP con i CSV.');
+      return;
+    }
+
+    setDataExportLoading(true);
+    setActionMessage('Esportazione dati in corso...');
+
+    try {
+      const response = await fetch(`${API_BASE}/auth/me/export`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok) {
+        const rawText = await response.text();
+        let errorMessage = 'Impossibile esportare i dati.';
+        if (contentType.includes('application/json')) {
+          try {
+            const payload = rawText ? JSON.parse(rawText) : null;
+            errorMessage = payload?.message || errorMessage;
+          } catch (_error) {
+            // ignore JSON parse errors
+          }
+        } else if (rawText) {
+          errorMessage = rawText;
+        }
+        throw new Error(errorMessage);
+      }
+
+      const disposition = response.headers.get('content-disposition') || '';
+      const match = disposition.match(/filename="?([^"]+)"?/);
+      const filename = match?.[1] || 'trentingo-data-export.zip';
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      showDialog('Esportazione completata', 'Lo ZIP con i CSV è stato scaricato.');
+    } catch (error) {
+      showDialog('Errore', error.message || 'Impossibile esportare i dati.');
+    } finally {
+      setActionMessage('');
+      setDataExportLoading(false);
     }
   };
 
@@ -2795,7 +3050,7 @@ export default function App() {
     if (useMockData) {
       const ride = rides.find(item => item.id === rideId) || rides[0];
       if (!ride) {
-        setActionMessage('Nessun viaggio disponibile da prenotare.');
+        setActionMessage(localize('Nessun viaggio disponibile da prenotare.', 'No ride available to book.'));
         return false;
       }
 
@@ -2804,10 +3059,10 @@ export default function App() {
         label: `${ride.from} → ${ride.to}`,
         from: ride.from,
         to: ride.to,
-        date: 'Oggi',
+        date: localize('Oggi', 'Today'),
         time: ride.time || '14:00',
-        pickup: 'Punto di incontro da definire',
-        driver: ride.driver || 'Autista demo',
+        pickup: localize('Punto di incontro da definire', 'Meeting point to be defined'),
+        driver: ride.driver || localize('Autista demo', 'Demo driver'),
         price: ride.price || '€2.50',
         rideId: ride.id,
         seats: Number(requestOptions.seats || 1),
@@ -2828,22 +3083,22 @@ export default function App() {
       setChatTarget({ bookingId: entry.id, rideId: entry.rideId || null });
       setActionMessage(
         requestOptions.specialRequest
-          ? 'Richiesta speciale inviata (demo). Il viaggio è in "Da confermare".'
-          : 'Richiesta di prenotazione inviata (demo).'
+          ? localize('Richiesta speciale inviata (demo). Il viaggio è in "Da confermare".', 'Special request sent (demo). Trip is now "Pending".')
+          : localize('Richiesta di prenotazione inviata (demo).', 'Booking request sent (demo).')
       );
       return true;
     }
 
     if (authToken && !isVerified) {
-      setActionMessage('Completa la verifica del profilo per prenotare un passaggio.');
+      setActionMessage(localize('Completa la verifica del profilo per prenotare un passaggio.', 'Complete profile verification to book a ride.'));
       return false;
     }
     const targetRideId = rideId || rides[0]?.id;
     if (!targetRideId) {
-      setActionMessage('Nessun viaggio disponibile da prenotare.');
+      setActionMessage(localize('Nessun viaggio disponibile da prenotare.', 'No ride available to book.'));
       return false;
     }
-    setActionMessage('Invio prenotazione...');
+    setActionMessage(localize('Invio prenotazione...', 'Sending booking...'));
     try {
       const seats = Number(requestOptions.seats || 1);
       const luggage = Number(requestOptions.luggage || 0);
@@ -2862,15 +3117,15 @@ export default function App() {
         setChatTarget({ bookingId: createdBookingId, rideId: createdRideId });
       }
       if (specialRequest) {
-        setActionMessage('Richiesta speciale inviata. Il viaggio ora è in "Da confermare".');
+        setActionMessage(localize('Richiesta speciale inviata. Il viaggio ora è in "Da confermare".', 'Special request sent. Trip is now "Pending".'));
       } else {
-        setActionMessage('Pagamento mock autorizzato e prenotazione confermata.');
+        setActionMessage(localize('Pagamento mock autorizzato e prenotazione confermata.', 'Mock payment authorized and booking confirmed.'));
       }
       loadData();
       return true;
     } catch (error) {
-      setActionMessage(`Errore prenotazione: ${error.message}`);
-      Alert.alert('Errore prenotazione', error.message || 'Impossibile completare la prenotazione.');
+      setActionMessage(`${localize('Errore prenotazione', 'Booking error')}: ${error.message}`);
+      Alert.alert(localize('Errore prenotazione', 'Booking error'), error.message || localize('Impossibile completare la prenotazione.', 'Unable to complete booking.'));
       return false;
     }
   };
@@ -2888,7 +3143,7 @@ export default function App() {
 
       const params = new URLSearchParams({
         input: normalizedInput,
-        language: 'it',
+        language: getAppLanguage(),
         country: 'IT',
       });
 
@@ -3539,16 +3794,144 @@ export default function App() {
     }
   }, [apiFetch, authToken, pushReportNotification, useMockData]);
 
+  const pickReportAttachments = async () => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      showDialog(
+        'Upload non disponibile',
+        "Il caricamento immagini è disponibile dalla versione web dell'app."
+      );
+      return;
+    }
+
+    const currentCount = Array.isArray(reportForm.attachments) ? reportForm.attachments.length : 0;
+    if (currentCount >= REPORT_MAX_ATTACHMENTS) {
+      showDialog('Limite raggiunto', `Puoi allegare al massimo ${REPORT_MAX_ATTACHMENTS} immagini.`);
+      return;
+    }
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.png,.jpeg,.jpg,image/png,image/jpeg';
+
+    input.onchange = async (event) => {
+      const selectedFiles = Array.from(event?.target?.files || []);
+      if (selectedFiles.length === 0) {
+        return;
+      }
+
+      const slotsAvailable = REPORT_MAX_ATTACHMENTS - currentCount;
+      if (selectedFiles.length > slotsAvailable) {
+        showDialog(
+          'Troppi file selezionati',
+          `Puoi aggiungere ancora ${slotsAvailable} immagine${slotsAvailable === 1 ? '' : 'i'}.`
+        );
+      }
+
+      const filesToProcess = selectedFiles.slice(0, slotsAvailable);
+      const validAttachments = [];
+
+      for (const [index, selectedFile] of filesToProcess.entries()) {
+        const mimeType = (selectedFile.type || inferMimeTypeFromFileName(selectedFile.name)).toLowerCase();
+
+        if (!REPORT_ALLOWED_ATTACHMENT_MIME_TYPES.has(mimeType)) {
+          showDialog(
+            'Formato non valido',
+            `Il file "${selectedFile.name}" non è valido. Usa solo immagini PNG o JPEG.`
+          );
+          continue;
+        }
+        if (!selectedFile.size || selectedFile.size > REPORT_MAX_ATTACHMENT_BYTES) {
+          showDialog(
+            'File troppo grande',
+            `Il file "${selectedFile.name}" supera la dimensione massima di 4 MB.`
+          );
+          continue;
+        }
+
+        try {
+          const base64Data = await readFileAsBase64(selectedFile);
+          validAttachments.push({
+            id: `report-attachment-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
+            originalFileName: selectedFile.name,
+            mimeType,
+            sizeBytes: selectedFile.size,
+            base64Data,
+          });
+        } catch (error) {
+          showDialog(
+            'Errore',
+            error.message || `Impossibile leggere il file "${selectedFile.name}".`
+          );
+        }
+      }
+
+      if (validAttachments.length > 0) {
+        setReportForm(prev => ({
+          ...prev,
+          attachments: [...(Array.isArray(prev.attachments) ? prev.attachments : []), ...validAttachments]
+            .slice(0, REPORT_MAX_ATTACHMENTS),
+        }));
+        setReportFormStatus(prev => ({ ...prev, error: '', success: '' }));
+      }
+    };
+
+    input.click();
+  };
+
+  const removeReportAttachment = (attachmentId) => {
+    setReportForm(prev => ({
+      ...prev,
+      attachments: (Array.isArray(prev.attachments) ? prev.attachments : [])
+        .filter(item => item.id !== attachmentId),
+    }));
+    setReportFormStatus(prev => ({ ...prev, error: '', success: '' }));
+  };
+
   const handleSubmitReport = async () => {
     const normalizedType = (reportForm.reportType || '').trim().toLowerCase();
     const normalizedSubject = (reportForm.subject || '').trim();
     const normalizedDescription = (reportForm.description || '').trim();
+    const normalizedAttachments = Array.isArray(reportForm.attachments)
+      ? reportForm.attachments
+      : [];
     const isValidType = REPORT_TYPE_OPTIONS.some(option => option.value === normalizedType);
 
     if (!isValidType || !normalizedSubject || !normalizedDescription) {
       setReportFormStatus({
         loading: false,
         error: 'Compila tipo report, oggetto e descrizione prima di inviare.',
+        success: '',
+      });
+      return;
+    }
+    if (normalizedAttachments.length > REPORT_MAX_ATTACHMENTS) {
+      setReportFormStatus({
+        loading: false,
+        error: `Puoi allegare al massimo ${REPORT_MAX_ATTACHMENTS} immagini.`,
+        success: '',
+      });
+      return;
+    }
+    const hasInvalidAttachment = normalizedAttachments.some((item) => (
+      !REPORT_ALLOWED_ATTACHMENT_MIME_TYPES.has(String(item?.mimeType || '').toLowerCase())
+      || !Number.isFinite(Number(item?.sizeBytes))
+      || Number(item.sizeBytes) <= 0
+      || Number(item.sizeBytes) > REPORT_MAX_ATTACHMENT_BYTES
+      || !item?.base64Data
+    ));
+    if (hasInvalidAttachment) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Uno o più allegati non sono validi. Carica solo immagini PNG/JPEG fino a 4 MB.',
+        success: '',
+      });
+      return;
+    }
+    if (!reportForm.termsAccepted) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Per inviare il report devi accettare i termini e condizioni dedicati alle segnalazioni.',
         success: '',
       });
       return;
@@ -3564,6 +3947,12 @@ export default function App() {
         reportType: normalizedType,
         subject: normalizedSubject,
         description: normalizedDescription,
+        attachments: normalizedAttachments.map((item, index) => ({
+          id: item?.id || `attachment-${index + 1}`,
+          originalFileName: item?.originalFileName || `allegato-${index + 1}`,
+          mimeType: item?.mimeType || '',
+          sizeBytes: Number(item?.sizeBytes || 0),
+        })),
         status: 'inviata',
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -3575,7 +3964,7 @@ export default function App() {
         [demoItem.id]: demoItem.status,
       };
       pushReportNotification(demoTicketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
-      setReportForm(DEFAULT_REPORT_FORM);
+      setReportForm(createDefaultReportForm());
       setReportFormStatus({
         loading: false,
         error: '',
@@ -3591,6 +3980,12 @@ export default function App() {
           reportType: normalizedType,
           subject: normalizedSubject,
           description: normalizedDescription,
+          attachments: normalizedAttachments.map(item => ({
+            originalFileName: item.originalFileName,
+            mimeType: item.mimeType,
+            sizeBytes: item.sizeBytes,
+            base64Data: item.base64Data,
+          })),
         }),
       });
       const createdReport = normalizeReportItem(payload?.report || payload);
@@ -3601,7 +3996,7 @@ export default function App() {
         [createdReport.id]: createdReport.status,
       };
       pushReportNotification(createdReport.ticketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
-      setReportForm(DEFAULT_REPORT_FORM);
+      setReportForm(createDefaultReportForm());
       setReportFormStatus({
         loading: false,
         error: '',
@@ -3901,7 +4296,7 @@ export default function App() {
       bookingId: notification.bookingId || nextBooking?.id || null,
       rideId: notification.rideId || rideIdFromBooking || null,
     });
-    setChatStatusFilter('all');
+    setChatStatusFilter('confirmed');
     if (notification?.type === 'announcement') {
       setChatClosePrivateSignal(prev => prev + 1);
     } else {
@@ -4560,7 +4955,7 @@ export default function App() {
           date: rideItem.date,
           time: rideItem.time,
           status: rideItem.status || 'scheduled',
-          driverName: rideItem.driver || user?.name || 'Autista',
+          driverName: rideItem.driver || user?.name || localize('Autista', 'Driver'),
           driverId: resolveEntityId(rideItem.driverId),
           myRole: 'driver',
           participants: [],
@@ -4586,7 +4981,7 @@ export default function App() {
           date: bookingItem.date || rideSnapshot?.date || '',
           time: bookingItem.time || rideSnapshot?.time || '',
           status: bookingItem.rideStatus || bookingItem.status || rideSnapshot?.status || 'scheduled',
-          driverName: bookingItem.driver || rideSnapshot?.driver || 'Autista',
+          driverName: bookingItem.driver || rideSnapshot?.driver || localize('Autista', 'Driver'),
           driverId: bookingDriverId || resolveEntityId(rideSnapshot?.driverId),
           myRole: isDriver ? 'driver' : 'passenger',
           participants: [],
@@ -4750,12 +5145,23 @@ export default function App() {
     bio: profileSettings.bio,
     preferences: buildPreferenceChips(profileSettings),
   }), [profileSettings, user]);
+  const handleToggleLanguage = useCallback(async () => {
+    const nextLanguage = language === 'it' ? 'en' : 'it';
+    setAppLanguage(nextLanguage);
+    setLanguage(nextLanguage);
+    setIsBurgerMenuOpen(false);
+    try {
+      await storage.setItem(LANGUAGE_KEY, nextLanguage);
+    } catch (_error) {
+      // Ignore storage write failures: in-memory state already changed.
+    }
+  }, [language]);
 
   if (!authReady) {
     return (
       <SafeAreaView style={[styles.safe, styles.centered]}>
         <ActivityIndicator color="#0a8f4b" />
-        <Text style={styles.subtleText}>Verifica sessione in corso...</Text>
+        <Text style={styles.subtleText}>{localize('Verifica sessione in corso...', 'Checking session...')}</Text>
       </SafeAreaView>
     );
   }
@@ -4775,7 +5181,9 @@ export default function App() {
     return (
       <SafeAreaView style={[styles.safe, styles.centered]}>
         <ActivityIndicator color="#0a8f4b" />
-        <Text style={styles.subtleText}>Caricamento Termini e Condizioni...</Text>
+        <Text style={styles.subtleText}>
+          {localize('Caricamento termini e condizioni...', 'Loading terms and conditions...')}
+        </Text>
       </SafeAreaView>
     );
   }
@@ -4817,6 +5225,17 @@ export default function App() {
       );
     }
     switch (activeTab) {
+      case 'faq':
+        return (
+          <FaqScreen
+            onGoSearch={() => setActiveTab('search')}
+            onGoChat={() => setActiveTab('chat')}
+            onOpenDriverVerification={() => {
+              setIsBurgerMenuOpen(false);
+              openDriverVerificationFlow();
+            }}
+          />
+        );
       case 'search':
         return (
           <SearchScreen
@@ -4889,9 +5308,9 @@ export default function App() {
             routeLabel={
               activeChatThread
                 ? `${activeChatThread.from} → ${activeChatThread.to}`
-                : 'Chat prenotazione'
+                : localize('Chat prenotazione', 'Booking chat')
             }
-            driverLabel={activeChatThread?.driverName || activeChatBooking?.driver || 'Autista'}
+            driverLabel={activeChatThread?.driverName || activeChatBooking?.driver || localize('Autista', 'Driver')}
             bookingStatus={
               activeChatThread
                 ? getStatusProps(activeChatThread.status)
@@ -4952,6 +5371,8 @@ export default function App() {
             reportFormStatus={reportFormStatus}
             reports={reports}
             reportNotifications={reportNotifications}
+            onPickAttachments={pickReportAttachments}
+            onRemoveAttachment={removeReportAttachment}
           />
         );
       case 'rewards-history':
@@ -5016,7 +5437,9 @@ export default function App() {
         <View style={styles.logoBadge}><Text style={styles.logoText}>GO</Text></View>
         <View>
           <Text style={styles.appName}>TrentinGO</Text>
-          <Text style={styles.subtleText}>Condividi il viaggio, libera la città.</Text>
+          <Text style={styles.subtleText}>
+            {localize('Condividi il viaggio, libera la città.', 'Share the ride, free the city.')}
+          </Text>
         </View>
         <TouchableOpacity style={styles.menuButton} onPress={() => setIsBurgerMenuOpen(true)}>
           <Text style={styles.menuIcon}>☰</Text>
@@ -5026,11 +5449,13 @@ export default function App() {
       <Modal visible={isBurgerMenuOpen} transparent animationType="fade" onRequestClose={() => setIsBurgerMenuOpen(false)}>
         <TouchableOpacity style={styles.menuOverlay} activeOpacity={1} onPress={() => setIsBurgerMenuOpen(false)}>
           <TouchableOpacity style={styles.menuCard} activeOpacity={1} onPress={() => {}}>
-            <Text style={styles.menuTitle}>Menu rapido</Text>
+            <Text style={styles.menuTitle}>{localize('Menu rapido', 'Quick menu')}</Text>
             {menuItems.map(item => {
               const isActive = activeTab === item.id;
               const isRestricted = limitedAccess && restrictedTabs.includes(item.id);
               const isDeleteAction = item.id === 'delete-account';
+              const isExportAction = item.id === 'export-data';
+              const isLanguageAction = item.id === 'language-toggle';
               const isDriverVerificationAction = item.id === 'driver-verification';
               return (
                 <TouchableOpacity
@@ -5042,10 +5467,19 @@ export default function App() {
                     isDeleteAction && styles.menuItemDanger,
                     isDriverVerificationAction && styles.menuItemGold,
                     isDeleteAction && accountDeleteLoading && styles.menuItemDisabled,
+                    isExportAction && dataExportLoading && styles.menuItemDisabled,
                   ]}
                   onPress={() => {
                     if (isDeleteAction) {
                       handleDeleteAccount();
+                      return;
+                    }
+                    if (isExportAction) {
+                      handleExportData();
+                      return;
+                    }
+                    if (isLanguageAction) {
+                      handleToggleLanguage();
                       return;
                     }
                     if (isDriverVerificationAction) {
@@ -5055,7 +5489,11 @@ export default function App() {
                     }
                     handleNavigateFromMenu(item.id);
                   }}
-                  disabled={isRestricted || (isDeleteAction && accountDeleteLoading)}
+                  disabled={
+                    isRestricted
+                    || (isDeleteAction && accountDeleteLoading)
+                    || (isExportAction && dataExportLoading)
+                  }
                 >
                   <Text style={styles.menuItemIcon}>{item.icon}</Text>
                   <Text
@@ -5066,7 +5504,11 @@ export default function App() {
                       isDriverVerificationAction && styles.menuItemTextGold,
                     ]}
                   >
-                    {isDeleteAction && accountDeleteLoading ? 'Eliminazione...' : item.label}
+                    {isDeleteAction && accountDeleteLoading
+                      ? localize('Anonimizzazione...', 'Anonymizing...')
+                      : isExportAction && dataExportLoading
+                        ? localize('Esportazione...', 'Exporting...')
+                        : getMenuLabel(item.id, language)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -5090,7 +5532,7 @@ export default function App() {
                 onPress={closeDriverVerificationFlow}
                 disabled={driverVerificationSubmitting}
               >
-                <Text style={styles.modalCloseText}>Chiudi</Text>
+                <Text style={styles.modalCloseText}>{localize('Chiudi', 'Close')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -5108,7 +5550,10 @@ export default function App() {
 
               {DRIVER_VERIFICATION_DENIED_STATUSES.has(driverVerification?.status) ? (
                 <Text style={styles.driverVerificationDeniedText}>
-                  i documenti da te inviati non sono validi o non sufficienti, riprova di nuovo o contatta l'assistenza
+                  {localize(
+                    "I documenti inviati non sono validi o sufficienti. Riprova oppure contatta l'assistenza.",
+                    'The uploaded documents are invalid or incomplete. Please try again or contact support.'
+                  )}
                 </Text>
               ) : null}
 
@@ -5163,6 +5608,28 @@ export default function App() {
                   </View>
                 ) : null}
               </View>
+
+              <View style={styles.driverVerificationTermsRow}>
+                <TouchableOpacity
+                  style={[styles.checkbox, driverVerificationForm.termsAccepted && styles.checkboxChecked]}
+                  onPress={() => {
+                    setDriverVerificationForm(prev => ({
+                      ...prev,
+                      termsAccepted: !prev.termsAccepted,
+                    }));
+                  }}
+                  disabled={driverVerificationSubmitting}
+                />
+                <Text style={styles.driverVerificationTermsText}>Accetto i</Text>
+                <TouchableOpacity
+                  onPress={() => setDriverVerificationTermsModalVisible(true)}
+                  disabled={driverVerificationSubmitting}
+                >
+                  <Text style={styles.driverVerificationTermsLink}>
+                    termini e condizioni per l'invio dei documenti
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </ScrollView>
 
             <View style={styles.modalFooter}>
@@ -5181,13 +5648,20 @@ export default function App() {
                 {driverVerificationSubmitting ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.ctaText}>Invia documenti</Text>
+                  <Text style={styles.ctaText}>{localize('Invia documenti', 'Submit documents')}</Text>
                 )}
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
+
+      <LegalTextModal
+        visible={driverVerificationTermsModalVisible}
+        title={localize("Termini e condizioni autista", 'Driver terms and conditions')}
+        content={DRIVER_VERIFICATION_TERMS_TEXT}
+        onClose={() => setDriverVerificationTermsModalVisible(false)}
+      />
 
       {renderScreen()}
 
@@ -5200,36 +5674,39 @@ export default function App() {
         <View style={styles.profileModalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.sectionTitle}>Profilo pubblico</Text>
+              <Text style={styles.sectionTitle}>{localize('Profilo pubblico', 'Public profile')}</Text>
               <TouchableOpacity
                 style={styles.modalCloseButton}
                 onPress={() => setPublicProfileModal(prev => ({ ...prev, visible: false }))}
               >
-                <Text style={styles.modalCloseText}>Chiudi</Text>
+                <Text style={styles.modalCloseText}>{localize('Chiudi', 'Close')}</Text>
               </TouchableOpacity>
             </View>
             {publicProfileModal.loading ? <ActivityIndicator color="#0a8f4b" /> : null}
             {publicProfileModal.error ? <Text style={styles.errorText}>{publicProfileModal.error}</Text> : null}
             {publicProfileModal.data ? (
               <View style={{ gap: 8 }}>
-                <Text style={styles.sectionTitle}>{publicProfileModal.data.name || 'Utente'}</Text>
-                <Text style={styles.subtleText}>Ruolo: {publicProfileModal.data.role || 'passenger'}</Text>
-                <Text style={styles.subtleText}>Biografia: {publicProfileModal.data.profileSettings?.bio || 'Non disponibile'}</Text>
+                <Text style={styles.sectionTitle}>{publicProfileModal.data.name || localize('Utente', 'User')}</Text>
+                <Text style={styles.subtleText}>{localize('Ruolo', 'Role')}: {publicProfileModal.data.role || 'passenger'}</Text>
                 <Text style={styles.subtleText}>
-                  Tipo percorso: {getCourseTypeLabel(publicProfileModal.data.profileSettings?.studyPathType)}
+                  {localize('Biografia', 'Bio')}: {publicProfileModal.data.profileSettings?.bio || localize('Non disponibile', 'Not available')}
                 </Text>
                 <Text style={styles.subtleText}>
-                  Corso: {publicProfileModal.data.profileSettings?.studyCourseName || 'Non disponibile'}
+                  {localize('Tipo percorso', 'Study type')}: {getCourseTypeLabel(publicProfileModal.data.profileSettings?.studyPathType)}
                 </Text>
                 <Text style={styles.subtleText}>
-                  Talk: {publicProfileModal.data.profileSettings?.talkativeness || 'Non disponibile'}
+                  {localize('Corso', 'Course')}: {publicProfileModal.data.profileSettings?.studyCourseName || localize('Non disponibile', 'Not available')}
                 </Text>
                 <Text style={styles.subtleText}>
-                  Animali in auto: {publicProfileModal.data.profileSettings?.petsAllowed ? 'Si' : 'No'}
+                  {localize('Stile conversazione', 'Conversation style')}: {publicProfileModal.data.profileSettings?.talkativeness || localize('Non disponibile', 'Not available')}
+                </Text>
+                <Text style={styles.subtleText}>
+                  {localize('Animali in auto', 'Pets in car')}: {publicProfileModal.data.profileSettings?.petsAllowed ? localize('Sì', 'Yes') : localize('No', 'No')}
                 </Text>
                 {Number(publicProfileModal.data.driverRatingCount || 0) > 0 ? (
                   <Text style={styles.subtleText}>
-                    Rating driver: {Number(publicProfileModal.data.driverRatingAvg || 0).toFixed(1)} ({publicProfileModal.data.driverRatingCount} recensioni)
+                    {localize('Valutazione autista', 'Driver rating')}: {Number(publicProfileModal.data.driverRatingAvg || 0).toFixed(1)}
+                    {' '}({publicProfileModal.data.driverRatingCount} {localize('recensioni', 'reviews')})
                   </Text>
                 ) : null}
               </View>
@@ -5275,7 +5752,7 @@ export default function App() {
                   isRestricted && styles.tabLabelDisabled
                 ]}
               >
-                {tab.label}
+                {getTabLabel(tab.id)}
               </Text>
             </TouchableOpacity>
           );
@@ -5289,12 +5766,14 @@ export default function App() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>{rideEditingTarget ? 'Modifica Corsa' : 'Nuova Corsa'}</Text>
+            <Text style={styles.modalTitle}>
+              {rideEditingTarget ? localize('Modifica corsa', 'Edit ride') : localize('Nuova corsa', 'New ride')}
+            </Text>
 
-            <Text style={styles.label}>Da</Text>
+            <Text style={styles.label}>{localize('Da', 'From')}</Text>
             <TextInput
               style={styles.inputField}
-              placeholder="Partenza (es. Trento)"
+              placeholder={localize('Partenza (es. Trento)', 'Departure (e.g. Trento)')}
               value={newRide.from}
               onChangeText={(t) => handleNewRideLocationChange('from', t)}
               onFocus={() => setActiveNewRideAutocompleteField('from')}
@@ -5303,7 +5782,7 @@ export default function App() {
             {activeNewRideAutocompleteField === 'from' ? (
               <View style={styles.autocompletePanel}>
                 {newRideAutocompleteState.from.loading ? (
-                  <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+                  <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
                 ) : null}
                 {!newRideAutocompleteState.from.loading && newRideAutocompleteState.from.error ? (
                   <Text style={styles.autocompleteError}>{newRideAutocompleteState.from.error}</Text>
@@ -5327,14 +5806,14 @@ export default function App() {
             ) : null}
             {newRide.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.fromSelected ? (
               <Text style={styles.autocompleteSelectionHintModal}>
-                Seleziona la partenza dai suggerimenti.
+                {localize('Seleziona la partenza dai suggerimenti.', 'Select departure from suggestions.')}
               </Text>
             ) : null}
 
-            <Text style={styles.label}>A</Text>
+            <Text style={styles.label}>{localize('A', 'To')}</Text>
             <TextInput
               style={styles.inputField}
-              placeholder="Destinazione (es. Povo)"
+              placeholder={localize('Destinazione (es. Povo)', 'Destination (e.g. Povo)')}
               value={newRide.to}
               onChangeText={(t) => handleNewRideLocationChange('to', t)}
               onFocus={() => setActiveNewRideAutocompleteField('to')}
@@ -5343,7 +5822,7 @@ export default function App() {
             {activeNewRideAutocompleteField === 'to' ? (
               <View style={styles.autocompletePanel}>
                 {newRideAutocompleteState.to.loading ? (
-                  <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+                  <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
                 ) : null}
                 {!newRideAutocompleteState.to.loading && newRideAutocompleteState.to.error ? (
                   <Text style={styles.autocompleteError}>{newRideAutocompleteState.to.error}</Text>
@@ -5367,22 +5846,22 @@ export default function App() {
             ) : null}
             {newRide.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.toSelected ? (
               <Text style={styles.autocompleteSelectionHintModal}>
-                Seleziona la destinazione dai suggerimenti.
+                {localize('Seleziona la destinazione dai suggerimenti.', 'Select destination from suggestions.')}
               </Text>
             ) : null}
 
             <View style={styles.row}>
               <View style={styles.col}>
-                <Text style={styles.label}>Data (YYYY-MM-DD)</Text>
+                <Text style={styles.label}>{localize('Data (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
                 <DateInputWithPicker
                   value={newRide.date}
                   onChangeText={(t) => setNewRide({ ...newRide, date: t })}
                   inputStyle={styles.inputField}
-                  placeholder="Es. 2026-03-04"
+                  placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
                 />
               </View>
               <View style={styles.col}>
-                <Text style={styles.label}>Ora (HH:mm)</Text>
+                <Text style={styles.label}>{localize('Ora (HH:mm)', 'Time (HH:mm)')}</Text>
                 <TimeInputWithPicker
                   value={newRide.time}
                   onChangeText={(t) => setNewRide({ ...newRide, time: t })}
@@ -5393,7 +5872,7 @@ export default function App() {
 
             <View style={styles.row}>
               <View style={styles.col}>
-                <Text style={styles.label}>Posti disponibili</Text>
+                <Text style={styles.label}>{localize('Posti disponibili', 'Available seats')}</Text>
                 <TextInput
                   style={styles.inputField}
                   keyboardType="numeric"
@@ -5403,7 +5882,7 @@ export default function App() {
               </View>
               <View style={styles.col}>
                 <View style={styles.infoLabelRow}>
-                  <Text style={styles.label}>Numero valigie</Text>
+                  <Text style={styles.label}>{localize('Numero valigie', 'Luggage count')}</Text>
                   <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
                     <Text style={styles.infoIconText}>i</Text>
                   </TouchableOpacity>
@@ -5421,7 +5900,9 @@ export default function App() {
               style={[styles.ctaButton, styles.ctaSecondary, styles.fullWidthButton, { marginTop: 8 }]}
               onPress={handlePreviewNewRideRouteInGoogleMaps}
             >
-              <Text style={[styles.ctaText, styles.ctaTextDark]}>Apri percorso su Google Maps</Text>
+              <Text style={[styles.ctaText, styles.ctaTextDark]}>
+                {localize('Apri percorso su Google Maps', 'Open route in Google Maps')}
+              </Text>
             </TouchableOpacity>
 
             <View style={styles.modalActions}>
@@ -5429,7 +5910,7 @@ export default function App() {
                 style={[styles.btn, styles.btnOutline]}
                 onPress={() => { setModalVisible(false); setRideEditingTarget(null); }}
               >
-                <Text style={styles.btnTextOutline}>Annulla</Text>
+                <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -5439,7 +5920,11 @@ export default function App() {
               >
                 {formStatus.loading ?
                   <ActivityIndicator color="#fff" /> :
-                  <Text style={styles.btnTextPrimary}>{rideEditingTarget ? 'Salva modifiche' : 'Pubblica'}</Text>
+                  <Text style={styles.btnTextPrimary}>
+                    {rideEditingTarget
+                      ? localize('Salva modifiche', 'Save changes')
+                      : localize('Pubblica', 'Publish')}
+                  </Text>
                 }
               </TouchableOpacity>
             </View>
@@ -5455,7 +5940,7 @@ export default function App() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Conferma Passaggio</Text>
+            <Text style={styles.modalTitle}>{localize('Conferma passaggio', 'Confirm ride')}</Text>
 
             {selectedRide && (
               <View style={{ marginBottom: 20 }}>
@@ -5476,42 +5961,42 @@ export default function App() {
                 {/* 2. Dettagli Specifici */}
                 <View style={{ backgroundColor: '#f8fafc', padding: 15, borderRadius: 10, gap: 8 }}>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Data:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Data', 'Date')}:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.date}</Text>
                   </View>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Orario:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Orario', 'Time')}:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.time}</Text>
                   </View>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Autista:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Autista', 'Driver')}:</Text>
                     <TouchableOpacity onPress={() => handleOpenPublicProfileFromBooking(resolveEntityId(selectedRide.driverId), selectedRide.driver)}>
                       <Text style={styles.profileLinkText}>{selectedRide.driver}</Text>
                     </TouchableOpacity>
                   </View>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Valutazione community:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Valutazione community', 'Community rating')}:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>
                       {selectedDriverSummary?.averageRatingVisible && selectedDriverSummary?.averageRating
                         ? `${Number(selectedDriverSummary.averageRating).toFixed(1)} / 5`
-                        : 'Non disponibile'}
+                        : localize('Non disponibile', 'Not available')}
                     </Text>
                   </View>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Posti disponibili:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Posti disponibili', 'Available seats')}:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.seatsLeft ?? 0}</Text>
                   </View>
                   <View style={styles.row}>
-                    <Text style={{ color: '#64748b' }}>Valigie disponibili:</Text>
+                    <Text style={{ color: '#64748b' }}>{localize('Valigie disponibili', 'Available luggage')}:</Text>
                     <Text style={{ fontWeight: 'bold', color: '#334155' }}>{selectedRide.luggageLeft ?? 0}</Text>
                   </View>
-                  {driverReviewsLoading ? <Text style={styles.subtleText}>Caricamento recensioni...</Text> : null}
+                  {driverReviewsLoading ? <Text style={styles.subtleText}>{localize('Caricamento recensioni...', 'Loading reviews...')}</Text> : null}
                   {driverReviewsError ? <Text style={styles.errorText}>{driverReviewsError}</Text> : null}
                 </View>
 
                 <View style={styles.inlineInputs}>
                   <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary, { flex: 1 }]} onPress={handleOpenSelectedRideInGoogleMaps}>
-                    <Text style={[styles.ctaText, styles.ctaTextDark]}>Visualizza viaggio</Text>
+                    <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Visualizza viaggio', 'View trip')}</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -5519,7 +6004,7 @@ export default function App() {
                   <View style={{ marginTop: 14, gap: 8 }}>
                     <View style={styles.row}>
                       <View style={styles.col}>
-                        <Text style={styles.formLabelDark}>Posti da prenotare</Text>
+                        <Text style={styles.formLabelDark}>{localize('Posti da prenotare', 'Seats to book')}</Text>
                         <TextInput
                           style={styles.inputField}
                           keyboardType="numeric"
@@ -5529,7 +6014,7 @@ export default function App() {
                       </View>
                       <View style={styles.col}>
                         <View style={styles.infoLabelRow}>
-                          <Text style={styles.formLabelDark}>Numero valigie</Text>
+                          <Text style={styles.formLabelDark}>{localize('Numero valigie', 'Luggage count')}</Text>
                           <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
                             <Text style={styles.infoIconText}>i</Text>
                           </TouchableOpacity>
@@ -5543,7 +6028,7 @@ export default function App() {
                       </View>
                     </View>
                     <View>
-                      <Text style={styles.formLabelDark}>Metodo di pagamento (mock)</Text>
+                      <Text style={styles.formLabelDark}>{localize('Metodo di pagamento (mock)', 'Payment method (mock)')}</Text>
                       <View style={styles.paymentMethodRow}>
                         {PAYMENT_METHOD_OPTIONS.map((option) => {
                           const isActive = bookingRequest.paymentMethod === option.value;
@@ -5560,12 +6045,12 @@ export default function App() {
                       </View>
                     </View>
                     <View>
-                      <Text style={styles.formLabelDark}>Richieste speciali (opzionale)</Text>
+                      <Text style={styles.formLabelDark}>{localize('Richieste speciali (opzionale)', 'Special requests (optional)')}</Text>
                       <TextInput
                         style={[styles.inputField, styles.specialRequestInput]}
                         multiline
                         numberOfLines={3}
-                        placeholder="Es. posso portare il cane?"
+                        placeholder={localize('Es. posso portare il cane?', 'E.g. can I bring my dog?')}
                         placeholderTextColor="#7a7f87"
                         value={bookingRequest.specialRequest}
                         onChangeText={(value) => setBookingRequest(prev => ({ ...prev, specialRequest: value }))}
@@ -5573,7 +6058,10 @@ export default function App() {
                     </View>
                     {bookingRequest.specialRequest.trim() ? (
                       <Text style={styles.subtleText}>
-                        Se inserisci una richiesta speciale, il viaggio passerà in "Da confermare" finché il driver non decide.
+                        {localize(
+                          'Se inserisci una richiesta speciale, il viaggio passerà in "Da confermare" finché il driver non decide.',
+                          'If you add a special request, the trip will remain "Pending" until the driver decides.'
+                        )}
                       </Text>
                     ) : null}
                   </View>
@@ -5583,7 +6071,7 @@ export default function App() {
 
                 {/* 3. Totale */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={{ fontWeight: 'bold', fontSize: 16, color: '#334155' }}>Totale</Text>
+                  <Text style={{ fontWeight: 'bold', fontSize: 16, color: '#334155' }}>{localize('Totale', 'Total')}</Text>
                   <Text style={{ fontWeight: 'bold', fontSize: 26, color: '#0a8f4b' }}>
                     {estimatedBookingTotal !== null
                       ? `€${estimatedBookingTotal.toFixed(2)}`
@@ -5592,7 +6080,7 @@ export default function App() {
                 </View>
                 {!selectedRide?.viewOnly && safeBookingLuggageCount > 0 ? (
                   <Text style={styles.subtleText}>
-                    Include supplemento valigie: €{(safeBookingLuggageCount * DEFAULT_LUGGAGE_SURCHARGE_EUR).toFixed(2)}
+                    {localize('Include supplemento valigie', 'Includes luggage surcharge')}: €{(safeBookingLuggageCount * DEFAULT_LUGGAGE_SURCHARGE_EUR).toFixed(2)}
                   </Text>
                 ) : null}
               </View>
@@ -5605,7 +6093,7 @@ export default function App() {
                   style={[styles.btn, styles.btnOutline]}
                   onPress={() => setBookingModalVisible(false)}
                 >
-                  <Text style={styles.btnTextOutline}>Chiudi</Text>
+                  <Text style={styles.btnTextOutline}>{localize('Chiudi', 'Close')}</Text>
                 </TouchableOpacity>
               ) : (
                 <>
@@ -5613,7 +6101,7 @@ export default function App() {
                     style={[styles.btn, styles.btnOutline]}
                     onPress={() => setBookingModalVisible(false)}
                   >
-                    <Text style={styles.btnTextOutline}>Annulla</Text>
+                    <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -5625,7 +6113,9 @@ export default function App() {
                       <ActivityIndicator color="#fff" />
                     ) : (
                       <Text style={styles.btnTextPrimary}>
-                        {bookingRequest.specialRequest.trim() ? 'Invia richiesta' : 'Paga'}
+                        {bookingRequest.specialRequest.trim()
+                          ? localize('Invia richiesta', 'Send request')
+                          : localize('Paga', 'Pay')}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -5636,6 +6126,14 @@ export default function App() {
         </View>
       </Modal>
     </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
   );
 }
 
@@ -5682,18 +6180,20 @@ function HomeScreen({
       {/* HEADER E STATISTICHE */}
       <View style={styles.cardPrimary}>
         <Text style={styles.greeting}>{user.greeting}</Text>
-        <Text style={styles.primarySubtitle}>Pronto per il tuo prossimo viaggio sostenibile?</Text>
+        <Text style={styles.primarySubtitle}>
+          {localize('Pronto per il tuo prossimo viaggio sostenibile?', 'Ready for your next sustainable trip?')}
+        </Text>
         <View style={styles.statsRow}>
-          <Stat label="CO₂ Risparmiata" value={`${user.stats?.co2SavedKg || 0} kg`} />
-          <Stat label="Punti TrentinGO" value={user.stats?.travelPoints || 0} />
-          <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
+          <Stat label={localize('CO₂ risparmiata', 'CO₂ saved')} value={`${user.stats?.co2SavedKg || 0} kg`} />
+          <Stat label={localize('Punti TrentinGO', 'TrentinGO points')} value={user.stats?.travelPoints || 0} />
+          <Stat label={localize('Livello', 'Level')} value={user.stats?.level || 'Bronze'} />
         </View>
         <View style={styles.actionRow}>
           <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
-            <Text style={[styles.ctaText, styles.ctaTextDark]}>Proponi corsa</Text>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Proponi corsa', 'Offer ride')}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>
-            <Text style={styles.ctaText}>Prenota passaggio</Text>
+            <Text style={styles.ctaText}>{localize('Prenota passaggio', 'Book ride')}</Text>
           </TouchableOpacity>
         </View>
         {actionMessage ? <Text style={styles.infoText}>{actionMessage}</Text> : null}
@@ -5701,20 +6201,24 @@ function HomeScreen({
 
       {tripsToReview?.length ? (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Viaggi da recensire</Text>
-          <Text style={styles.subtleText}>Valuta il driver da 1 a 5 stelle per chiudere il viaggio.</Text>
+          <Text style={styles.sectionTitle}>{localize('Viaggi da recensire', 'Trips to review')}</Text>
+          <Text style={styles.subtleText}>
+            {localize("Valuta l'autista da 1 a 5 stelle per chiudere il viaggio.", 'Rate the driver from 1 to 5 stars to close the trip.')}
+          </Text>
           {tripsToReview.map((trip) => {
             const key = trip.bookingId || trip.id;
             return (
               <View key={`review-trip-${key}`} style={styles.todayTripCard}>
                 <Text style={styles.summaryLabel}>{trip.from} → {trip.to}</Text>
                 <Text style={styles.subtleText}>{trip.date} · {trip.time}</Text>
-                <Text style={styles.subtleText}>Driver: {trip.driver || 'Autista'}</Text>
+                <Text style={styles.subtleText}>
+                  {localize('Autista', 'Driver')}: {trip.driver || localize('Autista', 'Driver')}
+                </Text>
                 <TouchableOpacity
                   style={[styles.ctaButton, styles.smallButton]}
                   onPress={() => onOpenReviewCard(trip)}
                 >
-                  <Text style={styles.ctaText}>Lascia recensione</Text>
+                  <Text style={styles.ctaText}>{localize('Lascia recensione', 'Leave review')}</Text>
                 </TouchableOpacity>
               </View>
             );
@@ -5724,9 +6228,11 @@ function HomeScreen({
 
       {pendingReviewTarget ? (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Viaggio completato: lascia una recensione</Text>
+          <Text style={styles.sectionTitle}>{localize('Viaggio completato: lascia una recensione', 'Trip completed: leave a review')}</Text>
           <Text style={styles.subtleText}>{pendingReviewTarget.from} → {pendingReviewTarget.to}</Text>
-          <Text style={styles.subtleText}>Driver: {pendingReviewTarget.driver || 'Autista'}</Text>
+          <Text style={styles.subtleText}>
+            {localize('Autista', 'Driver')}: {pendingReviewTarget.driver || localize('Autista', 'Driver')}
+          </Text>
           <View style={styles.starsRow}>
             {[1, 2, 3, 4, 5].map(star => (
               <TouchableOpacity key={`review-star-${star}`} onPress={() => onChangeReviewForm('rating', star)}>
@@ -5737,14 +6243,20 @@ function HomeScreen({
           {reviewSubmissionStatus.error ? <Text style={styles.errorText}>{reviewSubmissionStatus.error}</Text> : null}
           {reviewSubmissionStatus.success ? <Text style={styles.successText}>{reviewSubmissionStatus.success}</Text> : null}
           {pendingReviewTarget.reviewStatus ? (
-            <Text style={styles.subtleText}>Stato moderazione: {moderationLabelResolver(pendingReviewTarget.reviewStatus)}</Text>
+            <Text style={styles.subtleText}>
+              {localize('Stato moderazione', 'Moderation status')}: {moderationLabelResolver(pendingReviewTarget.reviewStatus)}
+            </Text>
           ) : null}
           <View style={styles.actionRow}>
             <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onCloseReviewCard}>
-              <Text style={[styles.ctaText, styles.ctaTextDark]}>Chiudi</Text>
+              <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Chiudi', 'Close')}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.ctaButton} onPress={onSubmitReview} disabled={reviewSubmissionStatus.loading}>
-              <Text style={styles.ctaText}>{reviewSubmissionStatus.loading ? 'Invio...' : 'Invia recensione'}</Text>
+              <Text style={styles.ctaText}>
+                {reviewSubmissionStatus.loading
+                  ? localize('Invio...', 'Submitting...')
+                  : localize('Invia recensione', 'Submit review')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -5752,20 +6264,22 @@ function HomeScreen({
 
       {tripsToPay?.length ? (
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Viaggi da pagare</Text>
+          <Text style={styles.sectionTitle}>{localize('Viaggi da pagare', 'Trips to pay')}</Text>
           {tripsToPay.map((trip) => (
             <View key={`pay-${trip.id || trip.bookingId}`} style={styles.todayTripCard}>
               <Text style={styles.summaryLabel}>{trip.from} → {trip.to}</Text>
               <Text style={styles.subtleText}>{trip.date} · {trip.time}</Text>
-              <Text style={styles.subtleText}>Autista: {trip.driver || 'Autista'}</Text>
               <Text style={styles.subtleText}>
-                Importo da pagare: {trip.price || `€${Number(trip.priceValue || 0).toFixed(2)}`}
+                {localize('Autista', 'Driver')}: {trip.driver || localize('Autista', 'Driver')}
+              </Text>
+              <Text style={styles.subtleText}>
+                {localize('Importo da pagare', 'Amount due')}: {trip.price || `€${Number(trip.priceValue || 0).toFixed(2)}`}
               </Text>
               <TouchableOpacity
                 style={[styles.ctaButton, styles.smallButton]}
                 onPress={() => onPaySpecialRequest?.(trip.id || trip.bookingId)}
               >
-                <Text style={styles.ctaText}>Paga ora</Text>
+                <Text style={styles.ctaText}>{localize('Paga ora', 'Pay now')}</Text>
               </TouchableOpacity>
             </View>
           ))}
@@ -5774,9 +6288,9 @@ function HomeScreen({
 
       {/* --- I TUOI VIAGGI IN PROGRAMMA --- */}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>I tuoi viaggi di oggi</Text>
+        <Text style={styles.sectionTitle}>{localize('I tuoi viaggi di oggi', "Today's trips")}</Text>
         {!todayTrips?.length ? (
-          <Text style={styles.subtleText}>Nessuna corsa prevista per oggi.</Text>
+          <Text style={styles.subtleText}>{localize('Nessuna corsa prevista per oggi.', 'No rides planned for today.')}</Text>
         ) : null}
         {todayTrips?.map((trip, index) => {
           const isDriver = trip.myRole === 'driver';
@@ -5791,7 +6305,7 @@ function HomeScreen({
               <Text style={styles.subtleText}>{trip.date} · {trip.time}</Text>
               {isDriver ? null : (
                 <TouchableOpacity onPress={() => onOpenPublicProfile?.(trip.driverId, trip.driver)}>
-                  <Text style={styles.profileLinkText}>Autista: {trip.driver}</Text>
+                  <Text style={styles.profileLinkText}>{localize('Autista', 'Driver')}: {trip.driver}</Text>
                 </TouchableOpacity>
               )}
               <View style={styles.inlineInputs}>
@@ -5801,7 +6315,7 @@ function HomeScreen({
                     onPress={() => onStartRide(trip.id)}
                     disabled={lifecycleBusy}
                   >
-                    <Text style={styles.ctaText}>Inizia corsa</Text>
+                      <Text style={styles.ctaText}>{localize('Inizia corsa', 'Start ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
                 {canComplete ? (
@@ -5810,7 +6324,7 @@ function HomeScreen({
                     onPress={() => onCompleteRide(trip.id)}
                     disabled={lifecycleBusy}
                   >
-                    <Text style={styles.ctaText}>Fine corsa</Text>
+                    <Text style={styles.ctaText}>{localize('Fine corsa', 'End ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -5821,7 +6335,7 @@ function HomeScreen({
 
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>I tuoi Viaggi in programma</Text>
+          <Text style={styles.sectionTitle}>{localize('I tuoi viaggi in programma', 'Upcoming trips')}</Text>
         </View>
 
         <View style={styles.tripFilterRow}>
@@ -5834,7 +6348,7 @@ function HomeScreen({
                 onPress={() => onChangeTripStatusFilter(option.value)}
               >
                 <Text style={[styles.tripFilterChipText, isActive && styles.tripFilterChipTextActive]}>
-                  {option.label}
+                  {getTripFilterLabel(option.value)}
                 </Text>
               </TouchableOpacity>
             );
@@ -5843,7 +6357,9 @@ function HomeScreen({
 
         {(!nextTrips || nextTrips.length === 0) && (
           <View style={{ padding: 10 }}>
-            <Text style={styles.subtleText}>Non hai viaggi in programma oggi o nei prossimi giorni.</Text>
+            <Text style={styles.subtleText}>
+              {localize('Non hai viaggi in programma oggi o nei prossimi giorni.', 'You have no upcoming trips for today or the next days.')}
+            </Text>
           </View>
         )}
 
@@ -5873,7 +6389,7 @@ function HomeScreen({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                   <View style={{ backgroundColor: isDriver ? '#dcfce7' : '#e0f2fe', paddingHorizontal: 6, borderRadius: 4 }}>
                     <Text style={{ fontSize: 10, fontWeight: 'bold', color: isDriver ? '#166534' : '#0369a1' }}>
-                      {isDriver ? 'AUTISTA' : 'PASSEGGERO'}
+                      {isDriver ? localize('AUTISTA', 'DRIVER') : localize('PASSEGGERO', 'PASSENGER')}
                     </Text>
                   </View>
                 </View>
@@ -5885,7 +6401,7 @@ function HomeScreen({
 
                 {!isDriver ? (
                   <TouchableOpacity onPress={() => onOpenPublicProfile?.(trip.driverId, trip.driver)}>
-                    <Text style={styles.profileLinkText}>Con: {trip.driver}</Text>
+                    <Text style={styles.profileLinkText}>{localize('Con', 'With')}: {trip.driver}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -5898,7 +6414,7 @@ function HomeScreen({
                     onPress={() => onStartRide(trip.id)}
                     disabled={lifecycleBusy}
                   >
-                    <Text style={styles.ctaText}>Inizia corsa</Text>
+                    <Text style={styles.ctaText}>{localize('Inizia corsa', 'Start ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
                 {isDriver && statusKey === 'in_progress' ? (
@@ -5907,7 +6423,7 @@ function HomeScreen({
                     onPress={() => onCompleteRide(trip.id)}
                     disabled={lifecycleBusy}
                   >
-                    <Text style={styles.ctaText}>Fine corsa</Text>
+                    <Text style={styles.ctaText}>{localize('Fine corsa', 'End ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
                 <View style={styles.tripOptionsWrap}>
@@ -5926,7 +6442,7 @@ function HomeScreen({
                           onSelectRide(trip);
                         }}
                       >
-                        <Text style={styles.tripOptionsItemText}>Dettagli</Text>
+                        <Text style={styles.tripOptionsItemText}>{localize('Dettagli', 'Details')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.tripOptionsItem}
@@ -5935,7 +6451,7 @@ function HomeScreen({
                           onOpenTripInMaps?.(trip);
                         }}
                       >
-                        <Text style={styles.tripOptionsItemText}>Visualizza corsa</Text>
+                        <Text style={styles.tripOptionsItemText}>{localize('Visualizza corsa', 'View ride')}</Text>
                       </TouchableOpacity>
                       {isDriver && !isPast && statusKey === 'scheduled' ? (
                         <TouchableOpacity
@@ -5945,7 +6461,7 @@ function HomeScreen({
                             onEditRide(trip);
                           }}
                         >
-                          <Text style={styles.tripOptionsItemText}>Modifica</Text>
+                          <Text style={styles.tripOptionsItemText}>{localize('Modifica', 'Edit')}</Text>
                         </TouchableOpacity>
                       ) : null}
                       {isDriver && !isPast && statusKey === 'scheduled' ? (
@@ -5956,7 +6472,9 @@ function HomeScreen({
                             onDeleteRide(trip);
                           }}
                         >
-                          <Text style={[styles.tripOptionsItemText, styles.tripOptionsItemTextDanger]}>Cancella</Text>
+                          <Text style={[styles.tripOptionsItemText, styles.tripOptionsItemTextDanger]}>
+                            {localize('Cancella', 'Delete')}
+                          </Text>
                         </TouchableOpacity>
                       ) : null}
                     </View>
@@ -6045,7 +6563,7 @@ function SearchScreen({
 
           setAutocompleteState(prev => ({
             ...prev,
-            [field]: { ...prev[field], loading: false, error: 'Autocomplete non disponibile' },
+            [field]: { ...prev[field], loading: false, error: localize('Autocomplete non disponibile', 'Autocomplete unavailable') },
           }));
         }
       }, AUTOCOMPLETE_DEBOUNCE_MS);
@@ -6111,7 +6629,7 @@ function SearchScreen({
     if (current.loading) {
       return (
         <View style={styles.autocompletePanel}>
-          <Text style={styles.autocompleteHint}>Caricamento suggerimenti...</Text>
+          <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
         </View>
       );
     }
@@ -6149,45 +6667,44 @@ function SearchScreen({
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={styles.sectionTitle}>Cerca un passaggio</Text>
-        <Text style={styles.subtleLight}>Inserisci partenza e destinazione per trovare un autista.</Text>
+          <Text style={styles.sectionTitle}>{localize('Cerca un passaggio', 'Search a ride')}</Text>
 
         {/* INPUT PARTENZA */}
         <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Partenza</Text>
+          <Text style={styles.formLabel}>{localize('Partenza', 'Departure')}</Text>
           <TextInput
             value={formState.from}
             onChangeText={text => handleLocationChange('from', text)}
             onFocus={() => setActiveAutocompleteField('from')}
             onBlur={() => setTimeout(() => setActiveAutocompleteField(prev => (prev === 'from' ? null : prev)), 120)}
-            placeholder="Es. Trento Centro"
+            placeholder={localize('Es. Trento Centro', 'E.g. Trento Center')}
             placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
           {renderSuggestions('from')}
           {formState.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !formState.fromSelected ? (
             <Text style={styles.autocompleteSelectionHint}>
-              Seleziona una partenza dai suggerimenti.
+              {localize('Seleziona una partenza dai suggerimenti.', 'Select a departure from suggestions.')}
             </Text>
           ) : null}
         </View>
 
         {/* INPUT DESTINAZIONE */}
         <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Destinazione</Text>
+          <Text style={styles.formLabel}>{localize('Destinazione', 'Destination')}</Text>
           <TextInput
             value={formState.to}
             onChangeText={text => handleLocationChange('to', text)}
             onFocus={() => setActiveAutocompleteField('to')}
             onBlur={() => setTimeout(() => setActiveAutocompleteField(prev => (prev === 'to' ? null : prev)), 120)}
-            placeholder="Es. Povo - Polo Ferrari"
+            placeholder={localize('Es. Povo - Polo Ferrari', 'E.g. Povo - Polo Ferrari')}
             placeholderTextColor="#7a7f87"
             style={styles.inputField}
           />
           {renderSuggestions('to')}
           {formState.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !formState.toSelected ? (
             <Text style={styles.autocompleteSelectionHint}>
-              Seleziona una destinazione dai suggerimenti.
+              {localize('Seleziona una destinazione dai suggerimenti.', 'Select a destination from suggestions.')}
             </Text>
           ) : null}
         </View>
@@ -6195,20 +6712,20 @@ function SearchScreen({
         {/* INPUT DATA E ORA */}
         <View style={styles.inlineInputs}>
           <View style={[styles.formGroup, { flex: 1 }]}>
-            <Text style={styles.formLabel}>Data (YYYY-MM-DD)</Text>
+            <Text style={styles.formLabel}>{localize('Data (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
             <DateInputWithPicker
               value={formState.date}
               onChangeText={text => onFormChange('date', text)}
-              placeholder="Es. 2026-03-04"
+              placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
               inputStyle={styles.inputField}
             />
           </View>
           <View style={[styles.formGroup, { flex: 1 }]}>
-            <Text style={styles.formLabel}>Ora (HH:mm)</Text>
+            <Text style={styles.formLabel}>{localize('Ora (HH:mm)', 'Time (HH:mm)')}</Text>
             <TimeInputWithPicker
               value={formState.time}
               onChangeText={text => onFormChange('time', text)}
-              placeholder="Es. 08:30"
+              placeholder={localize('Es. 08:30', 'E.g. 08:30')}
               inputStyle={styles.inputField}
             />
           </View>
@@ -6216,7 +6733,7 @@ function SearchScreen({
 
         <View style={styles.inlineInputs}>
           <View style={[styles.formGroup, { flex: 1 }]}>
-            <Text style={styles.formLabel}>Posti richiesti</Text>
+            <Text style={styles.formLabel}>{localize('Posti richiesti', 'Requested seats')}</Text>
             <TextInput
               value={formState.seats}
               onChangeText={text => onFormChange('seats', text)}
@@ -6228,7 +6745,7 @@ function SearchScreen({
           </View>
           <View style={[styles.formGroup, { flex: 1 }]}>
             <View style={styles.infoLabelRow}>
-              <Text style={styles.formLabel}>Numero valigie</Text>
+              <Text style={styles.formLabel}>{localize('Numero valigie', 'Luggage count')}</Text>
               <TouchableOpacity style={styles.infoIconButton} onPress={onShowLuggageInfo}>
                 <Text style={styles.infoIconText}>i</Text>
               </TouchableOpacity>
@@ -6249,7 +6766,9 @@ function SearchScreen({
           onPress={onOpenRouteInMaps}
           disabled={!hasValidRouteSelection}
         >
-          <Text style={[styles.ctaText, styles.ctaTextDark]}>Apri percorso su Google Maps</Text>
+          <Text style={[styles.ctaText, styles.ctaTextDark]}>
+            {localize('Apri percorso su Google Maps', 'Open route in Google Maps')}
+          </Text>
         </TouchableOpacity>
         {/* TASTO CERCA */}
         <TouchableOpacity
@@ -6257,7 +6776,7 @@ function SearchScreen({
           onPress={onSearch}
           disabled={formStatus.loading || !canSearch}
         >
-          {formStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Cerca corse</Text>}
+          {formStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>{localize('Cerca corse', 'Search rides')}</Text>}
         </TouchableOpacity>
         {formStatus.error ? (
           <View style={{ marginTop: 10, padding: 10, backgroundColor: '#fee2e2', borderRadius: 8 }}>
@@ -6271,14 +6790,14 @@ function SearchScreen({
       {/* RISULTATI */}
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>
-          {searchHasRun ? "Risultati Ricerca" : "Viaggi Suggeriti"}
+          {searchHasRun ? localize('Risultati ricerca', 'Search results') : localize('Viaggi suggeriti', 'Suggested rides')}
         </Text>
 
         {/* CASO 1: Ricerca fatta ma NESSUN risultato -> Mostra Notifica */}
         {searchHasRun && rides.length === 0 ? (
           <View style={{ padding: 10, alignItems: 'center' }}>
             <Text style={{ color: '#7a7f87', marginBottom: 15, textAlign: 'center' }}>
-              Nessuna corsa trovata per questa tratta.
+              {localize('Nessuna corsa trovata per questa tratta.', 'No rides found for this route.')}
             </Text>
 
             {/* BLOCCO NOTIFICAMI */}
@@ -6294,8 +6813,15 @@ function SearchScreen({
               borderColor: '#bbf7d0'
             }}>
               <View style={{ flex: 1, marginRight: 10 }}>
-                <Text style={{ fontWeight: 'bold', color: '#0a8f4b', fontSize: 16 }}>Avvisami quando disponibile</Text>
-                <Text style={{ color: '#15803d', fontSize: 12 }}>Ricevi una notifica appena un autista pubblica questo viaggio.</Text>
+                <Text style={{ fontWeight: 'bold', color: '#0a8f4b', fontSize: 16 }}>
+                  {localize('Avvisami quando disponibile', 'Notify me when available')}
+                </Text>
+                <Text style={{ color: '#15803d', fontSize: 12 }}>
+                  {localize(
+                    'Ricevi una notifica appena un autista pubblica questo viaggio.',
+                    'Get a notification as soon as a driver publishes this ride.'
+                  )}
+                </Text>
               </View>
               <Switch
                 trackColor={{ false: "#767577", true: "#0a8f4b" }}
@@ -6314,16 +6840,16 @@ function SearchScreen({
             <View key={trip.id} style={styles.tripCard}>
               <View style={styles.tripTime}>
                 <Text style={styles.tripTimeText}>{trip.time || '—'}</Text>
-                <Text style={styles.subtleText}>{trip.duration || 'Durata stimata'}</Text>
+                <Text style={styles.subtleText}>{trip.duration || localize('Durata stimata', 'Estimated duration')}</Text>
               </View>
               <View style={styles.tripDetails}>
                 <Text style={styles.tripRoute}>{trip.from}</Text>
                 <Text style={styles.subtleText}>→ {trip.to}</Text>
-                <TouchableOpacity onPress={() => onOpenPublicProfile?.(resolveEntityId(trip.driverId), trip.driver || 'Autista')}>
-                  <Text style={styles.profileLinkText}>{trip.driver || 'Autista'}</Text>
+                <TouchableOpacity onPress={() => onOpenPublicProfile?.(resolveEntityId(trip.driverId), trip.driver || localize('Autista', 'Driver'))}>
+                  <Text style={styles.profileLinkText}>{trip.driver || localize('Autista', 'Driver')}</Text>
                 </TouchableOpacity>
-                <Text style={styles.subtleText}>Posti disponibili: {trip.seatsLeft ?? 0}</Text>
-                <Text style={styles.subtleText}>Valigie disponibili: {trip.luggageLeft ?? 0}</Text>
+                <Text style={styles.subtleText}>{localize('Posti disponibili', 'Available seats')}: {trip.seatsLeft ?? 0}</Text>
+                <Text style={styles.subtleText}>{localize('Valigie disponibili', 'Available luggage')}: {trip.luggageLeft ?? 0}</Text>
               </View>
               <View style={styles.tripMeta}>
                 <Text style={styles.price}>{trip.price ?? '—'}</Text>
@@ -6334,7 +6860,7 @@ function SearchScreen({
                     onSelectRide(trip);
                   }}
                 >
-                  <Text style={styles.ctaText}>Paga</Text>
+                  <Text style={styles.ctaText}>{localize('Paga', 'Pay')}</Text>
                 </TouchableOpacity>
                 <View style={styles.tripOptionsWrap}>
                   <TouchableOpacity
@@ -6352,7 +6878,7 @@ function SearchScreen({
                           onSelectRide(trip);
                         }}
                       >
-                        <Text style={styles.tripOptionsItemText}>Dettagli</Text>
+                        <Text style={styles.tripOptionsItemText}>{localize('Dettagli', 'Details')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.tripOptionsItem}
@@ -6361,7 +6887,7 @@ function SearchScreen({
                           onOpenTripInMaps?.(trip);
                         }}
                       >
-                        <Text style={styles.tripOptionsItemText}>Visualizza corsa</Text>
+                        <Text style={styles.tripOptionsItemText}>{localize('Visualizza corsa', 'View ride')}</Text>
                       </TouchableOpacity>
                     </View>
                   ) : null}
@@ -6444,11 +6970,11 @@ function RewardsScreen({
       setDismissedTierPopupKeys(prev => [...new Set([...prev, activeTierPopup.key])]);
       setActiveTierPopup(null);
     } catch (error) {
-      const message = error?.message || 'Impossibile riscattare il bonus tier.';
+      const message = error?.message || localize('Impossibile riscattare il bonus tier.', 'Unable to redeem tier bonus.');
       if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
         window.alert(message);
       } else {
-        Alert.alert('Errore', message);
+        Alert.alert(localize('Errore', 'Error'), message);
       }
     } finally {
       setTierClaimingKey('');
@@ -6465,15 +6991,15 @@ function RewardsScreen({
       >
         <View style={styles.tierPopupOverlay}>
           <View style={styles.tierPopupCard}>
-            <Text style={styles.tierPopupEyebrow}>Nuovo livello raggiunto</Text>
+            <Text style={styles.tierPopupEyebrow}>{localize('Nuovo livello raggiunto', 'New level reached')}</Text>
             <Text style={styles.tierPopupTitle}>
-              Complimenti! Hai sbloccato il tier {activeTierPopup?.name}
+              {localize('Complimenti! Hai sbloccato il livello', 'Great! You unlocked tier')} {activeTierPopup?.name}
             </Text>
             <Text style={styles.tierPopupSubtitle}>
-              Hai raggiunto {activeTierPopup?.threshold} punti accumulati.
+              {localize('Hai raggiunto', 'You reached')} {activeTierPopup?.threshold} {localize('punti accumulati.', 'total points.')}
             </Text>
             <Text style={styles.tierPopupBonus}>
-              Premio disponibile: +{activeTierPopup?.bonusPoints} punti gratis
+              {localize('Premio disponibile', 'Available reward')}: +{activeTierPopup?.bonusPoints} {localize('punti bonus', 'bonus points')}
             </Text>
 
             <TouchableOpacity
@@ -6484,7 +7010,7 @@ function RewardsScreen({
               {tierClaimingKey ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.ctaText}>Riscatta bonus tier</Text>
+                <Text style={styles.ctaText}>{localize('Riscatta bonus livello', 'Redeem tier bonus')}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -6492,21 +7018,21 @@ function RewardsScreen({
       </Modal>
 
       <View style={styles.cardPrimary}>
-        <Text style={styles.sectionTitle}>Il tuo saldo</Text>
+        <Text style={styles.sectionTitle}>{localize('Il tuo saldo', 'Your balance')}</Text>
         <Text style={styles.rewardBalance}>{balance} pt</Text>
-        <Text style={styles.badge}>Livello {rewards?.status || 'Bronze'}</Text>
-        <Text style={styles.subtleLight}>Punti accumulati totali: {totalAccumulatedPoints} pt</Text>
+        <Text style={styles.badge}>{localize('Livello', 'Level')} {rewards?.status || 'Bronze'}</Text>
+        <Text style={styles.subtleLight}>{localize('Punti accumulati totali', 'Total accumulated points')}: {totalAccumulatedPoints} pt</Text>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Percorso tiers</Text>
+        <Text style={styles.sectionTitle}>{localize('Progressione livelli', 'Tier progress')}</Text>
         {nextTier ? (
           <Text style={styles.subtleText}>
-            Ti mancano {Math.max(Number(nextTier.remainingPoints || 0), 0)} pt per arrivare a {nextTier.name}
-            {' '}e ottenere +{Number(nextTier.bonusPoints || 0)} pt.
+            {localize('Ti mancano', 'You need')} {Math.max(Number(nextTier.remainingPoints || 0), 0)} pt {localize('per arrivare a', 'to reach')} {nextTier.name}
+            {' '}{localize('e ottenere', 'and get')} +{Number(nextTier.bonusPoints || 0)} pt.
           </Text>
         ) : (
-          <Text style={styles.successText}>Hai raggiunto il tier massimo Oro.</Text>
+          <Text style={styles.successText}>{localize('Hai raggiunto il livello massimo Oro.', 'You reached the highest Gold tier.')}</Text>
         )}
 
         <View style={styles.tierTrackContainer}>
@@ -6538,7 +7064,7 @@ function RewardsScreen({
 
       {activeRewardRedemptions.length ? (
         <View style={[styles.card, styles.activeRewardCard]}>
-          <Text style={styles.sectionTitle}>Premi attivi</Text>
+          <Text style={styles.sectionTitle}>{localize('Premi attivi', 'Active rewards')}</Text>
           {activeRewardRedemptions.map((item, index) => {
             const remainingMs = Math.max(item.expiresAt - now, 0);
             const totalSeconds = Math.ceil(remainingMs / 1000);
@@ -6550,7 +7076,7 @@ function RewardsScreen({
               <View key={item.id} style={index > 0 ? styles.activeRewardItem : null}>
                 <View style={styles.activeRewardRow}>
                   <Text style={styles.activeRewardTitle}>{item.title}</Text>
-                  <Text style={styles.activeRewardCode}>Codice: {item.code}</Text>
+                  <Text style={styles.activeRewardCode}>{localize('Codice', 'Code')}: {item.code}</Text>
                   <Text style={styles.activeRewardCountdown}>{countdownLabel}</Text>
                 </View>
               </View>
@@ -6560,13 +7086,13 @@ function RewardsScreen({
       ) : null}
       {!activeRewardRedemptions.length && rewardExpiredNotice ? (
         <View style={styles.card}>
-          <Text style={styles.errorText}>Premio scaduto</Text>
+          <Text style={styles.errorText}>{localize('Premio scaduto', 'Reward expired')}</Text>
         </View>
       ) : null}
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Premi riscattabili</Text>
+        <Text style={styles.sectionTitle}>{localize('Premi riscattabili', 'Redeemable rewards')}</Text>
         {redeemableRewards.length === 0 ? (
-          <Text style={styles.subtleText}>Nessun premio riscattabile con il saldo attuale.</Text>
+          <Text style={styles.subtleText}>{localize('Nessun premio riscattabile con il saldo attuale.', 'No rewards can be redeemed with your current balance.')}</Text>
         ) : null}
         {redeemableRewards.map(item => (
           <View key={item.id} style={styles.rewardCard}>
@@ -6575,15 +7101,15 @@ function RewardsScreen({
               <Text style={styles.subtleText}>{item.description}</Text>
             </View>
             <TouchableOpacity style={styles.ctaButton} onPress={() => onRedeemReward(item)}>
-              <Text style={styles.ctaText}>Riscatta ({item.cost})</Text>
+              <Text style={styles.ctaText}>{localize('Riscatta', 'Redeem')} ({item.cost})</Text>
             </TouchableOpacity>
           </View>
         ))}
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Tutti i premi disponibili</Text>
+        <Text style={styles.sectionTitle}>{localize('Tutti i premi disponibili', 'All available rewards')}</Text>
         {nonRedeemableRewards.length === 0 ? (
-          <Text style={styles.subtleText}>Nessun altro premio disponibile oltre ai riscattabili.</Text>
+          <Text style={styles.subtleText}>{localize('Nessun altro premio disponibile oltre ai riscattabili.', 'No additional rewards beyond redeemable ones.')}</Text>
         ) : null}
         {nonRedeemableRewards.map(item => {
           return (
@@ -6594,9 +7120,9 @@ function RewardsScreen({
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <TouchableOpacity style={[styles.ctaButton, styles.disabledButton]} disabled>
-                  <Text style={styles.ctaText}>Riscatta ({item.cost})</Text>
+                  <Text style={styles.ctaText}>{localize('Riscatta', 'Redeem')} ({item.cost})</Text>
                 </TouchableOpacity>
-                <Text style={styles.subtleText}>Punti insufficienti</Text>
+                <Text style={styles.subtleText}>{localize('Punti insufficienti', 'Not enough points')}</Text>
               </View>
             </View>
           );
@@ -6612,35 +7138,35 @@ function RewardsHistoryScreen({ rewards }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>Storico rewards</Text>
-        <Text style={styles.subtleLight}>Elenco riscatti con dettaglio transazioni.</Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>{localize('Storico premi', 'Rewards history')}</Text>
+        <Text style={styles.subtleLight}>{localize('Elenco riscatti con dettaglio transazioni.', 'List of redemptions with transaction details.')}</Text>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Storico transazioni rewards</Text>
+        <Text style={styles.sectionTitle}>{localize('Storico transazioni premi', 'Rewards transaction history')}</Text>
         {rewardHistory.length === 0 ? (
-          <Text style={styles.subtleText}>Nessuna transazione registrata.</Text>
+          <Text style={styles.subtleText}>{localize('Nessuna transazione registrata.', 'No transactions found.')}</Text>
         ) : (
           <ScrollView horizontal showsHorizontalScrollIndicator>
             <View style={styles.rewardHistoryTable}>
               <View style={[styles.rewardHistoryRow, styles.rewardHistoryHeaderRow]}>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColId]}>
-                  ID transazione
+                  {localize('ID transazione', 'Transaction ID')}
                 </Text>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColUser]}>
-                  Utente
+                  {localize('Utente', 'User')}
                 </Text>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColReward]}>
-                  Premio
+                  {localize('Premio', 'Reward')}
                 </Text>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColPoints]}>
-                  Punti
+                  {localize('Points', 'Points')}
                 </Text>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColBalance]}>
-                  Nuovo saldo
+                  {localize('Nuovo saldo', 'New balance')}
                 </Text>
                 <Text style={[styles.rewardHistoryCell, styles.rewardHistoryHeaderCell, styles.rewardHistoryColDate]}>
-                  Data
+                  {localize('Data', 'Date')}
                 </Text>
               </View>
 
@@ -6806,14 +7332,14 @@ function ChatScreen({
   }, []);
 
   const getMessageTypeLabel = (type) => {
-    if (type === 'special_request_notification') return 'Richiesta speciale';
-    if (type === 'special_request_driver_decision') return 'Decisione driver';
-    if (type === 'special_request_passenger_decision') return 'Risposta passeggero';
-    if (type === 'additional_request_submitted') return 'Richiesta extra';
-    if (type === 'additional_request_surcharge_proposed') return 'Proposta supplemento';
-    if (type === 'additional_request_passenger_decision') return 'Decisione passeggero';
-    if (type === 'additional_request_payment') return 'Pagamento supplementi';
-    if (type === 'system') return 'Sistema';
+    if (type === 'special_request_notification') return localize('Richiesta speciale', 'Special request');
+    if (type === 'special_request_driver_decision') return localize("Decisione dell'autista", 'Driver decision');
+    if (type === 'special_request_passenger_decision') return localize('Risposta passeggero', 'Passenger response');
+    if (type === 'additional_request_submitted') return localize('Richiesta extra', 'Extra request');
+    if (type === 'additional_request_surcharge_proposed') return localize('Proposta supplemento', 'Surcharge proposal');
+    if (type === 'additional_request_passenger_decision') return localize('Decisione passeggero', 'Passenger decision');
+    if (type === 'additional_request_payment') return localize('Pagamento supplementi', 'Surcharge payment');
+    if (type === 'system') return localize('Sistema', 'System');
     return '';
   };
   const isSpecialRequestNotification = useCallback((item) => {
@@ -6928,10 +7454,10 @@ function ChatScreen({
       ? index
       : (bookingId ? passengerIndexByBookingId.get(String(bookingId)) : null);
     if (resolvedIndex !== null && resolvedIndex !== undefined) {
-      return `Passeggero ${Number(resolvedIndex) + 1}`;
+      return `${localize('Passeggero', 'Passenger')} ${Number(resolvedIndex) + 1}`;
     }
 
-    return 'Passeggero';
+    return localize('Passeggero', 'Passenger');
   }, [passengerIndexByBookingId, passengerNameByBookingId, sanitizeSenderLabel]);
   const resolveNameFromBooking = useCallback((booking, senderId) => {
     if (!booking || !senderId) {
@@ -6960,7 +7486,7 @@ function ChatScreen({
     if (senderId && currentUserId && String(senderId) === String(currentUserId)) {
       return sanitizeSenderLabel(user?.name)
         || resolveNameFromBooking(bookingHint, senderId)
-        || 'Io';
+        || localize('Io', 'Me');
     }
 
     const directLabel = sanitizeSenderLabel(item?.sender?.name) || sanitizeSenderLabel(item?.author);
@@ -6989,11 +7515,11 @@ function ChatScreen({
       const hintDriverId = resolveEntityId(bookingHint.driverId);
       const hintPassengerId = resolveEntityId(bookingHint.passengerId);
       if (currentUserId && hintDriverId && String(hintDriverId) === String(currentUserId)) {
-        return getBookingPassengerDisplayName(bookingHint) || 'Nome non disponibile';
+        return getBookingPassengerDisplayName(bookingHint) || localize('Nome non disponibile', 'Name not available');
       }
       if (currentUserId && hintPassengerId && String(hintPassengerId) === String(currentUserId)) {
         return sanitizeSenderLabel(bookingHint.driver || bookingHint.driverName || activeThread?.driverName || driverLabel)
-          || 'Nome non disponibile';
+          || localize('Nome non disponibile', 'Name not available');
       }
     }
 
@@ -7001,10 +7527,10 @@ function ChatScreen({
       const firstParticipantName = sanitizeSenderLabel(activeThread?.participants?.[0]?.name);
       return getBookingPassengerDisplayName(activeBooking)
         || firstParticipantName
-        || 'Nome non disponibile';
+        || localize('Nome non disponibile', 'Name not available');
     }
 
-    return sanitizeSenderLabel(activeThread?.driverName || driverLabel) || 'Nome non disponibile';
+    return sanitizeSenderLabel(activeThread?.driverName || driverLabel) || localize('Nome non disponibile', 'Name not available');
   }, [
     activeBooking?.passengerName,
     activeThread?.driverName,
@@ -7122,7 +7648,7 @@ function ChatScreen({
       })
       .map((item, index) => {
         const bookingId = item?.bookingId || null;
-        const senderName = sanitizeSenderLabel(item?.sender?.name) || 'Passeggero';
+        const senderName = sanitizeSenderLabel(item?.sender?.name) || localize('Passeggero', 'Passenger');
         const senderId = resolveEntityId(item?.sender) || null;
         const [fromRaw = '', toRaw = ''] = String(item?.routeLabel || '').split('→');
         const timestamp = item?.timestamp || item?.createdAt || null;
@@ -7173,7 +7699,7 @@ function ChatScreen({
     <View style={styles.chatPageContainer}>
       <View style={styles.chatLayout}>
         <View style={styles.chatSidebar}>
-          <Text style={styles.sectionTitle}>Viaggi</Text>
+          <Text style={styles.sectionTitle}>{localize('Viaggi', 'Trips')}</Text>
           <View style={styles.chatSidebarActionRow}>
             <TouchableOpacity
               style={[styles.chatNotificationButton, styles.chatNotificationButtonSidebar, styles.chatSidebarActionButton]}
@@ -7185,7 +7711,7 @@ function ChatScreen({
                 }
               }}
             >
-              <Text style={styles.link}>Notifiche</Text>
+              <Text style={styles.link}>{localize('Notifiche', 'Notifications')}</Text>
               {regularUnreadCount > 0 ? <View style={styles.unreadDotLarge} /> : null}
             </TouchableOpacity>
             {canManageSpecialRequests ? (
@@ -7199,7 +7725,7 @@ function ChatScreen({
                   }
                 }}
               >
-                <Text style={styles.link}>Gestisci richieste</Text>
+                <Text style={styles.link}>{localize('Gestisci richieste', 'Manage requests')}</Text>
                 {pendingDriverSpecialRequestsWithFallback.length > 0 ? <View style={styles.unreadDotLarge} /> : null}
               </TouchableOpacity>
             ) : null}
@@ -7214,14 +7740,14 @@ function ChatScreen({
                   onPress={() => onChangeChatStatusFilter?.(option.value)}
                 >
                   <Text style={[styles.tripFilterChipText, isActive && styles.tripFilterChipTextActive]}>
-                    {option.label}
+                    {getTripFilterLabel(option.value)}
                   </Text>
                 </TouchableOpacity>
               );
             })}
           </View>
           {!availableThreads.length ? (
-            <Text style={styles.subtleText}>Nessun viaggio disponibile in chat.</Text>
+            <Text style={styles.subtleText}>{localize('Nessun viaggio disponibile in chat.', 'No trips available in chat.')}</Text>
           ) : null}
           <ScrollView style={styles.chatThreadList}>
             {availableThreads.map((thread) => {
@@ -7250,18 +7776,18 @@ function ChatScreen({
           {shouldShowNotificationsPane ? (
             <View style={styles.chatPrivateCard}>
               <View style={styles.cardHeader}>
-                <Text style={styles.summaryLabel}>Notifiche</Text>
+                <Text style={styles.summaryLabel}>{localize('Notifiche', 'Notifications')}</Text>
                 <View style={styles.inlineInputs}>
                   <TouchableOpacity style={styles.linkButton} onPress={() => onToggleNotifications?.()}>
-                    <Text style={styles.link}>Aggiorna</Text>
+                    <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.linkButton} onPress={() => setRightPaneMode('chat')}>
-                    <Text style={styles.link}>Chiudi</Text>
+                    <Text style={styles.link}>{localize('Chiudi', 'Close')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
               {notificationsLoading ? <ActivityIndicator color="#0a8f4b" /> : null}
-              {!regularNotifications.length ? <Text style={styles.subtleText}>Nessuna notifica non letta.</Text> : null}
+              {!regularNotifications.length ? <Text style={styles.subtleText}>{localize('Nessuna notifica non letta.', 'No unread notifications.')}</Text> : null}
               <ScrollView style={{ maxHeight: 520 }}>
                 {regularNotifications.map((item) => (
                   <TouchableOpacity
@@ -7282,20 +7808,20 @@ function ChatScreen({
           ) : shouldShowSpecialRequestsPane ? (
             <View style={styles.chatPrivateCard}>
               <View style={styles.cardHeader}>
-                <Text style={styles.summaryLabel}>Richieste speciali</Text>
+                <Text style={styles.summaryLabel}>{localize('Richieste speciali', 'Special requests')}</Text>
                 <View style={styles.inlineInputs}>
                   <TouchableOpacity style={styles.linkButton} onPress={() => onRefreshSpecialRequests?.()}>
-                    <Text style={styles.link}>Aggiorna</Text>
+                    <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.linkButton} onPress={() => setRightPaneMode('chat')}>
-                    <Text style={styles.link}>Chiudi</Text>
+                    <Text style={styles.link}>{localize('Chiudi', 'Close')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
               {!canManageSpecialRequests ? (
-                <Text style={styles.subtleText}>Solo gli autisti possono gestire le richieste.</Text>
+                <Text style={styles.subtleText}>{localize('Solo gli autisti possono gestire le richieste.', 'Only drivers can manage requests.')}</Text>
               ) : !pendingDriverSpecialRequestsWithFallback.length ? (
-                <Text style={styles.subtleText}>Nessuna richiesta speciale in attesa.</Text>
+                <Text style={styles.subtleText}>{localize('Nessuna richiesta speciale in attesa.', 'No special requests pending.')}</Text>
               ) : (
                 <ScrollView style={{ maxHeight: 560 }}>
                   {pendingDriverSpecialRequestsWithFallback.map((requestItem, index) => {
@@ -7306,25 +7832,30 @@ function ChatScreen({
                       <View key={`chat-special-${bookingId || index}`} style={styles.specialRequestDecisionCard}>
                         <Text style={styles.summaryLabel}>{requestItem.from} → {requestItem.to}</Text>
                         <Text style={styles.subtleText}>
-                          {requestItem.date && requestItem.time ? `${requestItem.date} · ${requestItem.time}` : 'Nuova richiesta speciale'}
+                          {requestItem.date && requestItem.time ? `${requestItem.date} · ${requestItem.time}` : localize('Nuova richiesta speciale', 'New special request')}
                         </Text>
                         {requestItem.passengerId ? (
                           <TouchableOpacity
-                            onPress={() => onOpenPublicProfile?.(requestItem.passengerId, requestItem.passengerName || 'Passeggero')}
+                            onPress={() => onOpenPublicProfile?.(
+                              requestItem.passengerId,
+                              requestItem.passengerName || localize('Passeggero', 'Passenger')
+                            )}
                           >
                             <Text style={styles.profileLinkText}>
-                              Passeggero: {requestItem.passengerName || 'Passeggero'}
+                              {localize('Passeggero', 'Passenger')}: {requestItem.passengerName || localize('Passeggero', 'Passenger')}
                             </Text>
                           </TouchableOpacity>
                         ) : (
-                          <Text style={styles.subtleText}>Passeggero: {requestItem.passengerName || 'Passeggero'}</Text>
+                          <Text style={styles.subtleText}>
+                            {localize('Passeggero', 'Passenger')}: {requestItem.passengerName || localize('Passeggero', 'Passenger')}
+                          </Text>
                         )}
                         <Text style={styles.subtleText}>
-                          Richiesta: {requestItem.specialRequestText || requestItem.specialRequest?.text || 'Non disponibile'}
+                          {localize('Richiesta', 'Request')}: {requestItem.specialRequestText || requestItem.specialRequest?.text || localize('Non disponibile', 'Not available')}
                         </Text>
                         <TextInput
                           style={[styles.inputField, styles.specialRequestCompactInput]}
-                          placeholder="Motivazione (obbligatoria se rifiuti)"
+                          placeholder={localize('Motivazione (obbligatoria se rifiuti)', 'Reason (required if you reject)')}
                           placeholderTextColor="#6b7280"
                           value={reason}
                           onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [reasonKey]: value }))}
@@ -7335,14 +7866,14 @@ function ChatScreen({
                             onPress={() => onDriverSpecialRequestDecision?.({ bookingId, decision: 'accept' })}
                             disabled={actionLoading || !bookingId}
                           >
-                            <Text style={styles.ctaText}>Accetta richiesta</Text>
+                            <Text style={styles.ctaText}>{localize('Accetta richiesta', 'Accept request')}</Text>
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
                             onPress={() => {
                               const normalizedReason = String(reason || '').trim();
                               if (!normalizedReason) {
-                                showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                                showDialog(localize('Motivazione richiesta', 'Reason required'), localize('Inserisci il motivo del rifiuto.', 'Enter the rejection reason.'));
                                 return;
                               }
                               onDriverSpecialRequestDecision?.({
@@ -7353,7 +7884,7 @@ function ChatScreen({
                             }}
                             disabled={actionLoading || !bookingId}
                           >
-                            <Text style={styles.ctaText}>Rifiuta richiesta</Text>
+                            <Text style={styles.ctaText}>{localize('Rifiuta richiesta', 'Reject request')}</Text>
                           </TouchableOpacity>
                         </View>
                       </View>
@@ -7368,14 +7899,14 @@ function ChatScreen({
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>{routeLabel}</Text>
               <TouchableOpacity onPress={() => onOpenPublicProfile?.(activeThread?.driverId || activeBooking?.driverId, driverLabel)}>
-                <Text style={styles.profileLinkText}>Driver: {driverLabel}</Text>
+                <Text style={styles.profileLinkText}>{localize('Autista', 'Driver')}: {driverLabel}</Text>
               </TouchableOpacity>
             </View>
             {bookingStatus ? <Text style={bookingStatus.style}>{bookingStatus.label}</Text> : null}
           </View>
 
           <View style={styles.chatProgressCard}>
-            <Text style={styles.summaryLabel}>Stato corsa</Text>
+            <Text style={styles.summaryLabel}>{localize('Stato corsa', 'Ride status')}</Text>
             <View style={styles.progressRow}>
               {progressSteps.map((step, index) => {
                 const reached = index <= progressStepIndex;
@@ -7410,7 +7941,7 @@ function ChatScreen({
                     onPress={() => onStartRide?.(activeThread?.rideId)}
                     disabled={rideLifecycleLoading === `start-${activeThread?.rideId}`}
                   >
-                    <Text style={styles.ctaText}>Inizia corsa</Text>
+                    <Text style={styles.ctaText}>{localize('Inizia corsa', 'Start ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
                 {activeThreadStatus === 'in_progress' ? (
@@ -7419,7 +7950,7 @@ function ChatScreen({
                     onPress={() => onCompleteRide?.(activeThread?.rideId)}
                     disabled={rideLifecycleLoading === `complete-${activeThread?.rideId}`}
                   >
-                    <Text style={styles.ctaText}>Termina corsa</Text>
+                    <Text style={styles.ctaText}>{localize('Termina corsa', 'End ride')}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -7430,14 +7961,14 @@ function ChatScreen({
 	            <>
 	              <View style={styles.chatAnnouncementCard}>
 	                <View style={styles.cardHeader}>
-	                  <Text style={styles.summaryLabel}>Avvisi corsa</Text>
+                  <Text style={styles.summaryLabel}>{localize('Avvisi corsa', 'Ride notices')}</Text>
 	                  <TouchableOpacity style={styles.linkButton} onPress={onRefreshAnnouncements}>
-	                    <Text style={styles.link}>Aggiorna</Text>
+                    <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
 	                  </TouchableOpacity>
 	                </View>
 	                {announcementsError ? <Text style={styles.errorText}>{announcementsError}</Text> : null}
 	                <ScrollView style={{ maxHeight: 160 }}>
-                  {!announcements?.length ? <Text style={styles.subtleText}>Nessun avviso pubblicato.</Text> : null}
+                  {!announcements?.length ? <Text style={styles.subtleText}>{localize('Nessun avviso pubblicato.', 'No notices posted.')}</Text> : null}
 	                  {announcements?.map((item, index) => (
 	                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
                     {(() => {
@@ -7445,7 +7976,7 @@ function ChatScreen({
                         || resolveEntityId(item?.metadata?.passengerId);
                       const announcementSenderName = sanitizeSenderLabel(item?.sender?.name)
                         || sanitizeSenderLabel(item?.metadata?.passengerName)
-                        || 'Autista';
+                          || localize('Autista', 'Driver');
                       const isPassengerJoinedAnnouncement = String(item?.metadata?.event || '').toLowerCase() === 'passenger_joined';
 
                       return (
@@ -7483,7 +8014,7 @@ function ChatScreen({
               <View style={styles.messageInputRow}>
                 <TextInput
                   style={[styles.inputField, styles.messageInput]}
-                  placeholder="Scrivi un avviso per tutti i passeggeri..."
+                  placeholder={localize('Scrivi un avviso per tutti i passeggeri...', 'Write a notice for all passengers...')}
                   placeholderTextColor="#6b7280"
                   value={announcementInput}
                   onChangeText={onChangeAnnouncementInput}
@@ -7493,7 +8024,7 @@ function ChatScreen({
                   onPress={onSendAnnouncement}
                   disabled={!announcementInput.trim() || actionLoading}
                 >
-                  <Text style={styles.ctaText}>Invia</Text>
+                  <Text style={styles.ctaText}>{localize('Invia', 'Send')}</Text>
                 </TouchableOpacity>
               </View>
             ) : null}
@@ -7506,7 +8037,7 @@ function ChatScreen({
                     onPress={() => setShowPrivateChat(true)}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={styles.ctaText}>Scrivi a un passeggero</Text>
+                      <Text style={styles.ctaText}>{localize('Scrivi a un passeggero', 'Message a passenger')}</Text>
                       {unreadPrivateCount > 0 ? <View style={[styles.unreadDotLarge, { marginLeft: 8 }]} /> : null}
                     </View>
                   </TouchableOpacity>
@@ -7516,7 +8047,7 @@ function ChatScreen({
                     onPress={() => setShowPrivateChat(true)}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={styles.ctaText}>Scrivi al conducente</Text>
+                      <Text style={styles.ctaText}>{localize('Scrivi al conducente', 'Message the driver')}</Text>
                       {Number(unreadByBookingId[String(activeBookingId)] || 0) > 0 ? <View style={[styles.unreadDotLarge, { marginLeft: 8 }]} /> : null}
                     </View>
                   </TouchableOpacity>
@@ -7532,20 +8063,20 @@ function ChatScreen({
                     style={styles.chatBackButton}
                     onPress={() => setShowPrivateChat(false)}
                   >
-                    <Text style={styles.link}>← Avvisi</Text>
+                    <Text style={styles.link}>{localize('← Avvisi', '← Notices')}</Text>
                   </TouchableOpacity>
-                  <Text style={styles.summaryLabel}>Chat privata</Text>
+                  <Text style={styles.summaryLabel}>{localize('Chat privata', 'Private chat')}</Text>
                 </View>
                 <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
-                  <Text style={styles.link}>Aggiorna</Text>
+                  <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
                 </TouchableOpacity>
               </View>
 
               {isCurrentUserDriverForThread ? (
                 <View style={styles.driverSelectorWrap}>
-                  <Text style={styles.subtleText}>Seleziona il passeggero con cui chattare:</Text>
+                  <Text style={styles.subtleText}>{localize('Seleziona il passeggero con cui chattare:', 'Select the passenger to chat with:')}</Text>
                   {!privateChatBookingOptions.length ? (
-                    <Text style={styles.subtleText}>Nessun passeggero disponibile.</Text>
+                    <Text style={styles.subtleText}>{localize('Nessun passeggero disponibile.', 'No passenger available.')}</Text>
                   ) : (
                     <>
                       <TouchableOpacity
@@ -7557,7 +8088,7 @@ function ChatScreen({
                       >
                         <View style={styles.privateChatDropdownTriggerContent}>
                           <Text style={styles.privateChatDropdownTriggerText}>
-                            {selectedPrivateChatBooking?.label || 'Seleziona passeggero'}
+                            {selectedPrivateChatBooking?.label || localize('Seleziona passeggero', 'Select passenger')}
                           </Text>
                           {selectedPrivateChatBooking?.unreadBooking > 0 ? <View style={styles.unreadDot} /> : null}
                         </View>
@@ -7599,13 +8130,13 @@ function ChatScreen({
 
               {canDriverDecideSpecialRequest ? (
                 <View style={styles.specialRequestDecisionCard}>
-                  <Text style={styles.summaryLabel}>Richiesta speciale in attesa</Text>
+                  <Text style={styles.summaryLabel}>{localize('Richiesta speciale in attesa', 'Pending special request')}</Text>
                   <Text style={styles.subtleText}>
-                    {activeBooking?.specialRequestText || activeBooking?.specialRequest?.text || 'Il passeggero ha inviato una richiesta speciale.'}
+                    {activeBooking?.specialRequestText || activeBooking?.specialRequest?.text || localize('Il passeggero ha inviato una richiesta speciale.', 'The passenger sent a special request.')}
                   </Text>
                   <TextInput
                     style={[styles.inputField, styles.specialRequestCompactInput]}
-                    placeholder="Motivazione (obbligatoria se rifiuti)"
+                    placeholder={localize('Motivazione (obbligatoria se rifiuti)', 'Reason (required if you reject)')}
                     placeholderTextColor="#6b7280"
                     value={driverReasons[pendingSpecialReasonKey] || ''}
                     onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [pendingSpecialReasonKey]: value }))}
@@ -7616,14 +8147,14 @@ function ChatScreen({
                       onPress={() => onDriverSpecialRequestDecision({ bookingId: resolvedActiveBookingId, decision: 'accept' })}
                       disabled={actionLoading}
                     >
-                      <Text style={styles.ctaText}>Accetta richiesta</Text>
+                      <Text style={styles.ctaText}>{localize('Accetta richiesta', 'Accept request')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
                       onPress={() => {
                         const reason = (driverReasons[pendingSpecialReasonKey] || '').trim();
                         if (!reason) {
-                          showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                          showDialog(localize('Motivazione richiesta', 'Reason required'), localize('Inserisci il motivo del rifiuto.', 'Enter the rejection reason.'));
                           return;
                         }
                         onDriverSpecialRequestDecision({
@@ -7634,7 +8165,7 @@ function ChatScreen({
                       }}
                       disabled={actionLoading}
                     >
-                      <Text style={styles.ctaText}>Rifiuta richiesta</Text>
+                      <Text style={styles.ctaText}>{localize('Rifiuta richiesta', 'Reject request')}</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -7642,28 +8173,31 @@ function ChatScreen({
 
               {canPassengerPayAcceptedSpecialRequest ? (
                 <View style={styles.specialRequestDecisionCard}>
-                  <Text style={styles.summaryLabel}>Pagamento richiesto</Text>
+                  <Text style={styles.summaryLabel}>{localize('Pagamento richiesto', 'Payment required')}</Text>
                   <Text style={styles.subtleText}>
-                    Il driver ha accettato la tua richiesta speciale. Completa il pagamento per diventare passeggero confermato.
+                    {localize(
+                      "L'autista ha accettato la tua richiesta speciale. Completa il pagamento per diventare passeggero confermato.",
+                      'The driver accepted your special request. Complete payment to become a confirmed passenger.'
+                    )}
                   </Text>
                   <TouchableOpacity
                     style={[styles.ctaButton, styles.smallButton, actionLoading && styles.disabledButton]}
                     onPress={() => onPassengerSpecialRequestPayment?.({ bookingId: resolvedActiveBookingId, paymentMethod: 'card' })}
                     disabled={actionLoading}
                   >
-                    <Text style={styles.ctaText}>Paga e conferma</Text>
+                    <Text style={styles.ctaText}>{localize('Paga e conferma', 'Pay and confirm')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : null}
 
               {!resolvedActiveBookingId ? (
                 <Text style={styles.subtleText}>
-                  Seleziona un passeggero per aprire la chat privata.
+                  {localize('Seleziona un passeggero per aprire la chat privata.', 'Select a passenger to open private chat.')}
                 </Text>
               ) : (
 	                <>
 	                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
-	                  {messages.length === 0 && !loading ? <Text style={styles.subtleText}>Nessun messaggio. Invia il primo!</Text> : null}
+                  {messages.length === 0 && !loading ? <Text style={styles.subtleText}>{localize('Nessun messaggio. Invia il primo!', 'No messages yet. Send the first one!')}</Text> : null}
 	
 	                  <ScrollView style={{ maxHeight: 260 }}>
 	                    {messages.map((msg, index) => {
@@ -7686,8 +8220,8 @@ function ChatScreen({
                         && (!currentUserId || String(senderId) !== String(currentUserId))
                         && author
                         && author !== 'bot'
-                        && author !== 'Io'
-                        && author !== 'Nome non disponibile'
+                        && author !== localize('Io', 'Me')
+                        && author !== localize('Nome non disponibile', 'Name not available')
                       );
                       const bookingDriverId = resolveEntityId(linkedBooking?.driverId);
                       const isCurrentUserDriverForBooking = Boolean(
@@ -7750,7 +8284,7 @@ function ChatScreen({
                             <View style={styles.specialRequestActions}>
                               <TextInput
                                 style={[styles.inputField, styles.specialRequestCompactInput]}
-                                placeholder="Motivazione (obbligatoria se rifiuti)"
+                                placeholder={localize('Motivazione (obbligatoria se rifiuti)', 'Reason (required if you reject)')}
                                 placeholderTextColor="#6b7280"
                                 value={driverReasons[messageId] || ''}
                                 onChangeText={(value) => setDriverReasons(prev => ({ ...prev, [messageId]: value }))}
@@ -7761,21 +8295,21 @@ function ChatScreen({
                                   onPress={() => onDriverSpecialRequestDecision({ bookingId, decision: 'accept' })}
                                   disabled={actionLoading}
                                 >
-                                  <Text style={styles.ctaText}>Accetta</Text>
+                                  <Text style={styles.ctaText}>{localize('Accetta', 'Accept')}</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                   style={[styles.ctaButton, styles.smallButton, styles.ctaDanger, actionLoading && styles.disabledButton]}
                                   onPress={() => {
                                     const reason = (driverReasons[messageId] || '').trim();
                                     if (!reason) {
-                                      showDialog('Motivazione richiesta', 'Inserisci il motivo del rifiuto.');
+                                      showDialog(localize('Motivazione richiesta', 'Reason required'), localize('Inserisci il motivo del rifiuto.', 'Enter the rejection reason.'));
                                       return;
                                     }
                                     onDriverSpecialRequestDecision({ bookingId, decision: 'reject', reason });
                                   }}
                                   disabled={actionLoading}
                                 >
-                                  <Text style={styles.ctaText}>Rifiuta</Text>
+                                  <Text style={styles.ctaText}>{localize('Rifiuta', 'Reject')}</Text>
                                 </TouchableOpacity>
                               </View>
                             </View>
@@ -7790,7 +8324,7 @@ function ChatScreen({
                   <View style={styles.messageInputRow}>
                     <TextInput
                       style={[styles.inputField, styles.messageInput]}
-                      placeholder="Scrivi un messaggio..."
+                      placeholder={localize('Scrivi un messaggio...', 'Write a message...')}
                       placeholderTextColor="#6b7280"
                       value={inputValue}
                       onChangeText={onChangeInput}
@@ -7800,7 +8334,7 @@ function ChatScreen({
                       onPress={onSend}
                       disabled={!inputValue.trim()}
                     >
-                      <Text style={styles.ctaText}>Invia</Text>
+                      <Text style={styles.ctaText}>{localize('Invia', 'Send')}</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -7822,21 +8356,33 @@ function ReportScreen({
   reportFormStatus,
   reports,
   reportNotifications,
+  onPickAttachments,
+  onRemoveAttachment,
 }) {
+  const [reportTermsModalVisible, setReportTermsModalVisible] = useState(false);
+  const attachments = Array.isArray(reportForm.attachments) ? reportForm.attachments : [];
+  const hasReachedReportAttachmentLimit = attachments.length >= REPORT_MAX_ATTACHMENTS;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.cardPrimary}>
-        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>Invia una segnalazione</Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>{localize('Invia una segnalazione', 'Send a report')}</Text>
         <Text style={styles.subtleLight}>
-          Segnala comportamenti scorretti, problemi tecnici o incongruenze di viaggio.
+          {localize(
+            'Segnala comportamenti scorretti, problemi tecnici o incongruenze di viaggio.',
+            'Report inappropriate behavior, technical issues, or trip inconsistencies.'
+          )}
         </Text>
 
         <Text style={styles.reportSystemDateText}>
-          Data acquisita automaticamente dal sistema al momento dell’invio.
+          {localize(
+            "Data acquisita automaticamente dal sistema al momento dell'invio.",
+            'Date is automatically captured by the system on submission.'
+          )}
         </Text>
 
         <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Tipo report</Text>
+          <Text style={styles.formLabel}>{localize('Tipo segnalazione', 'Report type')}</Text>
           <View style={styles.reportTypeRow}>
             {REPORT_TYPE_OPTIONS.map(option => {
               const isSelected = reportForm.reportType === option.value;
@@ -7847,7 +8393,7 @@ function ReportScreen({
                   onPress={() => onChangeField('reportType', option.value)}
                 >
                   <Text style={[styles.reportTypeChipText, isSelected && styles.reportTypeChipTextSelected]}>
-                    {option.label}
+                    {isEnglishLanguage() ? option.labelEn : option.labelIt}
                   </Text>
                 </TouchableOpacity>
               );
@@ -7856,22 +8402,22 @@ function ReportScreen({
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Oggetto</Text>
+          <Text style={styles.formLabel}>{localize('Oggetto', 'Subject')}</Text>
           <TextInput
             value={reportForm.subject}
             onChangeText={text => onChangeField('subject', text)}
-            placeholder="Oggetto della segnalazione"
+            placeholder={localize('Oggetto della segnalazione', 'Report subject')}
             placeholderTextColor="#0f172a"
             style={styles.inputField}
           />
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Descrizione</Text>
+          <Text style={styles.formLabel}>{localize('Descrizione', 'Description')}</Text>
           <TextInput
             value={reportForm.description}
             onChangeText={text => onChangeField('description', text)}
-            placeholder="Descrivi il problema riscontrato"
+            placeholder={localize('Descrivi il problema riscontrato', 'Describe the issue encountered')}
             placeholderTextColor="#0f172a"
             multiline
             numberOfLines={4}
@@ -7879,12 +8425,68 @@ function ReportScreen({
           />
         </View>
 
+        <View style={styles.formGroup}>
+          <View style={styles.reportAttachmentHeader}>
+            <Text style={styles.formLabel}>{localize('Allegati immagini (PNG/JPEG)', 'Image attachments (PNG/JPEG)')}</Text>
+            <Text style={styles.reportAttachmentCounter}>
+              {attachments.length}/{REPORT_MAX_ATTACHMENTS}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[
+              styles.ctaButton,
+              styles.reportAttachmentPickButton,
+              hasReachedReportAttachmentLimit && styles.disabledButton,
+            ]}
+            onPress={onPickAttachments}
+            disabled={hasReachedReportAttachmentLimit || reportFormStatus.loading}
+          >
+            <Text style={styles.ctaText}>{localize('Aggiungi immagini', 'Add images')}</Text>
+          </TouchableOpacity>
+          {attachments.length > 0 ? (
+            <View style={styles.reportAttachmentList}>
+              {attachments.map((attachment) => (
+                <View key={attachment.id} style={styles.reportAttachmentRow}>
+                  <Text style={styles.reportAttachmentText}>
+                    {attachment.originalFileName} ({formatDocumentSize(attachment.sizeBytes)})
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => onRemoveAttachment(attachment.id)}
+                    disabled={reportFormStatus.loading}
+                  >
+                    <Text style={styles.reportAttachmentRemoveText}>{localize('Rimuovi', 'Remove')}</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.formGroup}>
+          <View style={styles.reportTermsRow}>
+            <TouchableOpacity
+              style={[styles.checkbox, reportForm.termsAccepted && styles.checkboxChecked]}
+              onPress={() => onChangeField('termsAccepted', !reportForm.termsAccepted)}
+              disabled={reportFormStatus.loading}
+            />
+            <Text style={styles.reportTermsText}>{localize('Accetto i', 'I accept')}</Text>
+            <TouchableOpacity
+              onPress={() => setReportTermsModalVisible(true)}
+              disabled={reportFormStatus.loading}
+            >
+              <Text style={styles.reportTermsLink}>
+                {localize('termini e condizioni delle segnalazioni', 'report terms and conditions')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
         <TouchableOpacity
           style={[styles.ctaButton, styles.fullWidthButton]}
           onPress={onSubmitReport}
           disabled={reportFormStatus.loading}
         >
-          {reportFormStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>Invia report</Text>}
+          {reportFormStatus.loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaText}>{localize('Invia segnalazione', 'Send report')}</Text>}
         </TouchableOpacity>
 
         {reportFormStatus.error ? <Text style={styles.reportFeedbackError}>{reportFormStatus.error}</Text> : null}
@@ -7892,9 +8494,9 @@ function ReportScreen({
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Notifiche ticket</Text>
+        <Text style={styles.sectionTitle}>{localize('Notifiche ticket', 'Ticket notifications')}</Text>
         {reportNotifications.length === 0 ? (
-          <Text style={styles.subtleText}>Nessun aggiornamento disponibile.</Text>
+          <Text style={styles.subtleText}>{localize('Nessun aggiornamento disponibile.', 'No updates available.')}</Text>
         ) : null}
         {reportNotifications.map(item => (
           <View key={item.id} style={styles.historyItem}>
@@ -7906,9 +8508,9 @@ function ReportScreen({
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Storico segnalazioni</Text>
+        <Text style={styles.sectionTitle}>{localize('Storico segnalazioni', 'Report history')}</Text>
         {reports.length === 0 ? (
-          <Text style={styles.subtleText}>Non hai ancora inviato segnalazioni.</Text>
+          <Text style={styles.subtleText}>{localize('Non hai ancora inviato segnalazioni.', "You haven't sent any reports yet.")}</Text>
         ) : null}
 
         {reports.map(ticket => {
@@ -7920,15 +8522,27 @@ function ReportScreen({
                 <Text style={statusProps.style}>{statusProps.label}</Text>
               </View>
 
-              <Text style={styles.subtleText}>Data segnalazione: {formatReportDate(ticket.date)}</Text>
-              <Text style={styles.subtleText}>Tipo: {getReportTypeLabel(ticket.reportType)}</Text>
-              <Text style={styles.reportSubjectText}>Oggetto: {ticket.subject || '—'}</Text>
+              <Text style={styles.subtleText}>{localize('Data segnalazione', 'Report date')}: {formatReportDate(ticket.date)}</Text>
+              <Text style={styles.subtleText}>{localize('Tipo', 'Type')}: {getReportTypeLabel(ticket.reportType)}</Text>
+              <Text style={styles.reportSubjectText}>{localize('Oggetto', 'Subject')}: {ticket.subject || '—'}</Text>
               <Text style={styles.reportDescriptionText}>{ticket.description}</Text>
-              <Text style={styles.subtleText}>Ultimo aggiornamento: {formatDateTime(ticket.updatedAt || ticket.createdAt)}</Text>
+              {Array.isArray(ticket.attachments) && ticket.attachments.length > 0 ? (
+                <Text style={styles.subtleText}>{localize('Allegati', 'Attachments')}: {ticket.attachments.length}</Text>
+              ) : null}
+              <Text style={styles.subtleText}>
+                {localize('Ultimo aggiornamento', 'Last update')}: {formatDateTime(ticket.updatedAt || ticket.createdAt)}
+              </Text>
             </View>
           );
         })}
       </View>
+
+      <LegalTextModal
+        visible={reportTermsModalVisible}
+        title={localize('Termini e condizioni segnalazioni', 'Report terms and conditions')}
+        content={REPORT_TERMS_TEXT}
+        onClose={() => setReportTermsModalVisible(false)}
+      />
     </ScrollView>
   );
 }
@@ -7974,7 +8588,7 @@ function ProfileScreen({
     await onSaveProfileSettings(draft);
     setIsEditing(false);
     setActiveDropdown('');
-    setEditSuccess('Profilo aggiornato con successo.');
+    setEditSuccess(localize('Profilo aggiornato con successo.', 'Profile updated successfully.'));
   };
 
   const openEditor = () => {
@@ -7992,12 +8606,18 @@ function ProfileScreen({
 
   // Stile condizionale per il badge
   const isDriver = user.role === 'driver';
-  const roleLabel = isDriver ? 'Driver' : 'Passeggero';
+  const roleLabel = isDriver ? localize('Autista', 'Driver') : localize('Passeggero', 'Passenger');
   const identityStatus = user?.verification?.identityStatus || user?.identityStatus || 'unverified';
   const isVerifiedDriver = isDriver && identityStatus === 'verified';
   const hasDeniedDriverVerification = DRIVER_VERIFICATION_DENIED_STATUSES.has(
     driverVerification?.status
   );
+  const driverRatingCount = Number(user?.driverRatingCount || 0);
+  const driverRatingAvg = user?.driverRatingAvg;
+  const ratingValue =
+    driverRatingCount > 0 && driverRatingAvg !== null && driverRatingAvg !== undefined && Number.isFinite(Number(driverRatingAvg))
+      ? Number(driverRatingAvg).toFixed(1)
+      : '-';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -8022,33 +8642,36 @@ function ProfileScreen({
         </Text>
 
         <View style={styles.profileStats}>
-          <Stat label="Viaggi" value={user.stats?.trips || 0} />
-          <Stat label="Rating" value={user.stats?.rating || '-'} />
-          <Stat label="Livello" value={user.stats?.level || 'Bronze'} />
+          <Stat label={localize('Viaggi', 'Trips')} value={user.stats?.trips || 0} />
+          <Stat label="Rating" value={ratingValue} />
+          <Stat label={localize('Livello', 'Level')} value={user.stats?.level || 'Bronze'} />
         </View>
         {hasDeniedDriverVerification ? (
           <Text style={styles.driverVerificationDeniedText}>
-            i documenti da te inviati non sono validi o non sufficienti, riprova di nuovo o contatta l'assistenza
+            {localize(
+              "I documenti inviati non sono validi o sufficienti. Riprova oppure contatta l'assistenza.",
+              'The uploaded documents are invalid or incomplete. Please try again or contact support.'
+            )}
           </Text>
         ) : null}
       </View>
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.sectionTitle}>Bio profilo</Text>
+          <Text style={styles.sectionTitle}>{localize('Bio profilo', 'Profile bio')}</Text>
           <TouchableOpacity
             style={[styles.ctaButton, styles.smallButton]}
             onPress={openEditor}
           >
-            <Text style={styles.ctaText}>Modifica profilo</Text>
+            <Text style={styles.ctaText}>{localize('Modifica profilo', 'Edit profile')}</Text>
           </TouchableOpacity>
         </View>
         <Text style={styles.subtleText}>
-          {profileSettings.bio?.trim() || 'Nessuna biografia inserita.'}
+          {profileSettings.bio?.trim() || localize('Nessuna biografia inserita.', 'No bio provided.')}
         </Text>
         {editSuccess ? <Text style={styles.successText}>{editSuccess}</Text> : null}
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Preferenze di viaggio</Text>
+        <Text style={styles.sectionTitle}>{localize('Preferenze di viaggio', 'Travel preferences')}</Text>
         <View style={styles.filterRow}>
           {user.preferences.map(pref => (
             <View key={pref} style={styles.chip}>
@@ -8058,11 +8681,10 @@ function ProfileScreen({
         </View>
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Percorso di studi</Text>
-        <Text style={styles.subtleText}>{selectedProfileStudyLabel || 'Non impostato'}</Text>
+        <Text style={styles.sectionTitle}>{localize('Percorso di studi', 'Study path')}</Text>
+        <Text style={styles.subtleText}>{selectedProfileStudyLabel || localize('Non impostato', 'Not set')}</Text>
       </View>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Impostazioni account</Text>
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -8072,9 +8694,9 @@ function ProfileScreen({
         <View style={styles.profileModalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.sectionTitle}>Modifica profilo</Text>
+              <Text style={styles.sectionTitle}>{localize('Modifica profilo', 'Edit profile')}</Text>
               <TouchableOpacity style={styles.modalCloseButton} onPress={closeEditor}>
-                <Text style={styles.modalCloseText}>Chiudi</Text>
+                <Text style={styles.modalCloseText}>{localize('Chiudi', 'Close')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -8084,7 +8706,7 @@ function ProfileScreen({
                 <TextInput
                   value={draft.bio}
                   onChangeText={text => setDraft(prev => ({ ...prev, bio: text }))}
-                  placeholder="Scrivi qualcosa su di te..."
+                  placeholder={localize('Scrivi qualcosa su di te...', 'Write something about yourself...')}
                   placeholderTextColor="#6b7280"
                   multiline
                   numberOfLines={4}
@@ -8133,13 +8755,17 @@ function ProfileScreen({
                     style={[styles.choiceButton, draft.petsAllowed && styles.choiceButtonActive]}
                     onPress={() => setDraft(prev => ({ ...prev, petsAllowed: true }))}
                   >
-                    <Text style={[styles.choiceButtonText, draft.petsAllowed && styles.choiceButtonTextActive]}>Ammessi</Text>
+                    <Text style={[styles.choiceButtonText, draft.petsAllowed && styles.choiceButtonTextActive]}>
+                      {localize('Ammessi', 'Allowed')}
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.choiceButton, !draft.petsAllowed && styles.choiceButtonActive]}
                     onPress={() => setDraft(prev => ({ ...prev, petsAllowed: false }))}
                   >
-                    <Text style={[styles.choiceButtonText, !draft.petsAllowed && styles.choiceButtonTextActive]}>Non ammessi</Text>
+                    <Text style={[styles.choiceButtonText, !draft.petsAllowed && styles.choiceButtonTextActive]}>
+                      {localize('Non ammessi', 'Not allowed')}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -8252,10 +8878,10 @@ function ProfileScreen({
                 style={[styles.ctaButton, styles.ctaSecondary]}
                 onPress={() => setDraft(profileSettings)}
               >
-                <Text style={[styles.ctaText, styles.ctaTextDark]}>Ripristina</Text>
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Ripristina', 'Reset')}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.ctaButton} onPress={handleSave}>
-                <Text style={styles.ctaText}>Salva modifiche</Text>
+                <Text style={styles.ctaText}>{localize('Salva modifiche', 'Save changes')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -8279,8 +8905,13 @@ function AuthScreen({ onOAuthLogin, onDemoLogin, loading, error }) {
     <SafeAreaView style={[styles.safe, styles.centered]}>
       <StatusBar style="dark" />
       <View style={styles.loginCard}>
-        <Text style={styles.loginTitle}>Login/Registrazione</Text>
-        <Text style={styles.loginSubtitle}>Accesso e registrazione disponibili solo con provider OAuth.</Text>
+        <Text style={styles.loginTitle}>{localize('Login/Registrazione', 'Login/Sign up')}</Text>
+        <Text style={styles.loginSubtitle}>
+          {localize(
+            'Accesso e registrazione disponibili solo con provider OAuth.',
+            'Sign in and sign up are available only through OAuth providers.'
+          )}
+        </Text>
         <View style={styles.socialRow}>
           <TouchableOpacity
             style={[styles.socialButton, styles.googleButton]}
@@ -8305,9 +8936,14 @@ function AuthScreen({ onOAuthLogin, onDemoLogin, loading, error }) {
           disabled={loading}
         >
           <Text style={styles.socialIcon}>🧪</Text>
-          <Text style={styles.socialText}>Prova app in demo</Text>
+          <Text style={styles.socialText}>{localize('Prova app in demo', 'Try demo app')}</Text>
         </TouchableOpacity>
-        <Text style={styles.helperText}>Verrai reindirizzato al provider scelto per completare l'accesso.</Text>
+        <Text style={styles.helperText}>
+          {localize(
+            "Verrai reindirizzato al provider scelto per completare l'accesso.",
+            'You will be redirected to your chosen provider to complete sign in.'
+          )}
+        </Text>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
       </View>
     </SafeAreaView>
@@ -8332,11 +8968,11 @@ function TermsAndConditionsScreen({ onAccept, submitting, content }) {
       <StatusBar style="dark" />
       <View style={styles.termsLayout}>
         <View style={styles.termsCard}>
-          <Text style={styles.termsTitle}>Termini e Condizioni d’Uso</Text>
+          <Text style={styles.termsTitle}>{localize("Termini e condizioni d'uso", 'Terms and Conditions')}</Text>
           <Text style={styles.termsHint}>
             {hasReachedBottom
-              ? 'Hai raggiunto la fine del documento. Ora puoi accettare.'
-              : 'Scorri tutto il testo fino in fondo per poter accettare le condizioni.'}
+              ? localize('Hai raggiunto la fine del documento. Ora puoi accettare.', 'You reached the end. You can now accept.')
+              : localize('Scorri tutto il testo fino in fondo per poter accettare le condizioni.', 'Scroll to the end to accept the terms.')}
           </Text>
           <ScrollView
             style={styles.termsScroll}
@@ -8355,7 +8991,7 @@ function TermsAndConditionsScreen({ onAccept, submitting, content }) {
             {submitting ? (
               <ActivityIndicator size="small" color="#ffffff" />
             ) : (
-              <Text style={styles.ctaText}>Accetta e continua</Text>
+              <Text style={styles.ctaText}>{localize('Accetta e continua', 'Accept and continue')}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -8364,17 +9000,211 @@ function TermsAndConditionsScreen({ onAccept, submitting, content }) {
   );
 }
 
+function LegalTextModal({ visible, title, content, onClose }) {
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <View style={styles.profileModalOverlay}>
+        <View style={styles.modalCard}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.sectionTitle}>{title}</Text>
+            <TouchableOpacity style={styles.modalCloseButton} onPress={onClose}>
+              <Text style={styles.modalCloseText}>{localize('Chiudi', 'Close')}</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+            <Text style={styles.legalModalBody}>{content}</Text>
+          </ScrollView>
+          <View style={styles.modalFooter}>
+            <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onClose}>
+              <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Chiudi', 'Close')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function RestrictedScreen({ onGoProfile }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Accesso limitato</Text>
+        <Text style={styles.sectionTitle}>{localize('Accesso limitato', 'Limited access')}</Text>
         <Text style={styles.subtleText}>
-          Completa la verifica del profilo per continuare a utilizzare tutte le funzionalità.
+          {localize(
+            'Completa la verifica del profilo per continuare a utilizzare tutte le funzionalità.',
+            'Complete profile verification to unlock all features.'
+          )}
         </Text>
         <TouchableOpacity style={[styles.ctaButton, styles.fullWidthButton]} onPress={onGoProfile}>
-          <Text style={styles.ctaText}>Vai al profilo</Text>
+          <Text style={styles.ctaText}>{localize('Vai al profilo', 'Go to profile')}</Text>
         </TouchableOpacity>
+      </View>
+    </ScrollView>
+  );
+}
+
+function FaqScreen({ onGoSearch, onGoChat, onOpenDriverVerification }) {
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('FAQ · Guida rapida', 'FAQ · Quick guide')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Qui trovi le risposte essenziali per usare TrentinGO nella versione web.',
+            'Here are the essential answers to use TrentinGO on the web app.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize("Cos'è TrentinGO", 'What is TrentinGO')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'TrentinGO è una piattaforma di car pooling pensata per condividere viaggi in auto, ridurre traffico ed emissioni di CO₂ e migliorare la mobilità sul territorio di Trento. Nella fase iniziale si concentra sui tragitti degli studenti universitari.',
+            'TrentinGO is a car-pooling platform designed to share car rides, reduce traffic and CO₂ emissions, and improve mobility in the Trento area. In this initial phase, it mainly focuses on university student routes.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Cosa puoi fare', 'What you can do')}</Text>
+        <Text style={styles.subtleText}>
+          {localize('• Cercare viaggi per tratta, data e orario.', '• Search rides by route, date, and time.')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '• Prenotare un passaggio scegliendo posti, bagagli e (se serve) una richiesta speciale.',
+            '• Book a ride by selecting seats, luggage, and optional special requests.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '• Chattare con l’autista o i passeggeri legati a una prenotazione.',
+            '• Chat with driver or passengers linked to a booking.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize('• Guadagnare punti e riscattare premi (livelli Bronze/Silver/Gold).', '• Earn points and redeem rewards (Bronze/Silver/Gold tiers).')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '• Lasciare recensioni post-viaggio e inviare report/assistenza dal menu rapido.',
+            '• Leave post-trip reviews and send reports/support from the quick menu.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Come funzionano i rewards e il riscatto premi', 'How rewards and redemption work')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'I punti si accumulano in base ai chilometri condivisi: guadagni 250 punti ogni 100 km, fino a un massimo di 500 punti per un singolo viaggio.',
+            'Points are earned based on shared kilometers: you gain 250 points every 100 km, up to 500 points per single trip.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Nella sezione "Premi" puoi vedere punti e livello (Bronze/Silver/Gold), sfogliare il catalogo e riscattare i premi disponibili: al riscatto i punti vengono scalati dal tuo saldo.',
+            'In the "Rewards" section you can view points and tier (Bronze/Silver/Gold), browse the catalog, and redeem available rewards: points are deducted from your balance when redeemed.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Come funziona la prenotazione viaggi', 'How trip booking works')}</Text>
+        <Text style={styles.subtleText}>
+          {localize('1) Vai su "Cerca" e inserisci partenza/destinazione (e, se necessario, data/orario).', '1) Go to "Search" and enter departure/destination (and date/time if needed).')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize('2) Apri un viaggio per vedere dettagli (autista, prezzo, durata, recensioni).', '2) Open a ride to view details (driver, price, duration, reviews).')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize('3) Tocca "Prenota passaggio" e scegli posti e numero di valigie.', '3) Tap "Book ride" and choose seats and luggage count.')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '4) Se inserisci una richiesta speciale, la prenotazione può risultare "Da confermare" finché l’autista non decide.',
+            '4) If you add a special request, booking may stay "Pending" until the driver decides.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>{localize('5) Dopo la prenotazione si attiva la chat collegata a quel viaggio.', '5) After booking, chat is activated for that trip.')}</Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onGoSearch}>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Apri "Cerca"', 'Open "Search"')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Pagamenti e richieste speciali', 'Payments and special requests')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Il flusso previsto blocca l’importo al momento della prenotazione e lo rilascia all’autista a viaggio completato (in caso di annullamento o reclamo l’importo può restare sospeso). In questa build il checkout è gestito tramite pagamento mock (simulato).',
+            'The intended flow authorizes payment at booking time and releases it to the driver after trip completion (in case of cancellation or claim, the amount may remain on hold). In this build, checkout uses a mock (simulated) payment.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            "Le richieste speciali (es. fermate particolari, animali, esigenze specifiche) devono essere specificate in fase di prenotazione: l'autista può accettare o rifiutare e può essere richiesto un supplemento.",
+            'Special requests (e.g. specific stops, pets, specific needs) must be entered during booking: the driver can accept or reject them, and a surcharge may apply.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Nota bagagli: ogni passeggero può portare uno zaino; per un bagaglio è previsto un supplemento di 1,5€ al momento della prenotazione che sarà versato al conducente.',
+            'Luggage note: each passenger can bring one backpack; one extra luggage item adds a 1.5€ surcharge at booking, paid to the driver.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Come funziona la chat', 'How chat works')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'La chat è privata (e crittografata!) e collegata a una prenotazione: si attiva dopo la prenotazione e serve per coordinare punto di incontro, ritardi e richieste.',
+            'Chat is private (and encrypted) and tied to a booking: it activates after booking and helps coordinate meeting point, delays, and requests.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Le conversazioni sono accessibili dalla tab "Chat" e includono anche aggiornamenti di stato del viaggio.',
+            'Conversations are available in the "Chat" tab and include trip status updates.'
+          )}
+        </Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onGoChat}>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Apri "Chat"', 'Open "Chat"')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Come diventare un autista', 'How to become a driver')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            'Apri "Diventa autista" dal profilo o dal menu rapido e carica i documenti richiesti (patente e copertura RC auto). Sono accettati PDF/PNG/JPEG (max 5 MB).',
+            'Open "Become a driver" from profile or quick menu and upload required documents (driving license and vehicle liability insurance). Accepted formats: PDF/PNG/JPEG (max 5 MB).'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            "La richiesta viene verificata manualmente: se approvata, il tuo profilo viene abilitato come Autista e potrai pubblicare e gestire tratte, posti e prenotazioni.",
+            'Requests are reviewed manually: if approved, your profile is enabled as Driver and you can publish/manage routes, seats, and bookings.'
+          )}
+        </Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onOpenDriverVerification}>
+            <Text style={[styles.ctaText, styles.ctaTextDark]}>
+              {localize('Apri "Diventa autista"', 'Open "Become a driver"')}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </ScrollView>
   );
@@ -9060,6 +9890,61 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     fontWeight: '700',
   },
+  reportAttachmentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  reportAttachmentCounter: {
+    color: '#d1fae5',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  reportAttachmentPickButton: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
+  },
+  reportAttachmentList: {
+    marginTop: 8,
+    gap: 8,
+  },
+  reportAttachmentRow: {
+    backgroundColor: '#f7f9fb',
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  reportAttachmentText: {
+    color: '#0f172a',
+    fontWeight: '600',
+    flex: 1,
+  },
+  reportAttachmentRemoveText: {
+    color: '#b91c1c',
+    fontWeight: '700',
+  },
+  reportTermsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  reportTermsText: {
+    color: '#e5f5ec',
+    fontWeight: '600',
+  },
+  reportTermsLink: {
+    color: '#bfdbfe',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
   formGroup: { marginTop: 10 },
   formLabel: { color: '#e5f5ec', fontWeight: '700', marginBottom: 4 },
   formLabelDark: { color: '#0f172a', fontWeight: '700', marginBottom: 4 },
@@ -9339,6 +10224,12 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 12,
   },
+  legalModalBody: {
+    color: '#0f172a',
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
   driverVerificationInfoBox: {
     backgroundColor: '#fff7e6',
     borderWidth: 1,
@@ -9388,6 +10279,22 @@ const styles = StyleSheet.create({
   },
   driverVerificationSubmitButton: {
     backgroundColor: '#c88a04',
+  },
+  driverVerificationTermsRow: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  driverVerificationTermsText: {
+    color: '#334155',
+    fontWeight: '600',
+  },
+  driverVerificationTermsLink: {
+    color: '#0a8f4b',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   loginCard: {
     margin: 20,

@@ -116,7 +116,7 @@ export async function sendSpecialRequestRejectedEmail({ booking, ride, passenger
   });
 }
 
-export async function sendReportCreatedEmails({ report }) {
+export async function sendReportCreatedEmails({ report, attachments = [] }) {
   const tasks = [];
   const supportEmail = process.env.SUPPORT_EMAIL || 'trentingo.unitn@gmail.com';
   const reportType = report.reportType || 'altro';
@@ -152,6 +152,7 @@ export async function sendReportCreatedEmails({ report }) {
         subject: supportSubject,
         text: `Ticket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nAutore: ${senderName} <${senderEmail}>\nCreato il: ${createdAt}\n\nDescrizione:\n${description}`,
         html: `<p><strong>Ticket:</strong> ${ticketId}</p><p><strong>Tipo:</strong> ${safeReportTypeHtml}</p><p><strong>Oggetto:</strong> ${safeSubjectHtml}</p><p><strong>Autore:</strong> ${safeSenderNameHtml} &lt;${safeSenderEmailHtml}&gt;</p><p><strong>Creato il:</strong> ${safeCreatedAtHtml}</p><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p>`,
+        attachments,
       })
     );
   }

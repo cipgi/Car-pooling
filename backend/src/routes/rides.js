@@ -17,6 +17,7 @@ import {
 } from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
+import { decryptMessageText } from '../utils/messageCrypto.js';
 
 const router = express.Router();
 
@@ -158,7 +159,9 @@ function buildSenderPayload(sender, type) {
 }
 
 function serializeMessage(message) {
-  const raw = message?.toObject ? message.toObject() : message;
+  const raw = message?.toObject ? message.toObject() : { ...message };
+  raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
+  delete raw.textEncrypted;
   const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
   if (senderPayload) {
     raw.sender = senderPayload;

@@ -12,6 +12,7 @@ import {
   sendBookingStatusUpdatedEmail,
   sendSpecialRequestRejectedEmail,
 } from '../services/notifications.js';
+import { decryptMessageText } from '../utils/messageCrypto.js';
 
 const router = express.Router();
 
@@ -90,7 +91,9 @@ function buildSenderPayload(sender, type) {
 }
 
 function serializeMessage(message) {
-  const raw = message?.toObject ? message.toObject() : message;
+  const raw = message?.toObject ? message.toObject() : { ...message };
+  raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
+  delete raw.textEncrypted;
   const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
   if (senderPayload) {
     raw.sender = senderPayload;
@@ -323,7 +326,7 @@ router.get(
         id: item._id?.toString?.() || item._id,
         messageId: item._id?.toString?.() || item._id,
         type: item.type,
-        text: item.text,
+        text: decryptMessageText(item.textEncrypted, item.text),
         timestamp: item.timestamp || item.createdAt,
         rideId: item.ride?.toString?.() || item.ride,
         bookingId: item.booking?.toString?.() || item.booking || null,

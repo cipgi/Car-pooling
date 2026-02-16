@@ -84,6 +84,11 @@ La documentazione OpenAPI è disponibile all'endpoint `/docs`.
 
 ## Note su cifratura e auditing
 - I campi PII (es. nome, matricola) sono cifrati applicativamente con AES-256-GCM.
+- Il contenuto dei messaggi chat/avvisi è cifrato a riposo con AES-256-GCM (campo `textEncrypted`), con `text` persistito come placeholder.
+- Per cifrare lo storico messaggi già presente, esegui:
+  ```bash
+  npm run migrate:message-encryption --workspace backend
+  ```
 - Per ruotare le chiavi, imposta una nuova `PII_ENCRYPTION_KEY` e sposta la precedente in `PII_ENCRYPTION_PREVIOUS_KEYS`.
 - Per audit e tracciabilità, conserva log sicuri degli eventi di rotazione e verifica che tutte le chiavi storiche rimangano disponibili finché i dati cifrati non vengono ricifrati.
 

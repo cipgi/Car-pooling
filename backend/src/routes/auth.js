@@ -1,7 +1,11 @@
 import crypto from 'crypto';
+import { spawn } from 'child_process';
 import express from 'express';
+import fs from 'fs/promises';
 import Joi from 'joi';
 import jwt from 'jsonwebtoken';
+import os from 'os';
+import path from 'path';
 import {
   OAUTH_GOOGLE_CLIENT_ID,
   OAUTH_GOOGLE_CLIENT_SECRET,
@@ -14,7 +18,13 @@ import {
 import Session from '../models/Session.js';
 import User from '../models/User.js';
 import RewardTransaction from '../models/RewardTransaction.js';
+import Booking from '../models/Booking.js';
 import DriverVerificationRequest from '../models/DriverVerificationRequest.js';
+import Message from '../models/Message.js';
+import Report from '../models/Report.js';
+import RequestedTrip from '../models/RequestedTrip.js';
+import Review from '../models/Review.js';
+import Ride from '../models/Ride.js';
 import { authenticate } from '../middleware/auth.js';
 import {
   createAccessToken,
@@ -25,6 +35,7 @@ import {
 } from '../utils/tokens.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { encryptBinary } from '../utils/crypto.js';
+import { decryptMessageText } from '../utils/messageCrypto.js';
 import {
   sendProfileThanksEmail,
   sendWelcomeEmail,
@@ -92,6 +103,149 @@ function resolveDriverVerificationOperatorEmail() {
     return configuredEmail.trim();
   }
   return 'trentingo.unitn@gmail.com';
+}
+
+function escapeCsvValue(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const text = String(value);
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+function buildCsv(rows, headers) {
+  const headerRow = headers.map(escapeCsvValue).join(',');
+  const bodyRows = rows.map((row) => headers.map((key) => escapeCsvValue(row[key])).join(','));
+  return [headerRow, ...bodyRows].join('\n');
+}
+
+function serializeExportMessage(message) {
+  const raw = message?.toObject ? message.toObject() : { ...message };
+  raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
+  delete raw.textEncrypted;
+  return raw;
+}
+
+function buildAnonymizedIdentity(userId) {
+  const id = userId?.toString?.() || String(userId);
+  return {
+    email: `anon+${id}@deleted.trentingo.local`,
+    name: 'Utente anonimo',
+  };
+}
+
+async function anonymizeUserAccount(user, { reason = 'user_request' } = {}) {
+  const userId = user?._id;
+  if (!userId) {
+    throw new Error('Utente non valido');
+  }
+
+  const now = new Date();
+  const anonymized = buildAnonymizedIdentity(userId);
+  const profileSettings = user.profileSettings?.toObject?.() ?? user.profileSettings ?? {};
+  const gdprAudit = user.gdprAudit?.toObject?.() ?? user.gdprAudit ?? {};
+  const deletion = gdprAudit.deletion || {};
+
+  user.email = anonymized.email;
+  user.name = anonymized.name;
+  user.password = crypto.randomBytes(32).toString('hex');
+  user.providerId = undefined;
+  user.emailVerifiedAt = null;
+  user.identityStatus = 'unverified';
+  user.identityProvider = undefined;
+  user.identityVerifiedAt = null;
+  user.unitnId = null;
+  user.eduPersonPrincipalName = null;
+  user.universityId = null;
+  user.verificationTokenHash = undefined;
+  user.verificationExpiresAt = undefined;
+  user.profileSettings = {
+    ...profileSettings,
+    bio: '',
+    studyPathType: '',
+    studyCourseName: '',
+  };
+  user.gdprAudit = {
+    ...gdprAudit,
+    deletion: {
+      ...deletion,
+      requestedAt: deletion.requestedAt || now,
+      processedAt: now,
+      reason,
+    },
+  };
+
+  await user.save();
+
+  await Promise.all([
+    Session.deleteMany({ user: userId }),
+    RewardTransaction.updateMany(
+      { user: userId },
+      { $set: { userEmail: anonymized.email, userName: anonymized.name } }
+    ),
+    Report.updateMany(
+      { senderId: userId },
+      { $set: { senderName: anonymized.name, senderEmail: anonymized.email } }
+    ),
+    Ride.updateMany({ driverId: userId }, { $set: { driver: anonymized.name } }),
+  ]);
+
+  return anonymized;
+}
+
+function formatIso(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString();
+}
+
+function formatBool(value) {
+  if (value === true) return 'true';
+  if (value === false) return 'false';
+  return '';
+}
+
+function formatArray(value) {
+  if (!Array.isArray(value) || value.length === 0) return '';
+  return value.map((item) => String(item)).join(';');
+}
+
+async function streamZipFromDirectory(res, directoryPath, filename) {
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+  const zipProcess = spawn('zip', ['-q', '-r', '-', '.'], {
+    cwd: directoryPath,
+  });
+
+  let stderr = '';
+  zipProcess.stderr.on('data', (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  zipProcess.on('error', (error) => {
+    if (!res.headersSent) {
+      res.status(500).json({ message: error.message || 'Impossibile creare lo ZIP' });
+      return;
+    }
+    res.end();
+  });
+
+  zipProcess.stdout.pipe(res);
+
+  return new Promise((resolve) => {
+    zipProcess.on('close', (code) => {
+      if (code !== 0) {
+        // At this point headers/body might already be streaming; just terminate.
+        console.warn(`ZIP export failed with code ${code}: ${stderr}`);
+      }
+      resolve();
+    });
+  });
 }
 
 function sanitizeFileName(value) {
@@ -851,6 +1005,449 @@ router.get(
   })
 );
 
+router.get(
+  '/me/export',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const userId = req.user?._id;
+
+    if (!userId) {
+      return res.status(400).json({ message: 'Utente non valido' });
+    }
+
+    const now = new Date();
+    const requestId = crypto.randomBytes(12).toString('hex');
+    const gdprAudit = req.user.gdprAudit?.toObject?.() ?? req.user.gdprAudit ?? {};
+    const dataExport = gdprAudit.dataExport || {};
+
+    req.user.gdprAudit = {
+      ...gdprAudit,
+      dataExport: {
+        ...dataExport,
+        requestedAt: dataExport.requestedAt || now,
+        fulfilledAt: now,
+        requestId,
+      },
+    };
+    await req.user.save();
+
+    const [
+      ridesAsDriver,
+      bookings,
+      requestedTrips,
+      rewardTransactions,
+      reports,
+      reviews,
+      driverVerificationRequests,
+      publicMessages,
+    ] = await Promise.all([
+      Ride.find({ driverId: userId }).sort({ time: -1 }).lean(),
+      Booking.find({ $or: [{ passengerId: userId }, { driverId: userId }] })
+        .sort({ createdAt: -1 })
+        .lean(),
+      RequestedTrip.find({ userId }).sort({ createdAt: -1 }).lean(),
+      RewardTransaction.find({ user: userId }).sort({ createdAt: -1 }).lean(),
+      Report.find({ senderId: userId }).sort({ createdAt: -1 }).lean(),
+      Review.find({ $or: [{ reviewerId: userId }, { revieweeId: userId }] })
+        .sort({ createdAt: -1 })
+        .lean(),
+      DriverVerificationRequest.find({ user: userId }).sort({ createdAt: -1 }).lean(),
+      Message.find({ sender: userId, booking: null }).sort({ timestamp: -1 }).lean(),
+    ]);
+
+    const exportUser = req.user.toJSON();
+    const profileSettings = exportUser.profileSettings || {};
+    const verification = exportUser.verification || {};
+    const gdpr = exportUser.gdpr || {};
+
+    const metaHeaders = ['requestId', 'exportedAt', 'userId'];
+    const metaRows = [
+      {
+        requestId,
+        exportedAt: now.toISOString(),
+        userId: userId.toString(),
+      },
+    ];
+
+    const profileHeaders = [
+      'userId',
+      'email',
+      'name',
+      'provider',
+      'role',
+      'rewardBalance',
+      'rewardLifetimePoints',
+      'driverRatingAvg',
+      'driverRatingCount',
+      'driverTrustScore',
+      'bio',
+      'musicGenres',
+      'talkativeness',
+      'petsAllowed',
+      'studyPathType',
+      'studyCourseName',
+      'emailVerifiedAt',
+      'identityStatus',
+      'identityProvider',
+      'identityVerifiedAt',
+      'termsAcceptedAt',
+      'privacyAcceptedAt',
+      'dataExportRequestedAt',
+      'dataExportedAt',
+      'deletionRequestedAt',
+      'deletionScheduledFor',
+      'deletionProcessedAt',
+      'retentionUntil',
+      'createdAt',
+      'updatedAt',
+    ];
+    const profileRows = [
+      {
+        userId: exportUser._id?.toString?.() || exportUser._id || '',
+        email: exportUser.email || '',
+        name: exportUser.name || '',
+        provider: exportUser.provider || '',
+        role: exportUser.role || '',
+        rewardBalance: exportUser.rewardBalance ?? '',
+        rewardLifetimePoints: exportUser.rewardLifetimePoints ?? '',
+        driverRatingAvg: exportUser.driverRatingAvg ?? '',
+        driverRatingCount: exportUser.driverRatingCount ?? '',
+        driverTrustScore: exportUser.driverTrustScore ?? '',
+        bio: profileSettings.bio || '',
+        musicGenres: formatArray(profileSettings.musicGenres),
+        talkativeness: profileSettings.talkativeness || '',
+        petsAllowed: formatBool(profileSettings.petsAllowed),
+        studyPathType: profileSettings.studyPathType || '',
+        studyCourseName: profileSettings.studyCourseName || '',
+        emailVerifiedAt: formatIso(verification.emailVerifiedAt),
+        identityStatus: verification.identityStatus || '',
+        identityProvider: verification.identityProvider || '',
+        identityVerifiedAt: formatIso(verification.identityVerifiedAt),
+        termsAcceptedAt: formatIso(gdpr.termsAcceptedAt),
+        privacyAcceptedAt: formatIso(gdpr.privacyAcceptedAt),
+        dataExportRequestedAt: formatIso(gdpr.dataExportRequestedAt),
+        dataExportedAt: formatIso(gdpr.dataExportedAt),
+        deletionRequestedAt: formatIso(gdpr.deletionRequestedAt),
+        deletionScheduledFor: formatIso(gdpr.deletionScheduledFor),
+        deletionProcessedAt: formatIso(gdpr.deletionProcessedAt),
+        retentionUntil: formatIso(gdpr.retentionUntil),
+        createdAt: formatIso(exportUser.createdAt),
+        updatedAt: formatIso(exportUser.updatedAt),
+      },
+    ];
+
+    const rideHeaders = [
+      'rideId',
+      'driverId',
+      'time',
+      'fromName',
+      'fromPlaceId',
+      'fromLat',
+      'fromLng',
+      'toName',
+      'toPlaceId',
+      'toLat',
+      'toLng',
+      'seats',
+      'luggage',
+      'price',
+      'status',
+      'startedAt',
+      'completedAt',
+      'passengersCount',
+      'rewardsGranted',
+      'rewardPointsGranted',
+      'shareLink',
+      'createdAt',
+      'updatedAt',
+    ];
+    const ridesRows = ridesAsDriver.map((ride) => {
+      const fromCoords = ride?.from?.geometry?.coordinates || [];
+      const toCoords = ride?.to?.geometry?.coordinates || [];
+      return {
+        rideId: ride?._id?.toString?.() || '',
+        driverId: ride?.driverId?.toString?.() || ride?.driverId || '',
+        time: formatIso(ride?.time),
+        fromName: ride?.from?.name || '',
+        fromPlaceId: ride?.from?.placeId || '',
+        fromLat: fromCoords.length >= 2 ? fromCoords[1] : '',
+        fromLng: fromCoords.length >= 2 ? fromCoords[0] : '',
+        toName: ride?.to?.name || '',
+        toPlaceId: ride?.to?.placeId || '',
+        toLat: toCoords.length >= 2 ? toCoords[1] : '',
+        toLng: toCoords.length >= 2 ? toCoords[0] : '',
+        seats: ride?.seats ?? '',
+        luggage: ride?.luggage ?? '',
+        price: ride?.price ?? '',
+        status: ride?.status || '',
+        startedAt: formatIso(ride?.startedAt),
+        completedAt: formatIso(ride?.completedAt),
+        passengersCount: Array.isArray(ride?.passengers) ? ride.passengers.length : 0,
+        rewardsGranted: formatBool(ride?.rewardsGranted),
+        rewardPointsGranted: ride?.rewardPointsGranted ?? '',
+        shareLink: ride?.shareLink || '',
+        createdAt: formatIso(ride?.createdAt),
+        updatedAt: formatIso(ride?.updatedAt),
+      };
+    });
+
+    const ridePassengersHeaders = ['rideId', 'passengerId', 'seats', 'luggage', 'bookingId'];
+    const ridePassengersRows = ridesAsDriver.flatMap((ride) => {
+      const rideId = ride?._id?.toString?.() || '';
+      const passengers = Array.isArray(ride?.passengers) ? ride.passengers : [];
+      return passengers.map((entry) => ({
+        rideId,
+        passengerId: entry?.passenger?.toString?.() || entry?.passenger || '',
+        seats: entry?.seats ?? '',
+        luggage: entry?.luggage ?? '',
+        bookingId: entry?.booking?.toString?.() || entry?.booking || '',
+      }));
+    });
+
+    const bookingHeaders = [
+      'bookingId',
+      'rideId',
+      'passengerId',
+      'driverId',
+      'time',
+      'fromName',
+      'fromPlaceId',
+      'toName',
+      'toPlaceId',
+      'seats',
+      'luggage',
+      'price',
+      'status',
+      'specialRequestText',
+      'specialRequestStatus',
+      'specialRequestSurchargeAmount',
+      'createdAt',
+      'updatedAt',
+    ];
+    const bookingRows = bookings.map((booking) => ({
+      bookingId: booking?._id?.toString?.() || '',
+      rideId: booking?.ride?.toString?.() || booking?.ride || '',
+      passengerId: booking?.passengerId?.toString?.() || booking?.passengerId || '',
+      driverId: booking?.driverId?.toString?.() || booking?.driverId || '',
+      time: formatIso(booking?.time),
+      fromName: booking?.from?.name || '',
+      fromPlaceId: booking?.from?.placeId || '',
+      toName: booking?.to?.name || '',
+      toPlaceId: booking?.to?.placeId || '',
+      seats: booking?.seats ?? '',
+      luggage: booking?.luggage ?? '',
+      price: booking?.price ?? '',
+      status: booking?.status || '',
+      specialRequestText: booking?.specialRequest?.text || '',
+      specialRequestStatus: booking?.specialRequest?.status || '',
+      specialRequestSurchargeAmount: booking?.specialRequest?.surchargeAmount ?? '',
+      createdAt: formatIso(booking?.createdAt),
+      updatedAt: formatIso(booking?.updatedAt),
+    }));
+
+    const requestedTripHeaders = [
+      'requestedTripId',
+      'fromName',
+      'fromPlaceId',
+      'fromCity',
+      'toName',
+      'toPlaceId',
+      'toCity',
+      'date',
+      'seats',
+      'luggage',
+      'status',
+      'createdAt',
+      'updatedAt',
+    ];
+    const requestedTripRows = requestedTrips.map((trip) => ({
+      requestedTripId: trip?._id?.toString?.() || '',
+      fromName: trip?.from?.name || '',
+      fromPlaceId: trip?.from?.placeId || '',
+      fromCity: trip?.from?.city || '',
+      toName: trip?.to?.name || '',
+      toPlaceId: trip?.to?.placeId || '',
+      toCity: trip?.to?.city || '',
+      date: formatIso(trip?.date),
+      seats: trip?.seats ?? '',
+      luggage: trip?.luggage ?? '',
+      status: trip?.status || '',
+      createdAt: formatIso(trip?.createdAt),
+      updatedAt: formatIso(trip?.updatedAt),
+    }));
+
+    const rewardTransactionHeaders = [
+      'transactionId',
+      'rewardId',
+      'rewardIdPremio',
+      'rewardName',
+      'pointsSpent',
+      'balanceAfter',
+      'createdAt',
+      'updatedAt',
+    ];
+    const rewardTransactionRows = rewardTransactions.map((transaction) => ({
+      transactionId: transaction?.transactionId || transaction?._id?.toString?.() || '',
+      rewardId: transaction?.reward?.toString?.() || transaction?.reward || '',
+      rewardIdPremio: transaction?.rewardIdPremio || '',
+      rewardName: transaction?.rewardName || '',
+      pointsSpent: transaction?.pointsSpent ?? '',
+      balanceAfter: transaction?.balanceAfter ?? '',
+      createdAt: formatIso(transaction?.createdAt),
+      updatedAt: formatIso(transaction?.updatedAt),
+    }));
+
+    const reportHeaders = [
+      'ticketId',
+      'reportType',
+      'status',
+      'subject',
+      'description',
+      'source',
+      'attachmentsCount',
+      'createdAt',
+      'updatedAt',
+    ];
+    const reportRows = reports.map((report) => ({
+      ticketId: report?.ticketId || report?._id?.toString?.() || '',
+      reportType: report?.reportType || '',
+      status: report?.status || '',
+      subject: report?.subject || '',
+      description: report?.description || '',
+      source: report?.source || '',
+      attachmentsCount: Array.isArray(report?.attachments) ? report.attachments.length : 0,
+      createdAt: formatIso(report?.createdAt),
+      updatedAt: formatIso(report?.updatedAt),
+    }));
+
+    const reviewHeaders = [
+      'reviewId',
+      'rideId',
+      'bookingId',
+      'reviewerId',
+      'revieweeId',
+      'rating',
+      'comment',
+      'status',
+      'moderationReason',
+      'createdAt',
+      'updatedAt',
+    ];
+    const reviewRows = reviews.map((review) => ({
+      reviewId: review?._id?.toString?.() || '',
+      rideId: review?.rideId?.toString?.() || review?.rideId || '',
+      bookingId: review?.bookingId?.toString?.() || review?.bookingId || '',
+      reviewerId: review?.reviewerId?.toString?.() || review?.reviewerId || '',
+      revieweeId: review?.revieweeId?.toString?.() || review?.revieweeId || '',
+      rating: review?.rating ?? '',
+      comment: review?.comment || '',
+      status: review?.status || '',
+      moderationReason: review?.moderationReason || '',
+      createdAt: formatIso(review?.createdAt),
+      updatedAt: formatIso(review?.updatedAt),
+    }));
+
+    const driverVerificationHeaders = [
+      'requestId',
+      'status',
+      'submittedAt',
+      'reviewedAt',
+      'reviewNotes',
+      'createdAt',
+      'updatedAt',
+    ];
+    const driverVerificationRows = driverVerificationRequests.map((request) => ({
+      requestId: request?._id?.toString?.() || '',
+      status: normalizeDriverVerificationStatus(request?.status),
+      submittedAt: formatIso(request?.submittedAt || request?.createdAt),
+      reviewedAt: formatIso(request?.review?.reviewedAt),
+      reviewNotes: request?.review?.notes || '',
+      createdAt: formatIso(request?.createdAt),
+      updatedAt: formatIso(request?.updatedAt),
+    }));
+
+    const driverVerificationDocumentHeaders = [
+      'requestId',
+      'kind',
+      'originalFileName',
+      'mimeType',
+      'sizeBytes',
+      'sha256',
+    ];
+    const driverVerificationDocumentRows = driverVerificationRequests.flatMap((request) => {
+      const requestIdValue = request?._id?.toString?.() || '';
+      const documents = Array.isArray(request?.documents) ? request.documents : [];
+      return documents.map((doc) => ({
+        requestId: requestIdValue,
+        kind: doc?.kind || '',
+        originalFileName: doc?.originalFileName || '',
+        mimeType: doc?.mimeType || '',
+        sizeBytes: doc?.sizeBytes ?? '',
+        sha256: doc?.sha256 || '',
+      }));
+    });
+
+    const messageHeaders = [
+      'messageId',
+      'rideId',
+      'senderId',
+      'type',
+      'text',
+      'timestamp',
+      'metadata',
+      'createdAt',
+      'updatedAt',
+    ];
+    const messageRows = publicMessages.map((message) => {
+      const sanitized = serializeExportMessage(message);
+      return {
+        messageId: sanitized?._id?.toString?.() || sanitized?._id || '',
+        rideId: sanitized?.ride?.toString?.() || sanitized?.ride || '',
+        senderId: sanitized?.sender?.toString?.() || sanitized?.sender || '',
+        type: sanitized?.type || '',
+        text: sanitized?.text || '',
+        timestamp: formatIso(sanitized?.timestamp),
+        metadata: sanitized?.metadata ? JSON.stringify(sanitized.metadata) : '',
+        createdAt: formatIso(sanitized?.createdAt),
+        updatedAt: formatIso(sanitized?.updatedAt),
+      };
+    });
+
+    const files = [
+      { name: 'meta.csv', content: buildCsv(metaRows, metaHeaders), rows: metaRows.length },
+      { name: 'profile.csv', content: buildCsv(profileRows, profileHeaders), rows: profileRows.length },
+      { name: 'rides_driver.csv', content: buildCsv(ridesRows, rideHeaders), rows: ridesRows.length },
+      { name: 'rides_passengers.csv', content: buildCsv(ridePassengersRows, ridePassengersHeaders), rows: ridePassengersRows.length },
+      { name: 'bookings.csv', content: buildCsv(bookingRows, bookingHeaders), rows: bookingRows.length },
+      { name: 'requested_trips.csv', content: buildCsv(requestedTripRows, requestedTripHeaders), rows: requestedTripRows.length },
+      { name: 'reward_transactions.csv', content: buildCsv(rewardTransactionRows, rewardTransactionHeaders), rows: rewardTransactionRows.length },
+      { name: 'reports.csv', content: buildCsv(reportRows, reportHeaders), rows: reportRows.length },
+      { name: 'reviews.csv', content: buildCsv(reviewRows, reviewHeaders), rows: reviewRows.length },
+      { name: 'driver_verification_requests.csv', content: buildCsv(driverVerificationRows, driverVerificationHeaders), rows: driverVerificationRows.length },
+      { name: 'driver_verification_documents.csv', content: buildCsv(driverVerificationDocumentRows, driverVerificationDocumentHeaders), rows: driverVerificationDocumentRows.length },
+      { name: 'messages_public.csv', content: buildCsv(messageRows, messageHeaders), rows: messageRows.length },
+    ];
+
+    const manifestHeaders = ['file', 'rows'];
+    const manifestRows = files.map((file) => ({ file: file.name, rows: file.rows }));
+    files.unshift({ name: 'manifest.csv', content: buildCsv(manifestRows, manifestHeaders), rows: manifestRows.length });
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'trentingo-export-'));
+    try {
+      await Promise.all(
+        files.map((file) => fs.writeFile(path.join(tempDir, file.name), file.content, 'utf8'))
+      );
+
+      const filename = `trentingo-data-export-${now.toISOString().slice(0, 10)}.zip`;
+      res.status(200);
+      await streamZipFromDirectory(res, tempDir, filename);
+      return;
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  })
+);
+
 router.patch(
   '/me/profile-settings',
   authenticate,
@@ -1017,23 +1614,13 @@ router.delete(
   '/account',
   authenticate,
   asyncHandler(async (req, res) => {
-    const userId = req.user?._id;
-
-    if (!userId) {
+    if (!req.user?._id) {
       return res.status(400).json({ message: 'Utente non valido' });
     }
 
-    const [{ deletedCount }] = await Promise.all([
-      User.deleteOne({ _id: userId }),
-      Session.deleteMany({ user: userId }),
-      RewardTransaction.deleteMany({ user: userId }),
-    ]);
+    await anonymizeUserAccount(req.user, { reason: 'user_request' });
 
-    if (!deletedCount) {
-      return res.status(404).json({ message: 'Utente non trovato' });
-    }
-
-    return res.status(200).json({ message: 'Account eliminato con successo' });
+    return res.status(200).json({ message: 'Account anonimizzato con successo' });
   })
 );
 
@@ -1117,13 +1704,9 @@ router.delete(
   '/me',
   authenticate,
   asyncHandler(async (req, res) => {
-    // Mongoose permette di eliminare il documento direttamente dall'istanza
-    await req.user.deleteOne();
-    
-    // Opzionale: Qui potresti cancellare anche prenotazioni/messaggi collegati
-    // Ma per un tool di dev va bene così
+    await anonymizeUserAccount(req.user, { reason: 'user_request' });
 
-    return res.json({ message: 'Account eliminato con successo.' });
+    return res.json({ message: 'Account anonimizzato con successo.' });
   })
 );
 

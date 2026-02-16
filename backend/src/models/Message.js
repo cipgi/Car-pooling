@@ -1,4 +1,20 @@
 import mongoose from 'mongoose';
+import {
+  ENCRYPTED_MESSAGE_PLACEHOLDER,
+  decryptMessageText,
+  encryptMessageText,
+  normalizeMessageText,
+} from '../utils/messageCrypto.js';
+
+const encryptedFieldSchema = new mongoose.Schema(
+  {
+    value: { type: String },
+    iv: { type: String },
+    tag: { type: String },
+    keyId: { type: String },
+  },
+  { _id: false }
+);
 
 const messageSchema = new mongoose.Schema(
   {
@@ -25,6 +41,7 @@ const messageSchema = new mongoose.Schema(
       trim: true,
       maxlength: 2000,
     },
+    textEncrypted: encryptedFieldSchema,
     type: {
       type: String,
       enum: [
@@ -75,6 +92,38 @@ messageSchema.pre('validate', function ensureSenderReadState(next) {
     this.readBy = [...currentReadBy, this.sender];
   }
 
+  return next();
+});
+
+messageSchema.pre('validate', function ensureEncryptedText(next) {
+  const incomingText = normalizeMessageText(this.text);
+  const hasEncryptedPayload = Boolean(this.textEncrypted?.value);
+  const shouldEncryptIncomingText = incomingText && incomingText !== ENCRYPTED_MESSAGE_PLACEHOLDER;
+
+  const plainText = shouldEncryptIncomingText
+    ? incomingText
+    : decryptMessageText(this.textEncrypted, incomingText);
+
+  if (!plainText) {
+    this.invalidate('text', 'Path `text` is required.');
+    return next();
+  }
+
+  if (plainText.length > 2000) {
+    this.invalidate('text', 'Path `text` exceeds maximum allowed length (2000).');
+    return next();
+  }
+
+  if (shouldEncryptIncomingText || !hasEncryptedPayload) {
+    const encryptedPayload = encryptMessageText(plainText);
+    if (!encryptedPayload) {
+      this.invalidate('text', 'Path `text` is required.');
+      return next();
+    }
+    this.textEncrypted = encryptedPayload;
+  }
+
+  this.text = ENCRYPTED_MESSAGE_PLACEHOLDER;
   return next();
 });
 
