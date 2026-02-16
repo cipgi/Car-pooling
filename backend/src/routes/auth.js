@@ -55,7 +55,7 @@ const ALLOWED_DRIVER_DOC_MIME_TYPES = new Set([
   'image/jpeg',
 ]);
 const DRIVER_VERIFICATION_ACTIVE_STATUSES = ['submitted', 'in_review'];
-const UNITN_EMAIL_DOMAINS = ['@unitn.it', '@studenti.unitn.it'];
+const UNITN_EMAIL_ROOT_DOMAIN = 'unitn.it';
 const profileSettingsSchema = Joi.object({
   bio: Joi.string().trim().allow('').max(800).default(''),
   musicGenres: Joi.array().items(Joi.string().trim().min(1).max(60)).max(20).default([]),
@@ -108,6 +108,21 @@ function resolveDriverVerificationOperatorEmail() {
     return configuredEmail.trim();
   }
   return 'trentingo.unitn@gmail.com';
+}
+
+function isUnitnEmail(email) {
+  if (!email || typeof email !== 'string') {
+    return false;
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const atIndex = normalizedEmail.lastIndexOf('@');
+  if (atIndex < 0) {
+    return false;
+  }
+
+  const domain = normalizedEmail.slice(atIndex + 1);
+  return domain === UNITN_EMAIL_ROOT_DOMAIN || domain.endsWith(`.${UNITN_EMAIL_ROOT_DOMAIN}`);
 }
 
 function escapeCsvValue(value) {
@@ -712,9 +727,7 @@ async function resolveUserFromProfile(provider, profile, role) {
   }
 
   const normalizedEmail = effectiveEmail.toLowerCase();
-  const allowedDomain = UNITN_EMAIL_DOMAINS.some((domain) =>
-    normalizedEmail.endsWith(domain)
-  );
+  const allowedDomain = isUnitnEmail(normalizedEmail);
   const shouldAutoVerifyFromGoogle = provider === 'google' && allowedDomain;
 
   if (!allowedDomain) {

@@ -9660,6 +9660,37 @@ function FaqScreen({ onGoSearch, onGoChat, onOpenDriverVerification }) {
       </View>
 
       <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Gestione corse lato autista', 'Driver ride management')}</Text>
+        <Text style={styles.subtleText}>
+          {localize('1) Da Home premi "Offri un passaggio!" e pubblica la tratta.', '1) From Home tap "Offer ride" and publish the route.')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize('2) La corsa resta in programma finché non decidi di partire.', '2) The ride stays scheduled until you decide to depart.')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '3) Se non puoi più partire, annulla la corsa prima dell’inizio e avvisa i passeggeri in chat.',
+            '3) If you can no longer depart, cancel the ride before start and notify passengers in chat.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize('4) Quando sei pronto, apri la corsa e premi "Inizia corsa".', '4) When you are ready, open the ride and tap "Start ride".')}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '5) A fine viaggio premi "Fine corsa" (o "Termina corsa") per chiudere correttamente la tratta.',
+            '5) At the end, tap "End ride" to properly close the trip.'
+          )}
+        </Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            '6) Dopo la chiusura vengono aggiornati stato viaggio, punti e flussi collegati alla corsa.',
+            '6) After closing, trip status, points, and related ride flows are updated.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
         <Text style={styles.sectionTitle}>{localize('Pagamenti e richieste speciali', 'Payments and special requests')}</Text>
         <Text style={styles.subtleText}>
           {localize(
@@ -9669,8 +9700,8 @@ function FaqScreen({ onGoSearch, onGoChat, onOpenDriverVerification }) {
         </Text>
         <Text style={styles.subtleText}>
           {localize(
-            "Le richieste speciali (es. fermate particolari, animali, esigenze specifiche) devono essere specificate in fase di prenotazione: l'autista può accettare o rifiutare e può essere richiesto un supplemento.",
-            'Special requests (e.g. specific stops, pets, specific needs) must be entered during booking: the driver can accept or reject them, and a surcharge may apply.'
+            "Le richieste speciali (es. fermate particolari, animali, esigenze specifiche) devono essere specificate in fase di prenotazione: l'autista può accettare o rifiutare la richiesta.",
+            'Special requests (e.g. specific stops, pets, specific needs) must be entered during booking: the driver can accept or reject the request.'
           )}
         </Text>
         <Text style={styles.subtleText}>
