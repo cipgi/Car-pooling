@@ -79,6 +79,7 @@ const PROFILE_SETTINGS_KEY = 'profileSettings';
 const PROFILE_HISTORY_KEY = 'profileHistory';
 const TERMS_ACCEPTED_KEY = 'termsAccepted';
 const LANGUAGE_KEY = 'appLanguage';
+const FEEDBACK_HISTORY_KEY = 'feedbackHistory';
 const DEFAULT_APP_LANGUAGE = 'it';
 const SUPPORTED_APP_LANGUAGES = new Set(['it', 'en']);
 const APP_LOCALE_BY_LANGUAGE = {
@@ -671,6 +672,7 @@ const menuItems = [
   { id: 'language-toggle', icon: '🌐' },
   { id: 'driver-verification', icon: '🛡️' },
   { id: 'delete-account', icon: '🗑️' },
+  { id: 'feedback', icon: '💡' },
 ];
 const REPORT_TYPE_OPTIONS = [
   { value: 'report bug', labelIt: 'Bug', labelEn: 'Bug' },
@@ -686,6 +688,12 @@ const createDefaultReportForm = () => ({
   attachments: [],
   termsAccepted: false,
 });
+const createDefaultFeedbackForm = () => ({
+  rating: 0,
+  message: '',
+  contact: '',
+});
+const FEEDBACK_HISTORY_LIMIT = 30;
 const TRIP_FILTER_OPTIONS = [
   { value: 'all', labelIt: 'Tutti', labelEn: 'All' },
   { value: 'confirmed', labelIt: 'Confermati', labelEn: 'Confirmed' },
@@ -722,6 +730,7 @@ const getTabLabel = tabId => {
 const getMenuLabel = (itemId, language) => {
   if (itemId === 'faq') return 'FAQ';
   if (itemId === 'report') return localize('Segnalazioni', 'Reports');
+  if (itemId === 'feedback') return localize('Aiutaci a migliorare', 'Help us improve');
   if (itemId === 'rewards-history') return localize('Storico premi', 'Rewards history');
   if (itemId === 'export-data') return localize('Esporta dati (ZIP)', 'Export data (ZIP)');
   if (itemId === 'language-toggle') {
@@ -787,6 +796,28 @@ const normalizeReportItem = report => {
     createdAt,
     updatedAt: report?.updatedAt || createdAt,
     statusHistory: Array.isArray(report?.statusHistory) ? report.statusHistory : [],
+  };
+};
+
+const normalizeFeedbackItem = (feedback, index = 0) => {
+  const rawRating = Number(feedback?.rating);
+  const normalizedRating = Number.isFinite(rawRating)
+    ? Math.min(5, Math.max(1, Math.round(rawRating)))
+    : 0;
+  const normalizedMessage = typeof feedback?.message === 'string'
+    ? feedback.message.trim()
+    : '';
+  const normalizedContact = typeof feedback?.contact === 'string'
+    ? feedback.contact.trim()
+    : '';
+  const createdAt = feedback?.createdAt || new Date().toISOString();
+
+  return {
+    id: feedback?.id || `feedback-${Date.now()}-${index + 1}`,
+    rating: normalizedRating,
+    message: normalizedMessage,
+    contact: normalizedContact,
+    createdAt,
   };
 };
 const TAB_BAR_HEIGHT = 64;
@@ -1410,6 +1441,9 @@ function AppContent() {
   const [reportFormStatus, setReportFormStatus] = useState({ loading: false, error: '', success: '' });
   const [reports, setReports] = useState([]);
   const [reportNotifications, setReportNotifications] = useState([]);
+  const [feedbackForm, setFeedbackForm] = useState(createDefaultFeedbackForm());
+  const [feedbackFormStatus, setFeedbackFormStatus] = useState({ loading: false, error: '', success: '' });
+  const [feedbackHistory, setFeedbackHistory] = useState([]);
   const reportStatusCacheRef = useRef({});
   const [lastActiveAt, setLastActiveAt] = useState(Date.now());
   const [modalVisible, setModalVisible] = useState(false);
@@ -1570,6 +1604,7 @@ function AppContent() {
         savedAuthMode,
         savedProfileSettings,
         savedProfileHistory,
+        savedFeedbackHistory,
         savedTermsAccepted,
         savedLanguage,
       ] = await Promise.all([
@@ -1578,6 +1613,7 @@ function AppContent() {
         getStorageItemSafe(AUTH_MODE_KEY),
         getStorageItemSafe(PROFILE_SETTINGS_KEY),
         getStorageItemSafe(PROFILE_HISTORY_KEY),
+        getStorageItemSafe(FEEDBACK_HISTORY_KEY, '[]'),
         getStorageItemSafe(TERMS_ACCEPTED_KEY),
         getStorageItemSafe(LANGUAGE_KEY, DEFAULT_APP_LANGUAGE),
       ]);
@@ -1605,8 +1641,16 @@ function AppContent() {
         parseJson(savedProfileSettings) || DEFAULT_PROFILE_SETTINGS
       );
       const parsedProfileHistory = parseJson(savedProfileHistory);
+      const parsedFeedbackHistory = parseJson(savedFeedbackHistory);
+      const normalizedFeedbackHistory = Array.isArray(parsedFeedbackHistory)
+        ? parsedFeedbackHistory
+          .map((item, index) => normalizeFeedbackItem(item, index))
+          .filter(item => item.rating > 0 && item.message)
+          .slice(0, FEEDBACK_HISTORY_LIMIT)
+        : [];
       setProfileSettings(parsedProfileSettings);
       setProfileHistory(Array.isArray(parsedProfileHistory) ? parsedProfileHistory : []);
+      setFeedbackHistory(normalizedFeedbackHistory);
       setAuthReady(true);
     };
     restoreToken();
@@ -2268,6 +2312,8 @@ function AppContent() {
       });
       setReportForm(createDefaultReportForm());
       setReportFormStatus({ loading: false, error: '', success: '' });
+      setFeedbackForm(createDefaultFeedbackForm());
+      setFeedbackFormStatus({ loading: false, error: '', success: '' });
       setReports([]);
       setReportNotifications([]);
       reportStatusCacheRef.current = {};
@@ -2325,6 +2371,8 @@ function AppContent() {
     });
     setReportForm(createDefaultReportForm());
     setReportFormStatus({ loading: false, error: '', success: '' });
+    setFeedbackForm(createDefaultFeedbackForm());
+    setFeedbackFormStatus({ loading: false, error: '', success: '' });
     setReports([]);
     setReportNotifications([]);
     setTripStatusFilter('confirmed');
@@ -4011,6 +4059,57 @@ function AppContent() {
     }
   };
 
+  const handleSubmitFeedback = async () => {
+    const normalizedMessage = (feedbackForm.message || '').trim();
+    const normalizedContact = (feedbackForm.contact || '').trim();
+    const normalizedRating = Number(feedbackForm.rating || 0);
+
+    if (!normalizedMessage || normalizedRating < 1 || normalizedRating > 5) {
+      setFeedbackFormStatus({
+        loading: false,
+        error: localize(
+          'Inserisci una valutazione da 1 a 5 stelle e un feedback testuale.',
+          'Please add a 1–5 star rating and a text feedback.'
+        ),
+        success: '',
+      });
+      return;
+    }
+
+    setFeedbackFormStatus({ loading: true, error: '', success: '' });
+    const feedbackItem = normalizeFeedbackItem({
+      id: `feedback-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      rating: normalizedRating,
+      message: normalizedMessage,
+      contact: normalizedContact,
+      createdAt: new Date().toISOString(),
+    });
+    const nextFeedbackHistory = [feedbackItem, ...feedbackHistory].slice(0, FEEDBACK_HISTORY_LIMIT);
+
+    try {
+      await storage.setItem(FEEDBACK_HISTORY_KEY, JSON.stringify(nextFeedbackHistory));
+      setFeedbackHistory(nextFeedbackHistory);
+      setFeedbackForm(createDefaultFeedbackForm());
+      setFeedbackFormStatus({
+        loading: false,
+        error: '',
+        success: localize(
+          'Grazie! Il tuo feedback è stato salvato.',
+          'Thanks! Your feedback has been saved.'
+        ),
+      });
+    } catch (error) {
+      setFeedbackFormStatus({
+        loading: false,
+        error: error.message || localize(
+          'Impossibile salvare il feedback. Riprova tra poco.',
+          'Unable to save feedback. Please try again shortly.'
+        ),
+        success: '',
+      });
+    }
+  };
+
   useEffect(() => {
     if (!authToken || useMockData || activeTab !== 'report') {
       return undefined;
@@ -5373,6 +5472,23 @@ function AppContent() {
             reportNotifications={reportNotifications}
             onPickAttachments={pickReportAttachments}
             onRemoveAttachment={removeReportAttachment}
+          />
+        );
+      case 'feedback':
+        return (
+          <FeedbackScreen
+            feedbackForm={feedbackForm}
+            feedbackFormStatus={feedbackFormStatus}
+            feedbackHistory={feedbackHistory}
+            onChangeField={(field, value) => {
+              setFeedbackForm(prev => ({ ...prev, [field]: value }));
+              setFeedbackFormStatus(prev => ({
+                ...prev,
+                error: '',
+                success: '',
+              }));
+            }}
+            onSubmitFeedback={handleSubmitFeedback}
           />
         );
       case 'rewards-history':
@@ -8543,6 +8659,113 @@ function ReportScreen({
         content={REPORT_TERMS_TEXT}
         onClose={() => setReportTermsModalVisible(false)}
       />
+    </ScrollView>
+  );
+}
+
+function FeedbackScreen({
+  feedbackForm,
+  feedbackFormStatus,
+  feedbackHistory,
+  onChangeField,
+  onSubmitFeedback,
+}) {
+  const normalizedRating = Number(feedbackForm.rating || 0);
+  const historyList = Array.isArray(feedbackHistory) ? feedbackHistory : [];
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.cardPrimary}>
+        <Text style={[styles.sectionTitle, styles.sectionTitleLight]}>
+          {localize('Aiutaci a migliorare', 'Help us improve')}
+        </Text>
+        <Text style={styles.subtleLight}>
+          {localize(
+            "Lasciaci un feedback su cosa funziona bene e cosa possiamo migliorare nell'app.",
+            'Share what works well and what we can improve in the app.'
+          )}
+        </Text>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>{localize('Valutazione', 'Rating')}</Text>
+          <View style={styles.starsRow}>
+            {[1, 2, 3, 4, 5].map((value) => (
+              <TouchableOpacity
+                key={`feedback-star-${value}`}
+                onPress={() => onChangeField('rating', value)}
+                disabled={feedbackFormStatus.loading}
+              >
+                <Text style={value <= normalizedRating ? styles.starActive : styles.starInactive}>★</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>{localize('Il tuo feedback', 'Your feedback')}</Text>
+          <TextInput
+            value={feedbackForm.message}
+            onChangeText={text => onChangeField('message', text)}
+            placeholder={localize('Scrivi qui il tuo suggerimento...', 'Write your suggestion here...')}
+            placeholderTextColor="#0f172a"
+            multiline
+            numberOfLines={4}
+            style={[styles.inputField, styles.reportDescriptionInput]}
+            maxLength={800}
+          />
+        </View>
+
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>{localize('Contatto (opzionale)', 'Contact (optional)')}</Text>
+          <TextInput
+            value={feedbackForm.contact}
+            onChangeText={text => onChangeField('contact', text)}
+            placeholder={localize('Email o username', 'Email or username')}
+            placeholderTextColor="#0f172a"
+            style={styles.inputField}
+            autoCapitalize="none"
+          />
+        </View>
+
+        <TouchableOpacity
+          style={[styles.ctaButton, styles.fullWidthButton]}
+          onPress={onSubmitFeedback}
+          disabled={feedbackFormStatus.loading}
+        >
+          {feedbackFormStatus.loading
+            ? <ActivityIndicator color="#fff" />
+            : <Text style={styles.ctaText}>{localize('Invia feedback', 'Send feedback')}</Text>}
+        </TouchableOpacity>
+
+        {feedbackFormStatus.error ? <Text style={styles.reportFeedbackError}>{feedbackFormStatus.error}</Text> : null}
+        {feedbackFormStatus.success ? <Text style={styles.reportFeedbackSuccess}>{feedbackFormStatus.success}</Text> : null}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('I tuoi feedback recenti', 'Your recent feedback')}</Text>
+        {historyList.length === 0 ? (
+          <Text style={styles.subtleText}>
+            {localize('Non hai ancora inviato feedback.', "You haven't sent feedback yet.")}
+          </Text>
+        ) : null}
+        {historyList.map((item) => (
+          <View key={item.id} style={styles.historyItem}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.summaryLabel}>
+                {'★'.repeat(item.rating)}
+                {'☆'.repeat(Math.max(5 - item.rating, 0))}
+              </Text>
+              <Text style={styles.subtleText}>{formatDateTime(item.createdAt)}</Text>
+            </View>
+            <Text style={styles.reportDescriptionText}>{item.message}</Text>
+            {item.contact ? (
+              <Text style={styles.subtleText}>
+                {localize('Contatto', 'Contact')}: {item.contact}
+              </Text>
+            ) : null}
+          </View>
+        ))}
+      </View>
     </ScrollView>
   );
 }
