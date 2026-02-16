@@ -37,6 +37,11 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { encryptBinary } from '../utils/crypto.js';
 import { decryptMessageText } from '../utils/messageCrypto.js';
 import {
+  matchesMimeSignature,
+  parseBase64Payload,
+  sanitizeFileName,
+} from '../utils/binaryPayload.js';
+import {
   sendProfileThanksEmail,
   sendWelcomeEmail,
 } from '../services/notifications.js';
@@ -248,77 +253,6 @@ async function streamZipFromDirectory(res, directoryPath, filename) {
   });
 }
 
-function sanitizeFileName(value) {
-  if (!value) {
-    return 'document';
-  }
-  return String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
-}
-
-function parseBase64Payload(rawValue) {
-  if (typeof rawValue !== 'string') {
-    return null;
-  }
-
-  const trimmed = rawValue.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const payload = trimmed.startsWith('data:')
-    ? trimmed.slice(trimmed.indexOf(',') + 1)
-    : trimmed;
-  const normalized = payload.replace(/\s+/g, '');
-
-  if (!normalized || normalized.length % 4 === 1) {
-    return null;
-  }
-  if (!/^[A-Za-z0-9+/=]+$/.test(normalized)) {
-    return null;
-  }
-
-  try {
-    const decoded = Buffer.from(normalized, 'base64');
-    return decoded.length ? decoded : null;
-  } catch (_error) {
-    return null;
-  }
-}
-
-function hasPdfSignature(buffer) {
-  return buffer.length >= 5 && buffer.subarray(0, 5).toString('utf8') === '%PDF-';
-}
-
-function hasPngSignature(buffer) {
-  if (buffer.length < 8) {
-    return false;
-  }
-  const expected = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  return expected.every((value, index) => buffer[index] === value);
-}
-
-function hasJpegSignature(buffer) {
-  return (
-    buffer.length >= 3 &&
-    buffer[0] === 0xff &&
-    buffer[1] === 0xd8 &&
-    buffer[2] === 0xff
-  );
-}
-
-function matchesMimeSignature(mimeType, buffer) {
-  if (mimeType === 'application/pdf') {
-    return hasPdfSignature(buffer);
-  }
-  if (mimeType === 'image/png') {
-    return hasPngSignature(buffer);
-  }
-  if (mimeType === 'image/jpeg') {
-    return hasJpegSignature(buffer);
-  }
-  return false;
-}
-
 function buildDriverDocument(rawDocument, kind, label) {
   const originalFileName = String(rawDocument?.originalFileName || '').trim();
   const mimeType = String(rawDocument?.mimeType || '')
@@ -368,7 +302,7 @@ function buildDriverDocument(rawDocument, kind, label) {
       encryptedBlob,
     },
     attachment: {
-      filename: `${kind}-${sanitizeFileName(originalFileName)}`,
+      filename: `${kind}-${sanitizeFileName(originalFileName, 'document')}`,
       content: binary,
       contentType: mimeType,
     },

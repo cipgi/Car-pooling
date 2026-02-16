@@ -4,6 +4,7 @@ import Joi from 'joi';
 import { authenticate, requireIdentityVerified } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { roundCurrency } from '../utils/currency.js';
 
 const router = express.Router();
 
@@ -18,11 +19,6 @@ const checkoutSchema = Joi.object({
     specialRequest: Joi.string().allow('').max(500).default(''),
   }).required(),
 });
-
-const roundCurrency = (value) => {
-  const normalized = Number(value || 0);
-  return Math.max(0, Number(normalized.toFixed(2)));
-};
 
 router.post(
   '/mock/checkout',

@@ -1522,8 +1522,6 @@ function AppContent() {
     const handleDeepLink = async (url) => {
       if (!url) return;
 
-      console.log("Deep link intercettato:", url);
-
       try {
         // Parsing dell'URL per estrarre i parametri
         // Su mobile l'URL sarà tipo: trentingo://auth/oauth/callback?accessToken=...
@@ -1557,7 +1555,6 @@ function AppContent() {
         }
 
         if (accessToken) {
-          console.log("Token trovato, eseguo login...");
           await handleAuthSuccess({
             token: accessToken,
             refreshToken,
@@ -9142,15 +9139,7 @@ function AuthScreen({ onOAuthLogin, onDemoLogin, loading, error }) {
             disabled={loading}
           >
             <Text style={styles.socialIcon}>🟢</Text>
-            <Text style={styles.socialText}>Google</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.socialButton, styles.uniButton]}
-            onPress={() => onOAuthLogin?.('unitn')}
-            disabled={loading}
-          >
-            <Text style={styles.socialIcon}>🎓</Text>
-            <Text style={styles.socialText}>UniTrento</Text>
+            <Text style={styles.socialText}>@unitrento</Text>
           </TouchableOpacity>
         </View>
         <TouchableOpacity
@@ -10607,10 +10596,6 @@ const styles = StyleSheet.create({
   googleButton: {
     backgroundColor: '#ecfdf3',
     borderColor: '#bbf7d0'
-  },
-  uniButton: {
-    backgroundColor: '#eef2ff',
-    borderColor: '#c7d2fe'
   },
   demoButton: {
     marginTop: 12,

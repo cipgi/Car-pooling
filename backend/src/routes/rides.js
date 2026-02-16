@@ -17,7 +17,8 @@ import {
 } from '../services/notifications.js';
 import { GOOGLE_PLACES_API_KEY } from '../config.js';
 import { REVIEW_SCORING_POLICY } from '../services/reviewAggregates.js';
-import { decryptMessageText } from '../utils/messageCrypto.js';
+import { roundCurrency } from '../utils/currency.js';
+import { serializeMessage } from '../utils/messageSerialization.js';
 
 const router = express.Router();
 
@@ -119,56 +120,6 @@ const announcementSchema = Joi.object({
   text: Joi.string().trim().min(1).max(2000).required(),
 });
 
-const AUTOMATED_MESSAGE_TYPES = new Set([
-  'system',
-  'special_request_driver_decision',
-  'special_request_passenger_decision',
-  'additional_request_submitted',
-  'additional_request_surcharge_proposed',
-  'additional_request_passenger_decision',
-  'additional_request_payment',
-]);
-
-function isAutomatedMessageType(type) {
-  return AUTOMATED_MESSAGE_TYPES.has(String(type || '').toLowerCase());
-}
-
-function sanitizeSenderLabel(value) {
-  const label = String(value || '').trim();
-  if (!label || label.includes('@') || label.toLowerCase() === 'utente') {
-    return '';
-  }
-  return label;
-}
-
-function buildSenderPayload(sender, type) {
-  if (!sender) {
-    return sender;
-  }
-  if (typeof sender !== 'object') {
-    return sender;
-  }
-  const senderId = sender._id?.toString?.() || sender._id || sender.id || null;
-  if (!senderId) {
-    return sender;
-  }
-  const senderName = isAutomatedMessageType(type)
-    ? 'bot'
-    : sanitizeSenderLabel(sender.name || sender.email) || 'Partecipante';
-  return { _id: senderId, id: senderId, name: senderName };
-}
-
-function serializeMessage(message) {
-  const raw = message?.toObject ? message.toObject() : { ...message };
-  raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
-  delete raw.textEncrypted;
-  const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
-  if (senderPayload) {
-    raw.sender = senderPayload;
-  }
-  return raw;
-}
-
 const placesAutocompleteQuerySchema = Joi.object({
   input: Joi.string().trim().min(3).max(200).required(),
   language: Joi.string().trim().lowercase().length(2).default('it'),
@@ -234,11 +185,6 @@ function computeCompositeScore(ride, from, to) {
     trust: Number(trustScore.toFixed(3)),
     score: Number(score.toFixed(3)),
   };
-}
-
-function roundCurrency(value) {
-  const normalized = Number(value || 0);
-  return Math.max(0, Number(normalized.toFixed(2)));
 }
 
 function escapeRegExp(value) {
@@ -570,10 +516,6 @@ async function ensureRideParticipant(rideId, userId) {
   });
 
   return { ride, allowed: Boolean(booking) };
-}
-
-async function syncCompletedRides() {
-  return;
 }
 
 function isSameCalendarDay(leftDate, rightDate) {
@@ -916,7 +858,6 @@ router.get(
   authenticate,
   requireIdentityVerified,
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const rides = await Ride.find({
       driverId: req.user._id,
@@ -933,7 +874,6 @@ router.get(
 router.get(
   '/public/:rideId',
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.rideId)
       .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
@@ -963,7 +903,6 @@ router.get(
   '/:rideId',
   authenticate,
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.rideId)
       .populate('driverId', 'name role driverRatingAvg driverRatingCount driverTrustScore')
@@ -983,7 +922,6 @@ router.patch(
   authenticate,
   validate(rideUpdateSchema),
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.id);
     if (!ride) {
@@ -1155,7 +1093,6 @@ router.delete(
   '/:id',
   authenticate,
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const ride = await Ride.findById(req.params.id);
     if (!ride) {
@@ -1548,7 +1485,6 @@ router.get(
   authenticate,
   validate(rideQuerySchema, 'query'),
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const { from, to, date, seats, luggage } = req.query;
 
@@ -1669,7 +1605,6 @@ router.get(
   authenticate,
   validate(messageQuerySchema, 'query'),
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const { rideId } = req.params;
     const { bookingId } = req.query;
@@ -1712,7 +1647,6 @@ router.post(
   authenticate,
   validate(messageSchema),
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const { rideId } = req.params;
     const { text, bookingId } = req.body;

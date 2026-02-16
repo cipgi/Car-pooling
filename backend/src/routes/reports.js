@@ -5,6 +5,11 @@ import Report from '../models/Report.js';
 import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import {
+  matchesMimeSignature,
+  parseBase64Payload,
+  sanitizeFileName,
+} from '../utils/binaryPayload.js';
 import { sendReportCreatedEmails } from '../services/notifications.js';
 
 const router = express.Router();
@@ -40,68 +45,6 @@ const createTicketId = () => {
   const datePrefix = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
   return `TKT-${datePrefix}-${suffix}`;
-};
-
-const parseBase64Payload = (rawValue) => {
-  if (typeof rawValue !== 'string') {
-    return null;
-  }
-
-  const trimmed = rawValue.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const payload = trimmed.startsWith('data:')
-    ? trimmed.slice(trimmed.indexOf(',') + 1)
-    : trimmed;
-  const normalized = payload.replace(/\s+/g, '');
-
-  if (!normalized || normalized.length % 4 === 1) {
-    return null;
-  }
-  if (!/^[A-Za-z0-9+/=]+$/.test(normalized)) {
-    return null;
-  }
-
-  try {
-    const decoded = Buffer.from(normalized, 'base64');
-    return decoded.length ? decoded : null;
-  } catch (_error) {
-    return null;
-  }
-};
-
-const hasPngSignature = (buffer) => {
-  if (buffer.length < 8) {
-    return false;
-  }
-  const expected = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  return expected.every((value, index) => buffer[index] === value);
-};
-
-const hasJpegSignature = (buffer) => (
-  buffer.length >= 3
-  && buffer[0] === 0xff
-  && buffer[1] === 0xd8
-  && buffer[2] === 0xff
-);
-
-const matchesMimeSignature = (mimeType, buffer) => {
-  if (mimeType === 'image/png') {
-    return hasPngSignature(buffer);
-  }
-  if (mimeType === 'image/jpeg') {
-    return hasJpegSignature(buffer);
-  }
-  return false;
-};
-
-const sanitizeFileName = (value) => {
-  if (!value) {
-    return 'allegato';
-  }
-  return String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
 };
 
 const buildReportAttachment = (rawAttachment, index) => {
@@ -142,7 +85,7 @@ const buildReportAttachment = (rawAttachment, index) => {
       sizeBytes: declaredSize,
     },
     attachment: {
-      filename: `${order}-${sanitizeFileName(originalFileName)}`,
+      filename: `${order}-${sanitizeFileName(originalFileName, 'allegato')}`,
       content: binary,
       contentType: mimeType,
     },

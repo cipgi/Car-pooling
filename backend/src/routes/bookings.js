@@ -12,7 +12,13 @@ import {
   sendBookingStatusUpdatedEmail,
   sendSpecialRequestRejectedEmail,
 } from '../services/notifications.js';
+import { roundCurrency } from '../utils/currency.js';
 import { decryptMessageText } from '../utils/messageCrypto.js';
+import {
+  isAutomatedMessageType,
+  sanitizeSenderLabel,
+  serializeMessage,
+} from '../utils/messageSerialization.js';
 
 const router = express.Router();
 
@@ -50,61 +56,6 @@ const additionalRequestProposalSchema = Joi.object({
 const additionalRequestDecisionSchema = Joi.object({
   accept: Joi.boolean().required(),
 });
-
-const AUTOMATED_MESSAGE_TYPES = new Set([
-  'system',
-  'special_request_driver_decision',
-  'special_request_passenger_decision',
-  'additional_request_submitted',
-  'additional_request_surcharge_proposed',
-  'additional_request_passenger_decision',
-  'additional_request_payment',
-]);
-
-function isAutomatedMessageType(type) {
-  return AUTOMATED_MESSAGE_TYPES.has(String(type || '').toLowerCase());
-}
-
-function sanitizeSenderLabel(value) {
-  const label = String(value || '').trim();
-  if (!label || label.includes('@') || label.toLowerCase() === 'utente') {
-    return '';
-  }
-  return label;
-}
-
-function buildSenderPayload(sender, type) {
-  if (!sender) {
-    return sender;
-  }
-  if (typeof sender !== 'object') {
-    return sender;
-  }
-  const senderId = sender._id?.toString?.() || sender._id || sender.id || null;
-  if (!senderId) {
-    return sender;
-  }
-  const senderName = isAutomatedMessageType(type)
-    ? 'bot'
-    : sanitizeSenderLabel(sender.name || sender.email) || 'Partecipante';
-  return { _id: senderId, id: senderId, name: senderName };
-}
-
-function serializeMessage(message) {
-  const raw = message?.toObject ? message.toObject() : { ...message };
-  raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
-  delete raw.textEncrypted;
-  const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
-  if (senderPayload) {
-    raw.sender = senderPayload;
-  }
-  return raw;
-}
-
-function roundCurrency(value) {
-  const normalized = Number(value || 0);
-  return Math.max(0, Number(normalized.toFixed(2)));
-}
 
 function getAdditionalRequestTotals(additionalRequests = []) {
   const source = Array.isArray(additionalRequests) ? additionalRequests : [];
@@ -191,14 +142,6 @@ function reserveRideCapacity(ride, booking) {
   return { ok: true };
 }
 
-async function syncCompletedRides() {
-  return;
-}
-
-async function markRideCompletedIfPast(ride) {
-  return ride;
-}
-
 async function ensureBookingParticipant(bookingId, userId) {
   const booking = await Booking.findById(bookingId);
 
@@ -218,7 +161,6 @@ router.get(
   authenticate,
   requireIdentityVerified,
   asyncHandler(async (req, res) => {
-    await syncCompletedRides();
 
     const scope = String(req.query.scope || '').toLowerCase();
     const filter = scope === 'chat'
@@ -687,7 +629,6 @@ router.post(
     }
 
     const ride = await Ride.findById(booking.ride);
-    await markRideCompletedIfPast(ride);
     if (!ride) {
       return res.status(404).json({ message: 'Corsa associata non trovata' });
     }
@@ -820,7 +761,6 @@ router.post(
     }
 
     const ride = await Ride.findById(booking.ride);
-    await markRideCompletedIfPast(ride);
     if (!ride) {
       return res.status(404).json({ message: 'Corsa associata non trovata' });
     }
@@ -897,7 +837,6 @@ router.post(
     }
 
     const ride = await Ride.findById(booking.ride);
-    await markRideCompletedIfPast(ride);
     if (!ride) {
       return res.status(404).json({ message: 'Corsa associata non trovata' });
     }
@@ -996,7 +935,6 @@ router.patch(
     }
 
     const ride = await Ride.findById(booking.ride);
-    await markRideCompletedIfPast(ride);
 
     if (!ride) {
       return res.status(404).json({ message: 'Corsa associata non trovata' });
