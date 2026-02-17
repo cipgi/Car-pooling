@@ -3142,7 +3142,10 @@ function AppContent() {
     }
 
     if (authToken && user?.role !== 'driver') {
-      setActionMessage(localize('Per pubblicare una corsa devi prima diventare autista.', 'You must become a driver before publishing a ride.'));
+      setActionMessage(localize(
+        'non hai un profilo abilitato! diventa un autista per pubblicare corse!',
+        'You do not have an enabled profile. Become a driver to publish rides!'
+      ));
       return;
     }
 
@@ -3183,7 +3186,10 @@ function AppContent() {
 
     try {
       if (authToken && user?.role !== 'driver') {
-        throw new Error(localize('Per pubblicare una corsa devi prima diventare autista.', 'You must become a driver before publishing a ride.'));
+        throw new Error(localize(
+          'non hai un profilo abilitato! diventa un autista per pubblicare corse!',
+          'You do not have an enabled profile. Become a driver to publish rides!'
+        ));
       }
 
       if (authToken && !isVerified) {
@@ -6293,7 +6299,11 @@ function AppContent() {
         <Animated.View style={[styles.ambientDot, styles.ambientDotTwo, { opacity: ambientDotTwoOpacity }]} />
       </View>
       <View style={styles.header}>
-        <View style={styles.brandBlock}>
+        <TouchableOpacity
+          style={styles.brandBlock}
+          onPress={() => setActiveTab('home')}
+          activeOpacity={0.85}
+        >
           <Image source={TRENTINGO_LOGO_MARK} style={styles.brandMarkImage} resizeMode="contain" />
           <View style={styles.brandTextWrap}>
             <Text style={styles.appName}>
@@ -6306,7 +6316,7 @@ function AppContent() {
             <Animated.View style={[styles.brandSpark, { transform: [{ translateY: sparkleShift }] }]} />
             <Animated.View style={[styles.brandSpark, styles.brandSparkAlt, { transform: [{ translateY: sparkleShift }] }]} />
           </View>
-        </View>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.menuButton} onPress={() => setIsBurgerMenuOpen(true)}>
           <AppIcon iconId="menu" size={20} />
         </TouchableOpacity>
@@ -7079,7 +7089,6 @@ function HomeScreen({
           <TouchableOpacity
             style={[styles.ctaButton, styles.ctaSecondary, !canOfferRide && styles.disabledButton]}
             onPress={onProposeRide}
-            disabled={!canOfferRide}
           >
             <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Offri un passaggio!', 'Offer ride')}</Text>
           </TouchableOpacity>
@@ -9138,18 +9147,25 @@ function ChatScreen({
 	                <ScrollView style={{ maxHeight: 160 }}>
                   {!announcements?.length ? <Text style={styles.subtleText}>{localize('Nessun avviso pubblicato.', 'No notices posted.')}</Text> : null}
 	                  {announcements?.map((item, index) => (
-	                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
-                    {(() => {
-                      const announcementSenderId = resolveEntityId(item?.sender)
-                        || resolveEntityId(item?.metadata?.passengerId);
-                      const announcementSenderName = sanitizeSenderLabel(item?.sender?.name)
-                        || sanitizeSenderLabel(item?.metadata?.passengerName)
-                          || localize('Autista', 'Driver');
-                      const isPassengerJoinedAnnouncement = String(item?.metadata?.event || '').toLowerCase() === 'passenger_joined';
+		                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
+	                    {(() => {
+	                      const isPassengerJoinedAnnouncement = String(item?.metadata?.event || '').toLowerCase() === 'passenger_joined';
+	                      const announcementSenderId = resolveEntityId(item?.sender);
+	                      const announcementSenderName = sanitizeSenderLabel(item?.sender?.name)
+	                        || localize('bot', 'bot');
+	                      const canOpenAnnouncementSenderProfile = Boolean(
+	                        announcementSenderId
+	                        && announcementSenderName
+	                        && String(announcementSenderName).toLowerCase() !== 'bot'
+	                      );
+	                      const joinedPassengerId = resolveEntityId(item?.metadata?.passengerId)
+	                        || resolveEntityId(item?.sender);
+	                      const joinedPassengerName = sanitizeSenderLabel(item?.metadata?.passengerName)
+	                        || localize('Passeggero', 'Passenger');
 
-                      return (
+	                      return (
                         <>
-                          {announcementSenderId ? (
+                          {canOpenAnnouncementSenderProfile ? (
                             <TouchableOpacity onPress={() => onOpenPublicProfile?.(announcementSenderId, announcementSenderName)}>
                               <Text style={styles.profileLinkText}>{announcementSenderName}</Text>
                             </TouchableOpacity>
@@ -9158,15 +9174,15 @@ function ChatScreen({
                           )}
                           {isPassengerJoinedAnnouncement ? (
                             <Text style={styles.messageText}>
-                              {announcementSenderId ? (
+                              {joinedPassengerId ? (
                                 <Text
                                   style={styles.messageInlineProfileLink}
-                                  onPress={() => onOpenPublicProfile?.(announcementSenderId, announcementSenderName)}
+                                  onPress={() => onOpenPublicProfile?.(joinedPassengerId, joinedPassengerName)}
                                 >
-                                  {announcementSenderName}
+                                  {joinedPassengerName}
                                 </Text>
                               ) : null}
-                              <Text>{announcementSenderId ? ' si è unito al viaggio!' : (item.text || '')}</Text>
+                              <Text>{joinedPassengerName ? ' si è unito al viaggio!' : (item.text || '')}</Text>
                             </Text>
                           ) : (
                             <Text style={styles.messageText}>{item.text}</Text>
