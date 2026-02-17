@@ -3141,6 +3141,11 @@ function AppContent() {
       return;
     }
 
+    if (authToken && user?.role !== 'driver') {
+      setActionMessage(localize('Per pubblicare una corsa devi prima diventare autista.', 'You must become a driver before publishing a ride.'));
+      return;
+    }
+
     if (authToken && !isVerified) {
       setActionMessage(localize('Completa la verifica del profilo per proporre una corsa.', 'Complete profile verification to propose a ride.'));
       return;
@@ -3177,6 +3182,14 @@ function AppContent() {
     setActionMessage('');
 
     try {
+      if (authToken && user?.role !== 'driver') {
+        throw new Error(localize('Per pubblicare una corsa devi prima diventare autista.', 'You must become a driver before publishing a ride.'));
+      }
+
+      if (authToken && !isVerified) {
+        throw new Error(localize('Completa la verifica del profilo per proporre una corsa.', 'Complete profile verification to propose a ride.'));
+      }
+
       if (!newRide.from.trim() || !newRide.to.trim() || !newRide.date.trim() || !newRide.time.trim()) {
         throw new Error(localize('Compila tutti i campi obbligatori.', 'Fill in all required fields.'));
       }
@@ -5582,6 +5595,8 @@ function AppContent() {
     [user]
   );
   const isVerified = useMockData ? true : identityStatus === 'verified';
+  const isDriver = user?.role === 'driver';
+  const canOfferRide = useMockData ? true : Boolean(authToken) && isDriver && isVerified;
   const limitedAccess = useMockData ? false : Boolean(authToken) && !isVerified;
 
   const currentUserId = resolveEntityId(user?._id || user?.id);
@@ -6182,6 +6197,7 @@ function AppContent() {
             todayTrips={myTodayTrips}
             nextTrips={filteredTrips}
             rideRequests={bookings}
+            canOfferRide={canOfferRide}
             tripStatusFilter={tripStatusFilter}
             onChangeTripStatusFilter={setTripStatusFilter}
             onProposeRide={handleProposeRide}
@@ -7011,6 +7027,7 @@ function HomeScreen({
   todayTrips,
   nextTrips,
   rideRequests,
+  canOfferRide,
   tripStatusFilter,
   onChangeTripStatusFilter,
   onProposeRide,
@@ -7059,7 +7076,11 @@ function HomeScreen({
           <Stat label={localize('Livello', 'Level')} value={user.stats?.level || 'Bronze'} />
         </View>
         <View style={styles.actionRow}>
-          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.ctaSecondary, !canOfferRide && styles.disabledButton]}
+            onPress={onProposeRide}
+            disabled={!canOfferRide}
+          >
             <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Offri un passaggio!', 'Offer ride')}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>

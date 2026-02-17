@@ -755,6 +755,8 @@ async function resolveCoordinates(lat, lng, placeId, address, fallback) {
 router.post(
   '/',
   authenticate,
+  requireIdentityVerified,
+  requireRole('driver'),
   validate(rideCreationSchema),
   asyncHandler(async (req, res) => {
     const {
