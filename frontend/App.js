@@ -27,7 +27,15 @@ import {
   rideRequests as mockRideRequests,
   messages as mockChatMessages,
 } from './src/data/mockData';
-import { TERMS_AND_CONDITIONS_TEXT } from './src/data/termsAndConditions';
+import {
+  TERMS_AND_CONDITIONS_TEXT_IT,
+  TERMS_AND_CONDITIONS_TEXT_EN,
+} from './src/data/termsAndConditions';
+import {
+  DRIVER_VERIFICATION_TERMS_TEXT_IT,
+  DRIVER_VERIFICATION_TERMS_TEXT_EN,
+} from './src/data/driverVerificationTerms';
+import { buildReportTermsTexts } from './src/data/reportTerms';
 import { createReviewsClient } from './src/services/reviewsClient';
 
 const DEFAULT_API_PORT = 4000;
@@ -41,14 +49,16 @@ const CHAT_MESSAGE_POLL_MS = 10000;
 const CHAT_NOTIFICATION_POLL_MS = 10000;
 const SPECIAL_REQUEST_ARCHIVE_GRACE_MS = 2 * 60 * 1000;
 const PAYMENT_METHOD_OPTIONS = [
-  { value: 'card', label: 'Carta' },
-  { value: 'paypal', label: 'PayPal' },
-  { value: 'apple_pay', label: 'Apple Pay' },
-  { value: 'google_pay', label: 'Google Pay' },
+  { value: 'card', labelIt: 'Carta', labelEn: 'Card' },
+  { value: 'paypal', labelIt: 'PayPal', labelEn: 'PayPal' },
+  { value: 'apple_pay', labelIt: 'Apple Pay', labelEn: 'Apple Pay' },
+  { value: 'google_pay', labelIt: 'Google Pay', labelEn: 'Google Pay' },
 ];
 const TRENTINGO_LOGO_MARK = require('./assets/trentingo-logo-mark.png');
-const LUGGAGE_POLICY_TEXT = `Ogni passeggero ha diritto a portare uno zaino.
+const LUGGAGE_POLICY_TEXT_IT = `Ogni passeggero ha diritto a portare uno zaino.
 Per il passeggero che desidera aggiungere anche una valigia (dimensioni massime 55x40x20 cm), è previsto un supplemento da pagare al momento della prenotazione.`;
+const LUGGAGE_POLICY_TEXT_EN = `Each passenger can bring one backpack.
+Passengers who also want to bring one suitcase (maximum size 55x40x20 cm) must pay a surcharge during booking.`;
 const WEB_DATE_INPUT_STYLE = {
   width: '100%',
   height: 42,
@@ -99,6 +109,14 @@ const getAppLanguage = () => appLanguage;
 const isEnglishLanguage = () => getAppLanguage() === 'en';
 const getAppLocale = () => APP_LOCALE_BY_LANGUAGE[getAppLanguage()] || APP_LOCALE_BY_LANGUAGE[DEFAULT_APP_LANGUAGE];
 const localize = (itText, enText) => (isEnglishLanguage() ? enText : itText);
+const pickLocalizedValue = (itValue, enValue, fallback = '') => {
+  const itText = typeof itValue === 'string' ? itValue.trim() : '';
+  const enText = typeof enValue === 'string' ? enValue.trim() : '';
+  if (isEnglishLanguage()) {
+    return enText || itText || fallback;
+  }
+  return itText || enText || fallback;
+};
 const DRIVER_VERIFICATION_MAX_DOC_BYTES = 5 * 1024 * 1024;
 const DRIVER_VERIFICATION_ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -111,51 +129,15 @@ const REPORT_ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
 ]);
+const REPORT_TERMS_VERSION = '2026-02-17';
+const REPORT_CHAT_CONTEXT_MAX_MESSAGES = 15;
 const DRIVER_VERIFICATION_PENDING_STATUSES = new Set(['submitted', 'in_review']);
 const DRIVER_VERIFICATION_DENIED_STATUSES = new Set(['denied', 'rejected']);
-const DRIVER_VERIFICATION_TERMS_TEXT = `Condizioni specifiche per l’abilitazione come Autista e per il caricamento dei documenti
-
-Le presenti condizioni disciplinano il caricamento e il trattamento dei documenti richiesti per l’abilitazione come Autista sulla piattaforma TrentinGO e integrano i Termini e Condizioni d’Uso generali già accettati dall’utente.
-
-Per poter offrire passaggi tramite l’app, l’utente è tenuto a caricare copia della patente di guida in corso di validità, copia della polizza assicurativa del veicolo, nonché gli ulteriori dati richiesti (ad esempio numero di targa e carta di circolazione, ove previsto). Tali informazioni costituiscono dati personali ai sensi del Regolamento (UE) 2016/679 (GDPR) e della normativa nazionale applicabile.
-
-I documenti forniti sono trattati esclusivamente per le finalità di verifica dell’idoneità alla guida, della validità dell’assicurazione e dell’abilitazione del profilo Autista, nonché per finalità di prevenzione di frodi e per l’adempimento di eventuali obblighi di legge. I dati non saranno utilizzati per finalità commerciali o promozionali.
-
-La trasmissione dei documenti avviene tramite connessione protetta e cifrata. I file caricati sono archiviati in forma cifrata e sono accessibili esclusivamente al personale autorizzato incaricato della verifica. Ogni accesso ai documenti è tracciato. Il trattamento avviene nel rispetto dei principi di minimizzazione, necessità e riservatezza previsti dal GDPR.
-
-La verifica dei documenti è effettuata manualmente. L’abilitazione come Autista non è automatica ed è subordinata all’esito positivo del controllo. In caso di documentazione incompleta, non leggibile o non conforme, potrà essere richiesto l’invio di integrazioni o la richiesta potrà essere respinta. L’esito della verifica sarà comunicato all’utente tramite notifica in-app o email.
-
-I documenti saranno conservati per il tempo strettamente necessario alla verifica e, in caso di approvazione, per la durata dell’abilitazione come Autista, fatti salvi eventuali obblighi di conservazione previsti dalla legge o esigenze di tutela in sede giudiziaria. In caso di revoca dell’abilitazione o cancellazione dell’account, i documenti saranno eliminati, salvo obblighi normativi contrari.
-
-L’utente dichiara sotto la propria responsabilità che i documenti caricati sono autentici, veritieri, aggiornati e riferiti alla propria persona e al veicolo utilizzato. L’invio di documentazione falsa, alterata o non valida comporta il rigetto immediato della richiesta, la possibile sospensione o cancellazione dell’account e l’eventuale segnalazione alle autorità competenti nei casi previsti dalla legge.
-
-L’abilitazione come Autista non costituisce certificazione pubblica né garanzia permanente della validità dei documenti nel tempo. L’utente si impegna a comunicare tempestivamente eventuali sospensioni, revoche o scadenze relative alla patente o all’assicurazione.
-
-Il consenso al trattamento dei documenti può essere revocato in qualsiasi momento, fermo restando che tale revoca comporterà l’impossibilità di ottenere o mantenere lo status di Autista e la disattivazione delle relative funzionalità.
-
-Procedendo con il caricamento dei documenti, l’utente dichiara di aver letto e compreso le presenti condizioni e presta consenso esplicito al trattamento dei dati personali per le finalità sopra indicate.`;
-const REPORT_TERMS_TEXT = `Il sistema di segnalazione (di seguito “Report”) consente agli utenti di TrentinGO di comunicare comportamenti scorretti, violazioni dei Termini e Condizioni, problemi tecnici, incidenti o altre situazioni rilevanti relative all’utilizzo della piattaforma o allo svolgimento di un viaggio.
-
-L’invio di un Report deve avvenire in buona fede, in modo veritiero, circostanziato e pertinente ai fatti. L’utente si assume la piena responsabilità del contenuto della segnalazione trasmessa.
-
-Non è consentito utilizzare il sistema di Report per:
-• inviare segnalazioni false o strumentali;
-• formulare accuse diffamatorie o non verificabili;
-• inserire contenuti offensivi, discriminatori o lesivi della dignità altrui;
-• comunicare informazioni non pertinenti rispetto all’oggetto della segnalazione;
-• esercitare pressioni indebite su altri utenti.
-
-Ogni segnalazione viene registrata nel sistema con data e ora di invio e può essere esaminata dal personale autorizzato incaricato della gestione dei ticket. TrentinGO si riserva il diritto di valutare autonomamente la fondatezza delle segnalazioni ricevute e di adottare, ove necessario, provvedimenti nei confronti degli utenti coinvolti, quali richiami, sospensioni o cancellazioni dell’account, nel rispetto dei Termini e della normativa applicabile.
-
-Le segnalazioni sono trattate in modo riservato. I dati personali contenuti nel Report sono trattati esclusivamente per la gestione della segnalazione, per la tutela della sicurezza della piattaforma e per l’adempimento di eventuali obblighi di legge, in conformità al Regolamento (UE) 2016/679 (GDPR) e alla normativa nazionale vigente. I dati non saranno utilizzati per finalità commerciali.
-
-Qualora la segnalazione riguardi comportamenti potenzialmente illeciti o incidenti gravi, TrentinGO potrà, nei casi previsti dalla legge, collaborare con le autorità competenti fornendo le informazioni richieste.
-
-L’utente prende atto che l’invio di un Report non garantisce automaticamente l’adozione di un provvedimento nei confronti dell’utente segnalato. Ogni decisione sarà presa a seguito di una valutazione interna, eventualmente anche dopo aver ascoltato le parti coinvolte.
-
-L’uso abusivo o reiteratamente infondato del sistema di segnalazione può comportare la sospensione o la cancellazione dell’account dell’utente che ne abbia fatto uso improprio.
-
-Procedendo con l’invio della segnalazione, l’utente dichiara di aver letto e compreso le presenti condizioni e conferma che le informazioni fornite sono veritiere e complete secondo la propria conoscenza.`;
+const DRIVER_VERIFICATION_TERMS = {
+  it: DRIVER_VERIFICATION_TERMS_TEXT_IT,
+  en: DRIVER_VERIFICATION_TERMS_TEXT_EN,
+};
+const REPORT_TERMS = buildReportTermsTexts(REPORT_CHAT_CONTEXT_MAX_MESSAGES);
 
 const MUSIC_GENRE_OPTIONS = [
   'Rock/Indie',
@@ -319,12 +301,12 @@ const readFileAsBase64 = file => (
       const result = typeof reader.result === 'string' ? reader.result : '';
       const base64Data = result.includes(',') ? result.split(',')[1] : '';
       if (!base64Data) {
-        reject(new Error('Impossibile leggere il file selezionato'));
+        reject(new Error(localize('Impossibile leggere il file selezionato', 'Unable to read the selected file')));
         return;
       }
       resolve(base64Data);
     };
-    reader.onerror = () => reject(new Error('Errore durante la lettura del file'));
+    reader.onerror = () => reject(new Error(localize('Errore durante la lettura del file', 'Error while reading the file')));
     reader.readAsDataURL(file);
   })
 );
@@ -670,6 +652,7 @@ const tabs = [
 ];
 const menuItems = [
   { id: 'driver-verification', icon: 'driver-verification' },
+  { id: 'terms', icon: 'terms' },
   { id: 'faq', icon: 'faq' },
   { id: 'report', icon: 'report' },
   { id: 'feedback', icon: 'feedback' },
@@ -691,6 +674,9 @@ const createDefaultReportForm = () => ({
   description: '',
   attachments: [],
   termsAccepted: false,
+  includeChatMessages: false,
+  chatDisclosureAccepted: false,
+  chatContextType: 'booking',
 });
 const createDefaultFeedbackForm = () => ({
   rating: 0,
@@ -732,6 +718,7 @@ const getTabLabel = tabId => {
 };
 
 const getMenuLabel = (itemId, language) => {
+  if (itemId === 'terms') return localize('Termini e condizioni', 'Terms and conditions');
   if (itemId === 'faq') return 'FAQ';
   if (itemId === 'report') return localize('Segnalazioni', 'Reports');
   if (itemId === 'feedback') return localize('Aiutaci a migliorare', 'Help us improve');
@@ -760,6 +747,7 @@ const getIconFallbackLabel = (iconId = '') => {
     rewards: 'R',
     chat: 'C',
     profile: 'P',
+    terms: 'TC',
     faq: '?',
     report: '!',
     'rewards-history': 'RH',
@@ -820,6 +808,16 @@ const renderIconGlyph = iconId => {
           <circle cx="12" cy="12" r="8.5" />
           <path d="M9.5 9.5C9.8 8 11 7 12.5 7C14.2 7 15.5 8.1 15.5 9.6C15.5 11 14.7 11.7 13.8 12.3C13 12.8 12.5 13.3 12.5 14.3" />
           <path d="M12.5 17.5L12.5 17.5" />
+        </>
+      );
+    case 'terms':
+      return (
+        <>
+          <path d="M7 4.5H17L20 7.5V19.5H7V4.5Z" />
+          <path d="M17 4.5V8H20" />
+          <path d="M10 11H17" />
+          <path d="M10 14H17" />
+          <path d="M10 17H15" />
         </>
       );
     case 'report':
@@ -953,6 +951,15 @@ const getReportTypeLabel = value => {
 const normalizeReportItem = report => {
   const createdAt = report?.createdAt || new Date().toISOString();
   const resolvedDate = typeof report?.date === 'string' ? report.date : createdAt.slice(0, 10);
+  const rawMetadata = report?.metadata && typeof report.metadata === 'object'
+    ? report.metadata
+    : {};
+  const rawChatContext = rawMetadata?.chatContext && typeof rawMetadata.chatContext === 'object'
+    ? rawMetadata.chatContext
+    : {};
+  const rawTermsAcceptance = rawMetadata?.termsAcceptance && typeof rawMetadata.termsAcceptance === 'object'
+    ? rawMetadata.termsAcceptance
+    : {};
   const resolvedAttachments = Array.isArray(report?.attachments)
     ? report.attachments
       .map((item, index) => ({
@@ -977,6 +984,22 @@ const normalizeReportItem = report => {
     createdAt,
     updatedAt: report?.updatedAt || createdAt,
     statusHistory: Array.isArray(report?.statusHistory) ? report.statusHistory : [],
+    metadata: {
+      termsAcceptance: {
+        acceptedAt: rawTermsAcceptance?.acceptedAt || null,
+        version: rawTermsAcceptance?.version || '',
+        chatDisclosureAccepted: Boolean(rawTermsAcceptance?.chatDisclosureAccepted),
+      },
+      chatContext: {
+        includedByUser: Boolean(rawChatContext?.includedByUser),
+        contextType: rawChatContext?.contextType || null,
+        bookingId: rawChatContext?.bookingId || null,
+        rideId: rawChatContext?.rideId || null,
+        routeLabel: rawChatContext?.routeLabel || '',
+        messageCount: Number(rawChatContext?.messageCount || 0),
+        maxMessages: Number(rawChatContext?.maxMessages || REPORT_CHAT_CONTEXT_MAX_MESSAGES),
+      },
+    },
   };
 };
 
@@ -1387,14 +1410,16 @@ const getRewardPoints = reward => {
 
 const normalizeRewardItem = (reward, index = 0) => {
   const fallbackId = `reward-${index + 1}`;
-  const title =
-    (typeof reward?.title === 'string' && reward.title.trim()) ||
-    (typeof reward?.nomePremio === 'string' && reward.nomePremio.trim()) ||
-    `Premio ${index + 1}`;
-  const description =
-    (typeof reward?.description === 'string' && reward.description.trim()) ||
-    (typeof reward?.descrizione === 'string' && reward.descrizione.trim()) ||
-    '';
+  const title = pickLocalizedValue(
+    reward?.nomePremio || reward?.titleIt || reward?.nameIt || reward?.title || reward?.name,
+    reward?.nomePremioEn || reward?.titleEn || reward?.nameEn,
+    localize(`Premio ${index + 1}`, `Reward ${index + 1}`)
+  );
+  const description = pickLocalizedValue(
+    reward?.descrizione || reward?.descriptionIt || reward?.description,
+    reward?.descrizioneEn || reward?.descriptionEn,
+    ''
+  );
   const pointsRequired = getRewardPoints(reward);
 
   return {
@@ -1423,9 +1448,13 @@ const normalizeRewardHistoryItem = (item, index = 0) => {
   return {
     id: item?._id || item?.id || `reward-history-${index + 1}`,
     transactionId: item?.transactionId || `RTX-${index + 1}`,
-    userName: user?.name || item?.userName || 'Utente',
-    userEmail: user?.email || item?.userEmail || 'Email non disponibile',
-    rewardName: reward?.name || item?.rewardName || 'Premio',
+    userName: user?.name || item?.userName || localize('Utente', 'User'),
+    userEmail: user?.email || item?.userEmail || localize('Email non disponibile', 'Email not available'),
+    rewardName: pickLocalizedValue(
+      reward?.nameIt || item?.rewardName,
+      reward?.nameEn || item?.rewardNameEn,
+      localize('Premio', 'Reward')
+    ),
     pointsSpent: Number.isFinite(pointsSpent) ? pointsSpent : 0,
     balanceAfter: Number.isFinite(balanceAfter) ? balanceAfter : 0,
     createdAt: item?.createdAt || new Date().toISOString(),
@@ -1522,7 +1551,7 @@ const deriveTierProgress = source => {
 const getDefaultRewardsState = () => ({
   balance: Number(mockRewards?.balance || 0),
   status: mockRewards?.status || 'Bronze',
-  historyLink: mockRewards?.historyLink || 'Vedi Storico',
+  historyLink: mockRewards?.historyLink || localize('Vedi storico', 'View history'),
   items: normalizeRewardItems(mockRewards?.items),
   history: normalizeRewardHistoryItems(mockRewards?.history),
   tierProgress: deriveTierProgress({
@@ -1547,7 +1576,7 @@ const mergeRewardsState = (baseState, payload) => {
       ? Number(payload.balance)
       : baseState.balance,
     status: payload?.status || mergedTierProgress.currentTier || baseState.status || 'Bronze',
-    historyLink: payload?.historyLink || baseState.historyLink || 'Vedi Storico',
+    historyLink: payload?.historyLink || baseState.historyLink || localize('Vedi storico', 'View history'),
     items: hasItems ? remoteItems : baseState.items,
     history: hasHistory ? remoteHistory : (baseState.history || []),
     tierProgress: mergedTierProgress,
@@ -1573,7 +1602,7 @@ function AppContent() {
   const [rewards, setRewards] = useState({
     balance: 0,
     status: 'Bronze',
-    historyLink: 'Vedi Storico',
+    historyLink: localize('Vedi storico', 'View history'),
     items: [],
     history: [],
     tierProgress: deriveTierProgress({ totalAccumulatedPoints: 0 }),
@@ -1776,7 +1805,7 @@ function AppContent() {
 
         if (error) {
           setAuthError(decodeURIComponent(error));
-          Alert.alert("Errore Login", decodeURIComponent(error));
+          Alert.alert(localize('Errore login', 'Login error'), decodeURIComponent(error));
           return;
         }
 
@@ -1883,6 +1912,8 @@ function AppContent() {
     async (path, options = {}, config = {}) => {
       const headers = {
         'Content-Type': 'application/json',
+        'X-App-Language': getAppLanguage(),
+        'Accept-Language': getAppLanguage(),
         ...(options.headers || {})
       };
       if (authToken && !config.skipAuth) {
@@ -1897,7 +1928,11 @@ function AppContent() {
       if (response.status === 401 && refreshToken && !config.retry) {
         const refreshResponse = await fetch(`${API_BASE}/auth/refresh`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-App-Language': getAppLanguage(),
+            'Accept-Language': getAppLanguage(),
+          },
           body: JSON.stringify({ refreshToken })
         });
         const refreshText = await refreshResponse.text();
@@ -1927,7 +1962,7 @@ function AppContent() {
       }
 
       if (!response.ok) {
-        const message = payload?.message || `Errore ${response.status}`;
+        const message = payload?.message || localize(`Errore ${response.status}`, `Error ${response.status}`);
         const error = new Error(message);
         error.status = response.status;
         error.payload = payload;
@@ -1942,10 +1977,10 @@ function AppContent() {
   const reviewsClient = useMemo(() => createReviewsClient({ request: apiFetch }), [apiFetch]);
 
   const deriveReviewModerationLabel = useCallback((status) => {
-    if (status === 'published') return 'pubblicata';
-    if (status === 'pending' || status === 'flagged') return 'in verifica';
-    if (status === 'removed') return 'rimossa';
-    return 'in verifica';
+    if (status === 'published') return localize('pubblicata', 'published');
+    if (status === 'pending' || status === 'flagged') return localize('in verifica', 'under review');
+    if (status === 'removed') return localize('rimossa', 'removed');
+    return localize('in verifica', 'under review');
   }, []);
 
   const fetchDriverReviewsData = useCallback(async (driverId) => {
@@ -1960,7 +1995,7 @@ function AppContent() {
       const payload = await reviewsClient.getDriverReviews(driverId, { limit: DRIVER_RECENT_REVIEWS_LIMIT });
       setDriverReviewsSummary(prev => ({ ...prev, [driverId]: payload?.summary || null }));
     } catch (error) {
-      setDriverReviewsError(error.message || 'Impossibile caricare le recensioni del driver.');
+      setDriverReviewsError(error.message || localize('Impossibile caricare le recensioni del driver.', 'Unable to load driver reviews.'));
     } finally {
       setDriverReviewsLoading(false);
     }
@@ -2037,14 +2072,14 @@ function AppContent() {
       const ridesData = ridesResult.value?.rides ?? ridesResult.value ?? [];
       normalizedPublicRides = Array.isArray(ridesData) ? ridesData.map(normalizeRide) : [];
     } else {
-      setDataError(prev => prev || ridesResult.reason?.message || 'Impossibile caricare le corse');
+      setDataError(prev => prev || ridesResult.reason?.message || localize('Impossibile caricare le corse', 'Unable to load rides'));
     }
 
     if (myRidesResult.status === 'fulfilled') {
       const myRidesData = myRidesResult.value?.rides ?? myRidesResult.value ?? [];
       normalizedMyRides = Array.isArray(myRidesData) ? myRidesData.map(normalizeRide) : [];
     } else {
-      setDataError(prev => prev || myRidesResult.reason?.message || 'Impossibile caricare i tuoi viaggi');
+      setDataError(prev => prev || myRidesResult.reason?.message || localize('Impossibile caricare i tuoi viaggi', 'Unable to load your trips'));
     }
 
     const ridesMap = new Map();
@@ -2078,7 +2113,7 @@ function AppContent() {
       setBookings(normalizedBookings);
     } else {
       setBookings([]);
-      setDataError(prev => prev || bookingsResult.reason?.message || 'Impossibile caricare le prenotazioni');
+      setDataError(prev => prev || bookingsResult.reason?.message || localize('Impossibile caricare le prenotazioni', 'Unable to load bookings'));
     }
 
     if (chatBookingsResult.status === 'fulfilled') {
@@ -2087,7 +2122,7 @@ function AppContent() {
       setChatBookings(normalizedChatBookings);
     } else {
       setChatBookings([]);
-      setDataError(prev => prev || chatBookingsResult.reason?.message || 'Impossibile caricare le chat prenotazioni');
+      setDataError(prev => prev || chatBookingsResult.reason?.message || localize('Impossibile caricare le chat prenotazioni', 'Unable to load booking chats'));
     }
 
     if (profileResult.status === 'fulfilled' && profileResult.value?.user) {
@@ -2153,7 +2188,7 @@ function AppContent() {
     if (rewardsResult.status === 'fulfilled') {
       setRewards(prev => mergeRewardsState(prev, rewardsResult.value));
     } else {
-      setDataError(prev => prev || rewardsResult.reason?.message || 'Impossibile caricare i premi');
+      setDataError(prev => prev || rewardsResult.reason?.message || localize('Impossibile caricare i premi', 'Unable to load rewards'));
     }
 
     setDataLoading(false);
@@ -2236,7 +2271,7 @@ function AppContent() {
       setChatBookings(normalizedChatBookings);
     } catch (error) {
       if (!silent) {
-        setDataError(prev => prev || error.message || 'Impossibile caricare le chat prenotazioni');
+        setDataError(prev => prev || error.message || localize('Impossibile caricare le chat prenotazioni', 'Unable to load booking chats'));
       }
     }
   }, [apiFetch, authToken, useMockData]);
@@ -2309,7 +2344,7 @@ function AppContent() {
       setChatAnnouncements(Array.isArray(payload) ? payload : []);
       fetchChatNotifications({ silent: true });
     } catch (error) {
-      setChatAnnouncementsError(error.message || 'Impossibile caricare gli avvisi');
+      setChatAnnouncementsError(error.message || localize('Impossibile caricare gli avvisi', 'Unable to load notices'));
     } finally {
       setChatAnnouncementsLoading(false);
     }
@@ -2333,7 +2368,7 @@ function AppContent() {
       setChatMessages(Array.isArray(payload) ? payload : []);
       fetchChatNotifications({ silent: true });
     } catch (error) {
-      setChatError(error.message || 'Impossibile caricare i messaggi');
+      setChatError(error.message || localize('Impossibile caricare i messaggi', 'Unable to load messages'));
     } finally {
       setChatLoading(false);
     }
@@ -2389,7 +2424,7 @@ function AppContent() {
   const handleAuthSuccess = async payload => {
     const token = payload?.token || payload?.accessToken;
     if (!token) {
-      throw new Error('Token non ricevuto dal server.');
+      throw new Error(localize('Token non ricevuto dal server.', 'Token not received from server.'));
     }
     const savedTermsAccepted = await storage.getItem(TERMS_ACCEPTED_KEY);
     setUseMockData(false);
@@ -2459,13 +2494,13 @@ function AppContent() {
           await handleAuthSuccess(result.params);
           return;
         }
-        throw new Error('Risposta OAuth incompleta.');
+        throw new Error(localize('Risposta OAuth incompleta.', 'Incomplete OAuth response.'));
       }
       if (result.type === 'dismiss' || result.type === 'cancel') {
-        throw new Error('Accesso annullato.');
+        throw new Error(localize('Accesso annullato.', 'Login cancelled.'));
       }
     } catch (error) {
-      setAuthError(error.message || 'Accesso non riuscito');
+      setAuthError(error.message || localize('Accesso non riuscito', 'Login failed'));
     } finally {
       setAuthLoading(false);
     }
@@ -2622,8 +2657,10 @@ function AppContent() {
   }, []);
 
   const confirmDriverVerificationSubmit = async () => {
-    const message =
-      'i documenti inseriti sono corretti? è possibile avere solo una richiesta attiva alla volta.';
+    const message = localize(
+      'I documenti inseriti sono corretti? È possibile avere solo una richiesta attiva alla volta.',
+      'Are the uploaded documents correct? You can have only one active request at a time.'
+    );
 
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
       return window.confirm(message);
@@ -2631,11 +2668,11 @@ function AppContent() {
 
     return new Promise(resolve => {
       Alert.alert(
-        'Conferma invio',
+        localize('Conferma invio', 'Confirm submission'),
         message,
         [
-          { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-          { text: 'Conferma', onPress: () => resolve(true) },
+          { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+          { text: localize('Conferma', 'Confirm'), onPress: () => resolve(true) },
         ]
       );
     });
@@ -2653,16 +2690,22 @@ function AppContent() {
     const currentIdentityStatus =
       user?.verification?.identityStatus || user?.identityStatus || 'unverified';
 
-    if (DRIVER_VERIFICATION_PENDING_STATUSES.has(driverVerification?.status)) {
+    if (currentIdentityStatus === 'verified' && user?.role === 'driver') {
       showDialog(
-        'Richiesta già inviata',
-        'la richiesta è stata già inviata. Possono volerci fino a 48h per la verifica dei documenti da parte di un nostro operatore'
+        localize('Profilo già verificato', 'Profile already verified'),
+        localize('Il tuo profilo è già abilitato come autista.', 'Your profile is already enabled as driver.')
       );
       return;
     }
 
-    if (currentIdentityStatus === 'verified' && user?.role === 'driver') {
-      showDialog('Profilo già verificato', 'Il tuo profilo è già abilitato come autista.');
+    if (DRIVER_VERIFICATION_PENDING_STATUSES.has(driverVerification?.status)) {
+      showDialog(
+        localize('Richiesta già inviata', 'Request already submitted'),
+        localize(
+          'La richiesta è già stata inviata. La verifica documenti può richiedere fino a 48h.',
+          'The request has already been sent. Document verification can take up to 48h.'
+        )
+      );
       return;
     }
 
@@ -2682,8 +2725,8 @@ function AppContent() {
   const pickDriverVerificationFile = async field => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       showDialog(
-        'Upload non disponibile',
-        "Il caricamento documenti è disponibile dalla versione web dell'app."
+        localize('Upload non disponibile', 'Upload unavailable'),
+        localize("Il caricamento documenti è disponibile dalla versione web dell'app.", 'Document upload is available in the web app.')
       );
       return;
     }
@@ -2702,16 +2745,16 @@ function AppContent() {
 
       if (!DRIVER_VERIFICATION_ALLOWED_MIME_TYPES.has(mimeType)) {
         showDialog(
-          'Formato non valido',
-          'Sono consentiti solo file PDF, PNG o JPEG.'
+          localize('Formato non valido', 'Invalid format'),
+          localize('Sono consentiti solo file PDF, PNG o JPEG.', 'Only PDF, PNG or JPEG files are allowed.')
         );
         return;
       }
 
       if (selectedFile.size > DRIVER_VERIFICATION_MAX_DOC_BYTES) {
         showDialog(
-          'File troppo grande',
-          'Ogni documento deve essere al massimo 5 MB.'
+          localize('File troppo grande', 'File too large'),
+          localize('Ogni documento deve essere al massimo 5 MB.', 'Each document must be at most 5 MB.')
         );
         return;
       }
@@ -2728,7 +2771,10 @@ function AppContent() {
           },
         }));
       } catch (error) {
-        showDialog('Errore', error.message || 'Impossibile leggere il file selezionato.');
+        showDialog(
+          localize('Errore', 'Error'),
+          error.message || localize('Impossibile leggere il file selezionato.', 'Unable to read the selected file.')
+        );
       }
     };
 
@@ -2742,15 +2788,21 @@ function AppContent() {
   const handleSubmitDriverVerification = async () => {
     if (!driverVerificationForm.licenseDocument || !driverVerificationForm.rcAutoCoverageDocument) {
       showDialog(
-        'Documenti mancanti',
-        'Carica sia la patente sia il documento attestante copertura RC Auto valida.'
+        localize('Documenti mancanti', 'Missing documents'),
+        localize(
+          'Carica sia la patente sia il documento attestante copertura RC Auto valida.',
+          'Upload both the driving license and a valid RC Auto coverage document.'
+        )
       );
       return;
     }
     if (!driverVerificationForm.termsAccepted) {
       showDialog(
-        'Consenso richiesto',
-        'Per inviare i documenti devi accettare i termini e condizioni dedicati agli autisti.'
+        localize('Consenso richiesto', 'Consent required'),
+        localize(
+          'Per inviare i documenti devi accettare i termini e condizioni dedicati agli autisti.',
+          'To submit documents, you must accept the driver terms and conditions.'
+        )
       );
       return;
     }
@@ -2778,11 +2830,17 @@ function AppContent() {
       setDriverVerificationTermsModalVisible(false);
       resetDriverVerificationForm();
       showDialog(
-        'Richiesta inviata',
-        'Documenti inviati correttamente. La verifica può richiedere fino a 48h.'
+        localize('Richiesta inviata', 'Request submitted'),
+        localize(
+          'Documenti inviati correttamente. La verifica può richiedere fino a 48h.',
+          'Documents submitted successfully. Verification can take up to 48h.'
+        )
       );
     } catch (error) {
-      showDialog('Errore', error.message || 'Impossibile inviare la richiesta.');
+      showDialog(
+        localize('Errore', 'Error'),
+        error.message || localize('Impossibile inviare la richiesta.', 'Unable to submit the request.')
+      );
     } finally {
       setDriverVerificationSubmitting(false);
     }
@@ -2790,9 +2848,14 @@ function AppContent() {
 
   // Funzione per eliminare l'account (DEV) - Versione Compatibile Web/Mobile
   const handleDeleteAccount = async () => {
+    if (accountDeleteLoading) {
+      return;
+    }
+
     // Definiamo l'azione di cancellazione
     const performDelete = async () => {
-      setActionMessage('Cancellazione account...');
+      setAccountDeleteLoading(true);
+      setActionMessage(localize('Cancellazione account...', 'Deleting account...'));
       try {
         await apiFetch('/auth/me', { method: 'DELETE' });
         await storage.removeItem(TERMS_ACCEPTED_KEY);
@@ -2801,36 +2864,62 @@ function AppContent() {
         await handleLogout();
         // Su web usiamo un semplice alert, su mobile Alert.alert
         if (Platform.OS === 'web') {
-          window.alert("Account cancellato.");
+          window.alert(localize('Account cancellato.', 'Account deleted.'));
         } else {
-          Alert.alert("Fatto", "Account cancellato.");
+          Alert.alert(localize('Fatto', 'Done'), localize('Account cancellato.', 'Account deleted.'));
         }
       } catch (error) {
-        if (Platform.OS === 'web') {
-          window.alert(`Errore: ${error.message}`);
-        } else {
-          Alert.alert("Errore", error.message);
+        const statusCode = Number(error?.status || 0);
+        const shouldForceLogout = statusCode >= 500;
+        const fallbackMessage = localize(
+          'Il server ha restituito un errore durante la cancellazione. Sei stato disconnesso per sicurezza.',
+          'The server returned an error while deleting the account. You were logged out for safety.'
+        );
+        const defaultErrorMessage = localize('Impossibile eliminare l\'account.', 'Unable to delete the account.');
+        const message = shouldForceLogout
+          ? fallbackMessage
+          : (error.message || defaultErrorMessage);
+
+        if (shouldForceLogout) {
+          setTermsReady(true);
+          await handleLogout();
         }
-        setActionMessage('');
+
+        if (Platform.OS === 'web') {
+          window.alert(message);
+        } else {
+          Alert.alert(localize('Errore', 'Error'), message);
+        }
+        if (!shouldForceLogout) {
+          setActionMessage('');
+        }
+      } finally {
+        setAccountDeleteLoading(false);
       }
     };
 
     // Logica diversa per Web vs Mobile
     if (Platform.OS === 'web') {
       // Su Web usiamo il confirm nativo del browser
-      if (window.confirm("Elimina Account\n\nSei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.")) {
+      if (window.confirm(localize(
+        "Elimina Account\n\nSei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.",
+        "Delete account\n\nAre you sure? This action deletes your account, removes personal data, and closes active sessions."
+      ))) {
         await performDelete();
       }
     } else {
       // Su Mobile usiamo l'Alert nativo bello
       Alert.alert(
-        "Elimina Account",
-        "Sei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.",
+        localize('Elimina account', 'Delete account'),
+        localize(
+          'Sei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.',
+          'Are you sure? This action deletes your account, removes personal data, and closes active sessions.'
+        ),
         [
-          { text: "Annulla", style: "cancel" },
+          { text: localize('Annulla', 'Cancel'), style: 'cancel' },
           {
-            text: "Elimina",
-            style: "destructive",
+            text: localize('Elimina', 'Delete'),
+            style: 'destructive',
             onPress: performDelete
           }
         ]
@@ -2844,33 +2933,41 @@ function AppContent() {
     }
     setIsBurgerMenuOpen(false);
     if (useMockData) {
-      showDialog('Export non disponibile', 'La demo non supporta l’esportazione dati.');
+      showDialog(
+        localize('Export non disponibile', 'Export unavailable'),
+        localize('La demo non supporta l’esportazione dati.', 'Demo mode does not support data export.')
+      );
       return;
     }
     if (!authToken) {
-      showDialog('Errore', 'Devi effettuare il login per esportare i dati.');
+      showDialog(localize('Errore', 'Error'), localize('Devi effettuare il login per esportare i dati.', 'You must log in to export data.'));
       return;
     }
     if (Platform.OS !== 'web') {
-      showDialog('Export non disponibile', 'Apri la versione web per scaricare lo ZIP con i CSV.');
+      showDialog(
+        localize('Export non disponibile', 'Export unavailable'),
+        localize('Apri la versione web per scaricare lo ZIP con i CSV.', 'Open the web app to download the ZIP with CSV files.')
+      );
       return;
     }
 
     setDataExportLoading(true);
-    setActionMessage('Esportazione dati in corso...');
+    setActionMessage(localize('Esportazione dati in corso...', 'Exporting data...'));
 
     try {
       const response = await fetch(`${API_BASE}/auth/me/export`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${authToken}`,
+          'X-App-Language': getAppLanguage(),
+          'Accept-Language': getAppLanguage(),
         },
       });
 
       const contentType = response.headers.get('content-type') || '';
       if (!response.ok) {
         const rawText = await response.text();
-        let errorMessage = 'Impossibile esportare i dati.';
+        let errorMessage = localize('Impossibile esportare i dati.', 'Unable to export data.');
         if (contentType.includes('application/json')) {
           try {
             const payload = rawText ? JSON.parse(rawText) : null;
@@ -2896,9 +2993,12 @@ function AppContent() {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      showDialog('Esportazione completata', 'Lo ZIP con i CSV è stato scaricato.');
+      showDialog(
+        localize('Esportazione completata', 'Export completed'),
+        localize('Lo ZIP con i CSV è stato scaricato.', 'The ZIP file with CSV data has been downloaded.')
+      );
     } catch (error) {
-      showDialog('Errore', error.message || 'Impossibile esportare i dati.');
+      showDialog(localize('Errore', 'Error'), error.message || localize('Impossibile esportare i dati.', 'Unable to export data.'));
     } finally {
       setActionMessage('');
       setDataExportLoading(false);
@@ -2915,7 +3015,7 @@ function AppContent() {
     }
     idleTimerRef.current = setInterval(() => {
       if (Date.now() - lastActiveAt > IDLE_TIMEOUT_MS) {
-        setAuthError('Sessione terminata per inattività.');
+        setAuthError(localize('Sessione terminata per inattività.', 'Session ended due to inactivity.'));
         handleLogout();
       }
     }, 30000);
@@ -2936,7 +3036,7 @@ function AppContent() {
   }, [activeTab]);
 
   const showLuggagePolicyInfo = useCallback(() => {
-    showDialog('Info valigie', LUGGAGE_POLICY_TEXT);
+    showDialog(localize('Info valigie', 'Luggage info'), localize(LUGGAGE_POLICY_TEXT_IT, LUGGAGE_POLICY_TEXT_EN));
   }, []);
 
   const handleEditRide = useCallback((trip) => {
@@ -2947,7 +3047,10 @@ function AppContent() {
     const tripDate = trip.rawDate ? new Date(trip.rawDate) : new Date(`${trip.date || ''}T${trip.time || '00:00'}:00`);
     const remainingHours = (tripDate.getTime() - Date.now()) / (1000 * 60 * 60);
     if (!Number.isFinite(remainingHours) || remainingHours < 2) {
-      showDialog('Modifica non consentita', 'Puoi modificare la corsa solo fino a 2 ore prima della partenza.');
+      showDialog(
+        localize('Modifica non consentita', 'Edit not allowed'),
+        localize('Puoi modificare la corsa solo fino a 2 ore prima della partenza.', 'You can edit the ride only up to 2 hours before departure.')
+      );
       return;
     }
 
@@ -2983,19 +3086,25 @@ function AppContent() {
 
     const rideId = trip._id || trip.id;
     if (!rideId) {
-      showDialog('Errore', 'ID corsa non valido.');
+      showDialog(localize('Errore', 'Error'), localize('ID corsa non valido.', 'Invalid ride ID.'));
       return;
     }
 
     const confirmed = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm('Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.')
+      ? window.confirm(localize(
+          'Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.',
+          'Confirm ride cancellation? Passengers will be notified by email.'
+        ))
       : await new Promise(resolve => {
           Alert.alert(
-            'Cancella corsa',
-            'Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.',
+            localize('Cancella corsa', 'Delete ride'),
+            localize(
+              'Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.',
+              'Confirm ride cancellation? Passengers will be notified by email.'
+            ),
             [
-              { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-              { text: 'Cancella', style: 'destructive', onPress: () => resolve(true) },
+              { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+              { text: localize('Cancella', 'Delete'), style: 'destructive', onPress: () => resolve(true) },
             ]
           );
         });
@@ -3006,10 +3115,10 @@ function AppContent() {
 
     try {
       await apiFetch(`/rides/${rideId}`, { method: 'DELETE' });
-      setActionMessage('Corsa cancellata con successo.');
+      setActionMessage(localize('Corsa cancellata con successo.', 'Ride deleted successfully.'));
       await loadData();
     } catch (error) {
-      showDialog('Errore', error.message || 'Impossibile cancellare la corsa.');
+      showDialog(localize('Errore', 'Error'), error.message || localize('Impossibile cancellare la corsa.', 'Unable to delete the ride.'));
     }
   }, [apiFetch, loadData]);
 
@@ -3021,19 +3130,19 @@ function AppContent() {
         to: 'Povo - Polo Ferrari',
         time: new Date().toISOString(),
         duration: '30m',
-        driver: user.name || 'Autista demo',
+        driver: user.name || localize('Autista demo', 'Demo driver'),
         rating: 4.8,
         seats: 3,
         luggage: 2,
         price: 2.5,
       });
       setRides(prev => [demoRide, ...prev]);
-      setActionMessage('Corsa proposta (modalita demo).');
+      setActionMessage(localize('Corsa proposta (modalità demo).', 'Ride proposed (demo mode).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setActionMessage('Completa la verifica del profilo per proporre una corsa.');
+      setActionMessage(localize('Completa la verifica del profilo per proporre una corsa.', 'Complete profile verification to propose a ride.'));
       return;
     }
     // Precompila con data di oggi
@@ -3069,24 +3178,24 @@ function AppContent() {
 
     try {
       if (!newRide.from.trim() || !newRide.to.trim() || !newRide.date.trim() || !newRide.time.trim()) {
-        throw new Error('Compila tutti i campi obbligatori.');
+        throw new Error(localize('Compila tutti i campi obbligatori.', 'Fill in all required fields.'));
       }
 
       const departureDateTime = parseDateAndTimeInput(newRide.date, newRide.time);
       if (!departureDateTime) {
-        throw new Error('Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.');
+        throw new Error(localize('Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.', 'Invalid date/time format. Use YYYY-MM-DD and HH:mm.'));
       }
       if (isDateTimeInPast(newRide.date, newRide.time)) {
-        throw new Error('Non puoi creare una corsa nel passato.');
+        throw new Error(localize('Non puoi creare una corsa nel passato.', 'You cannot create a ride in the past.'));
       }
       const isoDateTime = departureDateTime.toISOString();
       const seats = Number.parseInt(newRide.seats, 10);
       if (!Number.isInteger(seats) || seats < 1) {
-        throw new Error('Inserisci un numero di posti valido.');
+        throw new Error(localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
       }
       const luggage = Number.parseInt(newRide.luggage, 10);
       if (!Number.isInteger(luggage) || luggage < 0) {
-        throw new Error('Inserisci un numero di valigie valido.');
+        throw new Error(localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
       }
 
       const editingRideId = rideEditingTarget?._id || rideEditingTarget?.id;
@@ -3111,23 +3220,28 @@ function AppContent() {
       setModalVisible(false);
       setRideEditingTarget(null);
       const recapLines = [
-        `Tratta: ${newRide.from} -> ${newRide.to}`,
-        `Partenza: ${newRide.date} ${newRide.time}`,
-        `Posti: ${seats}`,
-        `Valigie: ${luggage}`,
+        localize(`Tratta: ${newRide.from} -> ${newRide.to}`, `Route: ${newRide.from} -> ${newRide.to}`),
+        localize(`Partenza: ${newRide.date} ${newRide.time}`, `Departure: ${newRide.date} ${newRide.time}`),
+        localize(`Posti: ${seats}`, `Seats: ${seats}`),
+        localize(`Valigie: ${luggage}`, `Luggage: ${luggage}`),
       ];
-      showDialog(editingRideId ? 'Corsa modificata' : 'Corsa pubblicata', recapLines.join('\n'));
-      setActionMessage(editingRideId ? 'Corsa modificata con successo.' : 'Corsa pubblicata con successo.');
+      showDialog(
+        editingRideId ? localize('Corsa modificata', 'Ride updated') : localize('Corsa pubblicata', 'Ride published'),
+        recapLines.join('\n')
+      );
+      setActionMessage(editingRideId
+        ? localize('Corsa modificata con successo.', 'Ride updated successfully.')
+        : localize('Corsa pubblicata con successo.', 'Ride published successfully.'));
       loadData(); 
     } catch (error) {
       console.error("Errore creazione corsa:", error);
       const backendDetails = Array.isArray(error?.payload?.details) && error.payload.details.length > 0
         ? ` (${error.payload.details[0]})`
         : '';
-      const errorMessage = `${error.message || 'Errore durante la creazione della corsa.'}${backendDetails}`;
+      const errorMessage = `${error.message || localize('Errore durante la creazione della corsa.', 'Error while creating the ride.')}${backendDetails}`;
       setFormStatus({ loading: false, error: errorMessage, success: '' });
       setActionMessage(errorMessage);
-      showDialog('Errore', errorMessage);
+      showDialog(localize('Errore', 'Error'), errorMessage);
     } finally {
       setFormStatus(prev => ({ ...prev, loading: false }));
     }
@@ -3181,26 +3295,26 @@ function AppContent() {
       const paymentMethod = bookingRequest.paymentMethod || 'card';
 
       if (!Number.isInteger(seats) || seats < 1) {
-        setActionMessage('Inserisci un numero di posti valido.');
-        Alert.alert('Errore', 'Inserisci un numero di posti valido.');
+        setActionMessage(localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
+        Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
         return;
       }
 
       if (!Number.isInteger(luggage) || luggage < 0) {
-        setActionMessage('Inserisci un numero di valigie valido.');
-        Alert.alert('Errore', 'Inserisci un numero di valigie valido.');
+        setActionMessage(localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
+        Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
         return;
       }
 
       if (typeof selectedRide.seatsLeft === 'number' && seats > selectedRide.seatsLeft) {
-        setActionMessage('I posti richiesti superano la disponibilita della corsa.');
-        Alert.alert('Posti insufficienti', 'I posti richiesti superano la disponibilita della corsa.');
+        setActionMessage(localize('I posti richiesti superano la disponibilità della corsa.', 'Requested seats exceed ride availability.'));
+        Alert.alert(localize('Posti insufficienti', 'Insufficient seats'), localize('I posti richiesti superano la disponibilità della corsa.', 'Requested seats exceed ride availability.'));
         return;
       }
 
       if (typeof selectedRide.luggageLeft === 'number' && luggage > selectedRide.luggageLeft) {
-        setActionMessage('Le valigie richieste superano la disponibilita della corsa.');
-        Alert.alert('Bagagliaio insufficiente', 'Le valigie richieste superano la disponibilita della corsa.');
+        setActionMessage(localize('Le valigie richieste superano la disponibilità della corsa.', 'Requested luggage exceeds ride availability.'));
+        Alert.alert(localize('Bagagliaio insufficiente', 'Insufficient luggage capacity'), localize('Le valigie richieste superano la disponibilità della corsa.', 'Requested luggage exceeds ride availability.'));
         return;
       }
 
@@ -3209,7 +3323,7 @@ function AppContent() {
 
       if (!specialRequest) {
         try {
-          setActionMessage('Autorizzazione pagamento mock in corso...');
+          setActionMessage(localize('Autorizzazione pagamento mock in corso...', 'Mock payment authorization in progress...'));
           await processMockCheckout({
             rideId: String(rideId),
             seats,
@@ -3219,8 +3333,8 @@ function AppContent() {
             paymentMethod,
           });
         } catch (error) {
-          setActionMessage(error.message || 'Pagamento mock non riuscito.');
-          Alert.alert('Pagamento non riuscito', error.message || 'Riprova tra poco.');
+          setActionMessage(error.message || localize('Pagamento mock non riuscito.', 'Mock payment failed.'));
+          Alert.alert(localize('Pagamento non riuscito', 'Payment failed'), error.message || localize('Riprova tra poco.', 'Please try again shortly.'));
           return;
         }
       }
@@ -3259,7 +3373,7 @@ function AppContent() {
     }
 
     if (!reviewForm.rating) {
-      setReviewSubmissionStatus({ loading: false, error: 'Seleziona un rating da 1 a 5 stelle.', success: '' });
+      setReviewSubmissionStatus({ loading: false, error: localize('Seleziona un rating da 1 a 5 stelle.', 'Select a rating from 1 to 5 stars.'), success: '' });
       return;
     }
 
@@ -3270,7 +3384,10 @@ function AppContent() {
         setReviewSubmissionStatus({
           loading: false,
           error: '',
-          success: `Recensione inviata per ${pendingReviewTarget.driver || 'autista'} (demo).`,
+          success: localize(
+            `Recensione inviata per ${pendingReviewTarget.driver || 'autista'} (demo).`,
+            `Review submitted for ${pendingReviewTarget.driver || 'driver'} (demo).`
+          ),
         });
         return;
       }
@@ -3285,7 +3402,10 @@ function AppContent() {
       setReviewSubmissionStatus({
         loading: false,
         error: '',
-        success: `Recensione ${moderationLabel} per ${pendingReviewTarget.driver || 'autista'}.`,
+        success: localize(
+          `Recensione ${moderationLabel} per ${pendingReviewTarget.driver || 'autista'}.`,
+          `Review ${moderationLabel} for ${pendingReviewTarget.driver || 'driver'}.`
+        ),
       });
 
       setBookings(prev => prev.map(item => (
@@ -3310,10 +3430,10 @@ function AppContent() {
       loadData();
     } catch (error) {
       if (error?.status === 409) {
-        setReviewSubmissionStatus({ loading: false, error: 'Hai già inviato una recensione per questo viaggio.', success: '' });
+        setReviewSubmissionStatus({ loading: false, error: localize('Hai già inviato una recensione per questo viaggio.', 'You already submitted a review for this trip.'), success: '' });
         return;
       }
-      setReviewSubmissionStatus({ loading: false, error: error.message || 'Invio recensione non riuscito.', success: '' });
+      setReviewSubmissionStatus({ loading: false, error: error.message || localize('Invio recensione non riuscito.', 'Review submission failed.'), success: '' });
     }
   }, [pendingReviewTarget, reviewForm, useMockData, reviewsClient, deriveReviewModerationLabel, loadData]);
 
@@ -3597,7 +3717,7 @@ function AppContent() {
 
     if (useMockData) {
       if (!background) {
-        setFormStatus({ loading: false, error: '', success: 'Richiesta inviata (modalita demo).' });
+        setFormStatus({ loading: false, error: '', success: localize('Richiesta inviata (modalità demo).', 'Request sent (demo mode).') });
       }
       return;
     }
@@ -3606,7 +3726,7 @@ function AppContent() {
       if (!background) {
         setFormStatus({
           loading: false,
-          error: 'Completa tutti i campi per cercare.',
+          error: localize('Completa tutti i campi per cercare.', 'Complete all fields to search.'),
           success: ''
         });
       }
@@ -3617,7 +3737,7 @@ function AppContent() {
       if (!background) {
         setFormStatus({
           loading: false,
-          error: 'Seleziona partenza e destinazione dai suggerimenti disponibili.',
+          error: localize('Seleziona partenza e destinazione dai suggerimenti disponibili.', 'Select departure and destination from suggestions.'),
           success: ''
         });
       }
@@ -3627,7 +3747,7 @@ function AppContent() {
     const seatsNeeded = Number.parseInt(formState.seats, 10);
     if (!Number.isInteger(seatsNeeded) || seatsNeeded < 1) {
       if (!background) {
-        setFormStatus({ loading: false, error: 'Inserisci un numero posti valido.', success: '' });
+        setFormStatus({ loading: false, error: localize('Inserisci un numero posti valido.', 'Enter a valid number of seats.'), success: '' });
       }
       return;
     }
@@ -3635,7 +3755,7 @@ function AppContent() {
     const luggageNeeded = Number.parseInt(formState.luggage, 10);
     if (!Number.isInteger(luggageNeeded) || luggageNeeded < 0) {
       if (!background) {
-        setFormStatus({ loading: false, error: 'Inserisci un numero valigie valido.', success: '' });
+        setFormStatus({ loading: false, error: localize('Inserisci un numero valigie valido.', 'Enter a valid number of luggage items.'), success: '' });
       }
       return;
     }
@@ -3643,13 +3763,13 @@ function AppContent() {
     const requestedDateTime = parseDateAndTimeInput(formState.date, formState.time);
     if (!requestedDateTime) {
       if (!background) {
-        setFormStatus({ loading: false, error: 'Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.', success: '' });
+        setFormStatus({ loading: false, error: localize('Formato data/ora non valido. Usa YYYY-MM-DD e HH:mm.', 'Invalid date/time format. Use YYYY-MM-DD and HH:mm.'), success: '' });
       }
       return;
     }
     if (isDateTimeInPast(formState.date, formState.time)) {
       if (!background) {
-        setFormStatus({ loading: false, error: 'Non puoi cercare viaggi nel passato.', success: '' });
+        setFormStatus({ loading: false, error: localize('Non puoi cercare viaggi nel passato.', 'You cannot search rides in the past.'), success: '' });
       }
       return;
     }
@@ -3686,7 +3806,7 @@ function AppContent() {
       }
     } catch (_error) {
       if (!background) {
-        setFormStatus({ loading: false, error: 'Errore durante la ricerca', success: '' });
+        setFormStatus({ loading: false, error: localize('Errore durante la ricerca', 'Search error'), success: '' });
       }
     }
   }, [apiFetch, formState, useMockData]);
@@ -3710,7 +3830,10 @@ function AppContent() {
     if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
       setFormStatus({
         loading: false,
-        error: 'Per aprire Google Maps devi selezionare partenza e destinazione dai suggerimenti.',
+        error: localize(
+          'Per aprire Google Maps devi selezionare partenza e destinazione dai suggerimenti.',
+          'To open Google Maps, select departure and destination from suggestions.'
+        ),
         success: ''
       });
       return;
@@ -3726,7 +3849,7 @@ function AppContent() {
     try {
       await Linking.openURL(routeUrl);
     } catch (_error) {
-      Alert.alert('Errore', 'Impossibile aprire Google Maps in questo momento.');
+      Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
     }
   };
 
@@ -3745,7 +3868,7 @@ function AppContent() {
     try {
       await Linking.openURL(routeUrl);
     } catch (_error) {
-      Alert.alert('Errore', 'Impossibile aprire Google Maps in questo momento.');
+      Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
     }
   }, []);
 
@@ -3758,7 +3881,10 @@ function AppContent() {
 
   const handlePreviewNewRideRouteInGoogleMaps = useCallback(async () => {
     if (!newRide.from.trim() || !newRide.to.trim()) {
-      showDialog('Percorso incompleto', 'Inserisci partenza e destinazione prima di aprire Google Maps.');
+      showDialog(
+        localize('Percorso incompleto', 'Incomplete route'),
+        localize('Inserisci partenza e destinazione prima di aprire Google Maps.', 'Enter departure and destination before opening Google Maps.')
+      );
       return;
     }
 
@@ -3772,19 +3898,19 @@ function AppContent() {
     try {
       await Linking.openURL(routeUrl);
     } catch (_error) {
-      showDialog('Errore', 'Impossibile aprire Google Maps in questo momento.');
+      showDialog(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
     }
   }, [newRide.from, newRide.fromPlaceId, newRide.to, newRide.toPlaceId]);
 
   // 2. FUNZIONE NOTIFICA (POST)
   const handleRequestNotification = async () => {
     if (authToken && !isVerified) {
-      Alert.alert("Attenzione", "Verifica il profilo per attivare le notifiche.");
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Verifica il profilo per attivare le notifiche.', 'Verify your profile to enable notifications.'));
       return;
     }
 
     if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
-      Alert.alert('Attenzione', 'Seleziona partenza e destinazione dai suggerimenti prima di attivare la notifica.');
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Seleziona partenza e destinazione dai suggerimenti prima di attivare la notifica.', 'Select departure and destination from suggestions before enabling notifications.'));
       return;
     }
 
@@ -3792,19 +3918,19 @@ function AppContent() {
     const luggageRequested = Number.parseInt(formState.luggage, 10);
     const requestedDateTime = parseDateAndTimeInput(formState.date, formState.time);
     if (!requestedDateTime) {
-      Alert.alert('Attenzione', 'Inserisci una data/ora valida prima di attivare la notifica.');
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci una data/ora valida prima di attivare la notifica.', 'Enter a valid date/time before enabling notifications.'));
       return;
     }
     if (isDateTimeInPast(formState.date, formState.time)) {
-      Alert.alert('Attenzione', 'Non puoi attivare notifiche per una data/ora nel passato.');
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Non puoi attivare notifiche per una data/ora nel passato.', 'You cannot enable notifications for a past date/time.'));
       return;
     }
     if (!Number.isInteger(seatsRequested) || seatsRequested < 1) {
-      Alert.alert('Attenzione', 'Inserisci un numero posti valido prima di attivare la notifica.');
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero posti valido prima di attivare la notifica.', 'Enter a valid number of seats before enabling notifications.'));
       return;
     }
     if (!Number.isInteger(luggageRequested) || luggageRequested < 0) {
-      Alert.alert('Attenzione', 'Inserisci un numero valigie valido prima di attivare la notifica.');
+      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero valigie valido prima di attivare la notifica.', 'Enter a valid luggage number before enabling notifications.'));
       return;
     }
 
@@ -3821,9 +3947,9 @@ function AppContent() {
           luggage: luggageRequested,
         })
       });
-      Alert.alert("Fatto!", "Ti invieremo una notifica appena un autista pubblicherà questa tratta.");
+      Alert.alert(localize('Fatto!', 'Done!'), localize('Ti invieremo una notifica appena un autista pubblicherà questa tratta.', 'We will notify you as soon as a driver publishes this route.'));
     } catch (error) {
-      Alert.alert("Errore", "Impossibile attivare la notifica al momento.");
+      Alert.alert(localize('Errore', 'Error'), localize('Impossibile attivare la notifica al momento.', 'Unable to enable the notification right now.'));
     }
   };
 
@@ -4059,7 +4185,7 @@ function AppContent() {
         setReportFormStatus(prev => ({
           ...prev,
           loading: false,
-          error: error.message || 'Impossibile caricare i report.',
+          error: error.message || localize('Impossibile caricare i report.', 'Unable to load reports.'),
         }));
       }
     }
@@ -4068,15 +4194,21 @@ function AppContent() {
   const pickReportAttachments = async () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       showDialog(
-        'Upload non disponibile',
-        "Il caricamento immagini è disponibile dalla versione web dell'app."
+        localize('Upload non disponibile', 'Upload unavailable'),
+        localize("Il caricamento immagini è disponibile dalla versione web dell'app.", 'Image upload is available in the web app.')
       );
       return;
     }
 
     const currentCount = Array.isArray(reportForm.attachments) ? reportForm.attachments.length : 0;
     if (currentCount >= REPORT_MAX_ATTACHMENTS) {
-      showDialog('Limite raggiunto', `Puoi allegare al massimo ${REPORT_MAX_ATTACHMENTS} immagini.`);
+      showDialog(
+        localize('Limite raggiunto', 'Limit reached'),
+        localize(
+          `Puoi allegare al massimo ${REPORT_MAX_ATTACHMENTS} immagini.`,
+          `You can attach up to ${REPORT_MAX_ATTACHMENTS} images.`
+        )
+      );
       return;
     }
 
@@ -4094,8 +4226,11 @@ function AppContent() {
       const slotsAvailable = REPORT_MAX_ATTACHMENTS - currentCount;
       if (selectedFiles.length > slotsAvailable) {
         showDialog(
-          'Troppi file selezionati',
-          `Puoi aggiungere ancora ${slotsAvailable} immagine${slotsAvailable === 1 ? '' : 'i'}.`
+          localize('Troppi file selezionati', 'Too many files selected'),
+          localize(
+            `Puoi aggiungere ancora ${slotsAvailable} immagine${slotsAvailable === 1 ? '' : 'i'}.`,
+            `You can still add ${slotsAvailable} image${slotsAvailable === 1 ? '' : 's'}.`
+          )
         );
       }
 
@@ -4107,15 +4242,21 @@ function AppContent() {
 
         if (!REPORT_ALLOWED_ATTACHMENT_MIME_TYPES.has(mimeType)) {
           showDialog(
-            'Formato non valido',
-            `Il file "${selectedFile.name}" non è valido. Usa solo immagini PNG o JPEG.`
+            localize('Formato non valido', 'Invalid format'),
+            localize(
+              `Il file "${selectedFile.name}" non è valido. Usa solo immagini PNG o JPEG.`,
+              `File "${selectedFile.name}" is invalid. Use only PNG or JPEG images.`
+            )
           );
           continue;
         }
         if (!selectedFile.size || selectedFile.size > REPORT_MAX_ATTACHMENT_BYTES) {
           showDialog(
-            'File troppo grande',
-            `Il file "${selectedFile.name}" supera la dimensione massima di 4 MB.`
+            localize('File troppo grande', 'File too large'),
+            localize(
+              `Il file "${selectedFile.name}" supera la dimensione massima di 4 MB.`,
+              `File "${selectedFile.name}" exceeds the 4 MB maximum size.`
+            )
           );
           continue;
         }
@@ -4131,8 +4272,11 @@ function AppContent() {
           });
         } catch (error) {
           showDialog(
-            'Errore',
-            error.message || `Impossibile leggere il file "${selectedFile.name}".`
+            localize('Errore', 'Error'),
+            error.message || localize(
+              `Impossibile leggere il file "${selectedFile.name}".`,
+              `Unable to read file "${selectedFile.name}".`
+            )
           );
         }
       }
@@ -4166,6 +4310,18 @@ function AppContent() {
     const normalizedAttachments = Array.isArray(reportForm.attachments)
       ? reportForm.attachments
       : [];
+    const includeChatMessages = Boolean(reportForm.includeChatMessages);
+    const selectedChatContextType = reportForm.chatContextType === 'ride_announcements'
+      ? 'ride_announcements'
+      : 'booking';
+    const effectiveChatContextType = selectedChatContextType === 'booking' && !reportChatContext.privateAvailable
+      ? 'ride_announcements'
+      : selectedChatContextType;
+    const chatContextBookingId = reportChatContext?.bookingId || null;
+    const chatContextRideId = reportChatContext?.rideId || null;
+    const currentContextMessages = effectiveChatContextType === 'ride_announcements'
+      ? (Array.isArray(chatAnnouncements) ? chatAnnouncements : [])
+      : (Array.isArray(chatMessages) ? chatMessages : []);
     const isValidType = REPORT_TYPE_OPTIONS.some(option => option.value === normalizedType);
 
     if (!isValidType || !normalizedSubject || !normalizedDescription) {
@@ -4207,6 +4363,38 @@ function AppContent() {
       });
       return;
     }
+    if (includeChatMessages && !reportChatContext.hasAnyContext) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Nessun contesto chat disponibile: apri prima una chat privata o la sezione avvisi del viaggio.',
+        success: '',
+      });
+      return;
+    }
+    if (includeChatMessages && effectiveChatContextType === 'booking' && !chatContextBookingId) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Contesto chat privata non disponibile. Seleziona una chat prenotazione valida.',
+        success: '',
+      });
+      return;
+    }
+    if (includeChatMessages && effectiveChatContextType === 'ride_announcements' && !chatContextRideId) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Contesto avvisi non disponibile. Seleziona un viaggio valido prima di inviare il report.',
+        success: '',
+      });
+      return;
+    }
+    if (includeChatMessages && !reportForm.chatDisclosureAccepted) {
+      setReportFormStatus({
+        loading: false,
+        error: 'Per condividere i messaggi chat devi confermare esplicitamente la presa di responsabilità.',
+        success: '',
+      });
+      return;
+    }
 
     setReportFormStatus({ loading: true, error: '', success: '' });
     if (useMockData) {
@@ -4227,6 +4415,26 @@ function AppContent() {
         status: 'inviata',
         createdAt: nowIso,
         updatedAt: nowIso,
+        metadata: {
+          termsAcceptance: {
+            acceptedAt: nowIso,
+            version: REPORT_TERMS_VERSION,
+            chatDisclosureAccepted: includeChatMessages ? Boolean(reportForm.chatDisclosureAccepted) : false,
+          },
+          chatContext: {
+            includedByUser: includeChatMessages,
+            contextType: includeChatMessages ? effectiveChatContextType : null,
+            bookingId: includeChatMessages && effectiveChatContextType === 'booking' ? chatContextBookingId : null,
+            rideId: includeChatMessages
+              ? (effectiveChatContextType === 'ride_announcements' ? chatContextRideId : (chatContextRideId || null))
+              : null,
+            routeLabel: includeChatMessages ? (reportChatContext.routeLabel || '') : '',
+            messageCount: includeChatMessages
+              ? Math.min(currentContextMessages.length, REPORT_CHAT_CONTEXT_MAX_MESSAGES)
+              : 0,
+            maxMessages: REPORT_CHAT_CONTEXT_MAX_MESSAGES,
+          },
+        },
       });
 
       setReports(prev => [demoItem, ...prev]);
@@ -4234,7 +4442,10 @@ function AppContent() {
         ...reportStatusCacheRef.current,
         [demoItem.id]: demoItem.status,
       };
-      pushReportNotification(demoTicketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      pushReportNotification(
+        demoTicketCode,
+        localize('Segnalazione ricevuta. Stato ticket: Inviata.', 'Report received. Ticket status: Sent.')
+      );
       setReportForm(createDefaultReportForm());
       setReportFormStatus({
         loading: false,
@@ -4257,6 +4468,20 @@ function AppContent() {
             sizeBytes: item.sizeBytes,
             base64Data: item.base64Data,
           })),
+          termsAcceptance: {
+            accepted: true,
+            acceptedAt: new Date().toISOString(),
+            version: REPORT_TERMS_VERSION,
+            chatDisclosureAccepted: includeChatMessages ? Boolean(reportForm.chatDisclosureAccepted) : false,
+          },
+          chatContext: {
+            includeRecentMessages: includeChatMessages,
+            contextType: includeChatMessages ? effectiveChatContextType : null,
+            bookingId: includeChatMessages && effectiveChatContextType === 'booking' ? chatContextBookingId : null,
+            rideId: includeChatMessages
+              ? (effectiveChatContextType === 'ride_announcements' ? chatContextRideId : (chatContextRideId || null))
+              : null,
+          },
         }),
       });
       const createdReport = normalizeReportItem(payload?.report || payload);
@@ -4266,21 +4491,145 @@ function AppContent() {
         ...reportStatusCacheRef.current,
         [createdReport.id]: createdReport.status,
       };
-      pushReportNotification(createdReport.ticketCode, 'Segnalazione ricevuta. Stato ticket: Inviata.');
+      pushReportNotification(
+        createdReport.ticketCode,
+        localize('Segnalazione ricevuta. Stato ticket: Inviata.', 'Report received. Ticket status: Sent.')
+      );
       setReportForm(createDefaultReportForm());
       setReportFormStatus({
         loading: false,
         error: '',
-        success: `Report inviato con successo. Ticket ${createdReport.ticketCode} creato.`,
+        success: localize(
+          `Report inviato con successo. Ticket ${createdReport.ticketCode} creato.`,
+          `Report sent successfully. Ticket ${createdReport.ticketCode} created.`
+        ),
       });
     } catch (error) {
       setReportFormStatus({
         loading: false,
-        error: error.message || 'Impossibile inviare il report.',
+        error: error.message || localize('Impossibile inviare il report.', 'Unable to send report.'),
         success: '',
       });
     }
   };
+
+  const handleSubmitMessageReportFromChat = useCallback(async ({
+    subject,
+    description,
+    contextType = 'booking',
+    bookingId,
+    rideId,
+    routeLabel,
+    selectedMessageIds = [],
+  }) => {
+    const normalizedSubject = String(subject || '').trim();
+    const normalizedDescription = String(description || '').trim();
+    const normalizedContextType = contextType === 'ride_announcements'
+      ? 'ride_announcements'
+      : 'booking';
+    const normalizedBookingId = bookingId ? String(bookingId).trim() : '';
+    const normalizedRideId = rideId ? String(rideId).trim() : '';
+    const normalizedMessageIds = Array.isArray(selectedMessageIds)
+      ? [...new Set(selectedMessageIds.map(item => String(item || '').trim()).filter(Boolean))]
+          .slice(0, REPORT_CHAT_CONTEXT_MAX_MESSAGES)
+      : [];
+
+    if (!normalizedSubject || !normalizedDescription) {
+      throw new Error(localize('Compila oggetto e descrizione della segnalazione.', 'Fill in report subject and description.'));
+    }
+    if (normalizedContextType === 'booking' && !normalizedBookingId) {
+      throw new Error(localize('Nessuna chat privata selezionata per la segnalazione.', 'No private chat selected for report.'));
+    }
+    if (normalizedContextType === 'ride_announcements' && !normalizedRideId) {
+      throw new Error(localize('Nessun contesto avvisi selezionato per la segnalazione.', 'No notices context selected for report.'));
+    }
+    if (!normalizedMessageIds.length) {
+      throw new Error(localize('Seleziona almeno un messaggio da segnalare.', 'Select at least one message to report.'));
+    }
+
+    if (useMockData) {
+      const nowIso = new Date().toISOString();
+      const demoTicketCode = buildDemoTicketCode();
+      const demoItem = normalizeReportItem({
+        id: `report-chat-demo-${Date.now()}`,
+        ticketCode: demoTicketCode,
+        reportType: 'report viaggio',
+        subject: normalizedSubject,
+        description: normalizedDescription,
+        attachments: [],
+        status: 'inviata',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        metadata: {
+          termsAcceptance: {
+            acceptedAt: nowIso,
+            version: REPORT_TERMS_VERSION,
+            chatDisclosureAccepted: true,
+          },
+          chatContext: {
+            includedByUser: true,
+            contextType: normalizedContextType,
+            bookingId: normalizedContextType === 'booking' ? normalizedBookingId : null,
+            rideId: normalizedContextType === 'ride_announcements'
+              ? normalizedRideId
+              : (normalizedRideId || null),
+            routeLabel: String(routeLabel || ''),
+            messageCount: normalizedMessageIds.length,
+            maxMessages: REPORT_CHAT_CONTEXT_MAX_MESSAGES,
+            selectedMessagesCount: normalizedMessageIds.length,
+          },
+        },
+      });
+
+      setReports(prev => [demoItem, ...prev.filter(item => item.id !== demoItem.id)]);
+      reportStatusCacheRef.current = {
+        ...reportStatusCacheRef.current,
+        [demoItem.id]: demoItem.status,
+      };
+      pushReportNotification(
+        demoTicketCode,
+        localize('Segnalazione ricevuta. Stato ticket: Inviata.', 'Report received. Ticket status: Sent.')
+      );
+      return demoTicketCode;
+    }
+
+    const payload = await apiFetch('/reports', {
+      method: 'POST',
+      body: JSON.stringify({
+        reportType: 'report viaggio',
+        subject: normalizedSubject,
+        description: normalizedDescription,
+        attachments: [],
+        termsAcceptance: {
+          accepted: true,
+          acceptedAt: new Date().toISOString(),
+          version: REPORT_TERMS_VERSION,
+          chatDisclosureAccepted: true,
+        },
+        chatContext: {
+          includeRecentMessages: true,
+          contextType: normalizedContextType,
+          bookingId: normalizedContextType === 'booking' ? normalizedBookingId : null,
+          rideId: normalizedContextType === 'ride_announcements'
+            ? normalizedRideId
+            : (normalizedRideId || null),
+          selectedMessageIds: normalizedMessageIds,
+        },
+      }),
+    });
+
+    const createdReport = normalizeReportItem(payload?.report || payload);
+    setReports(prev => [createdReport, ...prev.filter(item => item.id !== createdReport.id)]);
+    reportStatusCacheRef.current = {
+      ...reportStatusCacheRef.current,
+      [createdReport.id]: createdReport.status,
+    };
+    pushReportNotification(
+      createdReport.ticketCode,
+      localize('Segnalazione ricevuta. Stato ticket: Inviata.', 'Report received. Ticket status: Sent.')
+    );
+    return createdReport.ticketCode;
+  }, [apiFetch, pushReportNotification, useMockData]);
 
   const handleSubmitFeedback = async () => {
     const normalizedMessage = (feedbackForm.message || '').trim();
@@ -4353,7 +4702,7 @@ function AppContent() {
         ...prev,
         {
           id: `mock-message-${Date.now()}`,
-          author: user.name || 'Utente demo',
+          author: user.name || localize('Utente demo', 'Demo user'),
           message: chatInput.trim(),
           time: new Date().toISOString(),
         },
@@ -4363,7 +4712,7 @@ function AppContent() {
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per usare la chat.');
+      setChatError(localize('Completa la verifica del profilo per usare la chat.', 'Complete profile verification to use chat.'));
       return;
     }
 
@@ -4378,7 +4727,7 @@ function AppContent() {
       setChatInput('');
       fetchChatNotifications({ silent: true });
     } catch (error) {
-      setChatError(error.message || 'Impossibile inviare il messaggio');
+      setChatError(error.message || localize('Impossibile inviare il messaggio', 'Unable to send message'));
     }
   };
 
@@ -4392,7 +4741,7 @@ function AppContent() {
         ...prev,
         {
           id: `mock-announcement-${Date.now()}`,
-          sender: { _id: user?._id || user?.id || 'demo-driver', name: user?.name || 'Autista demo' },
+          sender: { _id: user?._id || user?.id || 'demo-driver', name: user?.name || localize('Autista demo', 'Demo driver') },
           text: chatAnnouncementInput.trim(),
           type: 'announcement',
           timestamp: new Date().toISOString(),
@@ -4403,7 +4752,7 @@ function AppContent() {
     }
 
     if (authToken && !isVerified) {
-      setChatAnnouncementsError('Completa la verifica del profilo per inviare avvisi.');
+      setChatAnnouncementsError(localize('Completa la verifica del profilo per inviare avvisi.', 'Complete profile verification to send notices.'));
       return;
     }
 
@@ -4418,7 +4767,7 @@ function AppContent() {
       setChatAnnouncementInput('');
       fetchChatNotifications({ silent: true });
     } catch (error) {
-      setChatAnnouncementsError(error.message || 'Impossibile inviare l avviso.');
+      setChatAnnouncementsError(error.message || localize('Impossibile inviare l avviso.', 'Unable to send the notice.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4430,14 +4779,14 @@ function AppContent() {
     }
 
     const confirm = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm('Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.')
+      ? window.confirm(localize('Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.', 'Confirm ride start? An automatic notice will be sent to passengers.'))
       : await new Promise(resolve => {
           Alert.alert(
-            'Inizia corsa',
-            'Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.',
+            localize('Inizia corsa', 'Start ride'),
+            localize('Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.', 'Confirm ride start? An automatic notice will be sent to passengers.'),
             [
-              { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-              { text: 'Conferma', style: 'default', onPress: () => resolve(true) },
+              { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+              { text: localize('Conferma', 'Confirm'), style: 'default', onPress: () => resolve(true) },
             ]
           );
         });
@@ -4461,8 +4810,8 @@ function AppContent() {
           ...prev,
           {
             id: `mock-announcement-start-${Date.now()}`,
-            sender: { _id: user?._id || user?.id, name: user?.name || 'Autista' },
-            text: 'La corsa è iniziata. Buon viaggio a tutti!',
+            sender: { _id: user?._id || user?.id, name: user?.name || localize('Autista', 'Driver') },
+            text: localize('La corsa è iniziata. Buon viaggio a tutti!', 'The ride has started. Have a good trip everyone!'),
             type: 'announcement',
             timestamp: new Date().toISOString(),
           },
@@ -4473,7 +4822,7 @@ function AppContent() {
       await apiFetch(`/rides/${rideId}/start`, { method: 'POST' });
       await Promise.all([loadData(), fetchRideAnnouncements(), fetchChatNotifications({ silent: true })]);
     } catch (error) {
-      showDialog('Errore', error.message || 'Impossibile avviare la corsa.');
+      showDialog(localize('Errore', 'Error'), error.message || localize('Impossibile avviare la corsa.', 'Unable to start the ride.'));
     } finally {
       setRideLifecycleLoading('');
     }
@@ -4485,14 +4834,14 @@ function AppContent() {
     }
 
     const confirm = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm('Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.')
+      ? window.confirm(localize('Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.', 'Confirm ride completion? An automatic notice will be sent and reward points will be updated.'))
       : await new Promise(resolve => {
           Alert.alert(
-            'Termina corsa',
-            'Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.',
+            localize('Termina corsa', 'Complete ride'),
+            localize('Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.', 'Confirm ride completion? An automatic notice will be sent and reward points will be updated.'),
             [
-              { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-              { text: 'Conferma', style: 'default', onPress: () => resolve(true) },
+              { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+              { text: localize('Conferma', 'Confirm'), style: 'default', onPress: () => resolve(true) },
             ]
           );
         });
@@ -4528,8 +4877,8 @@ function AppContent() {
           ...prev,
           {
             id: `mock-announcement-end-${Date.now()}`,
-            sender: { _id: user?._id || user?.id, name: user?.name || 'Autista' },
-            text: 'La corsa è terminata.',
+            sender: { _id: user?._id || user?.id, name: user?.name || localize('Autista', 'Driver') },
+            text: localize('La corsa è terminata.', 'The ride has ended.'),
             type: 'announcement',
             timestamp: new Date().toISOString(),
           },
@@ -4540,13 +4889,13 @@ function AppContent() {
       await apiFetch(`/rides/${rideId}/complete`, { method: 'POST' });
       await Promise.all([loadData(), fetchRideAnnouncements(), fetchChatNotifications({ silent: true })]);
     } catch (error) {
-      showDialog('Errore', error.message || 'Impossibile concludere la corsa.');
+      showDialog(localize('Errore', 'Error'), error.message || localize('Impossibile concludere la corsa.', 'Unable to complete the ride.'));
     } finally {
       setRideLifecycleLoading('');
     }
   }, [fetchChatNotifications, fetchRideAnnouncements, loadData, useMockData, user?._id, user?.id, user?.name]);
 
-  const handleOpenPublicProfile = useCallback(async (userId, fallbackName = 'Utente') => {
+  const handleOpenPublicProfile = useCallback(async (userId, fallbackName = localize('Utente', 'User')) => {
     if (!userId) {
       return;
     }
@@ -4580,7 +4929,7 @@ function AppContent() {
       const payload = await apiFetch(`/auth/users/${userId}/public`);
       const resolvedUser = payload?.user || null;
       const resolvedName = resolvedUser?.name;
-      const safeName = resolvedName && resolvedName !== 'Utente' ? resolvedName : fallbackName;
+      const safeName = resolvedName && !['Utente', 'User'].includes(resolvedName) ? resolvedName : fallbackName;
       setPublicProfileModal({
         visible: true,
         loading: false,
@@ -4591,13 +4940,13 @@ function AppContent() {
       setPublicProfileModal({
         visible: true,
         loading: false,
-        error: error.message || 'Impossibile caricare il profilo pubblico.',
+        error: error.message || localize('Impossibile caricare il profilo pubblico.', 'Unable to load public profile.'),
         data: null,
       });
     }
   }, [apiFetch, useMockData]);
 
-  const handleOpenPublicProfileFromBooking = useCallback((userId, fallbackName = 'Utente') => {
+  const handleOpenPublicProfileFromBooking = useCallback((userId, fallbackName = localize('Utente', 'User')) => {
     setBookingModalVisible(false);
     setTimeout(() => {
       handleOpenPublicProfile(userId, fallbackName);
@@ -4618,8 +4967,10 @@ function AppContent() {
       bookingId: notification.bookingId || nextBooking?.id || null,
       rideId: notification.rideId || rideIdFromBooking || null,
     });
-    setChatStatusFilter('confirmed');
-    if (notification?.type === 'announcement') {
+    setChatStatusFilter('all');
+    const shouldOpenPrivateChat = Boolean(notification?.bookingId)
+      && String(notification?.type || '').toLowerCase() !== 'announcement';
+    if (!shouldOpenPrivateChat) {
       setChatClosePrivateSignal(prev => prev + 1);
     } else {
       setChatOpenPrivateSignal(prev => prev + 1);
@@ -4634,12 +4985,12 @@ function AppContent() {
     }
 
     if (useMockData) {
-      setActionMessage('Decisione richiesta speciale salvata (demo).');
+      setActionMessage(localize('Decisione richiesta speciale salvata (demo).', 'Special request decision saved (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per gestire richieste speciali.');
+      setChatError(localize('Completa la verifica del profilo per gestire richieste speciali.', 'Complete profile verification to manage special requests.'));
       return;
     }
 
@@ -4653,10 +5004,10 @@ function AppContent() {
           reason,
         }),
       });
-      setActionMessage('Decisione richiesta speciale applicata.');
+      setActionMessage(localize('Decisione richiesta speciale applicata.', 'Special request decision applied.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile aggiornare la richiesta speciale.');
+      setChatError(error.message || localize('Impossibile aggiornare la richiesta speciale.', 'Unable to update special request.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4668,12 +5019,12 @@ function AppContent() {
     }
 
     if (useMockData) {
-      setActionMessage('Risposta al supplemento registrata (demo).');
+      setActionMessage(localize('Risposta al supplemento registrata (demo).', 'Surcharge response recorded (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per rispondere al supplemento.');
+      setChatError(localize('Completa la verifica del profilo per rispondere al supplemento.', 'Complete profile verification to answer surcharge.'));
       return;
     }
 
@@ -4684,10 +5035,12 @@ function AppContent() {
         method: 'POST',
         body: JSON.stringify({ accept }),
       });
-      setActionMessage(accept ? 'Supplemento accettato.' : 'Supplemento rifiutato.');
+      setActionMessage(accept
+        ? localize('Supplemento accettato.', 'Surcharge accepted.')
+        : localize('Supplemento rifiutato.', 'Surcharge rejected.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile inviare la risposta al supplemento.');
+      setChatError(error.message || localize('Impossibile inviare la risposta al supplemento.', 'Unable to send surcharge response.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4699,12 +5052,12 @@ function AppContent() {
     }
 
     if (useMockData) {
-      setActionMessage('Pagamento completato (demo).');
+      setActionMessage(localize('Pagamento completato (demo).', 'Payment completed (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per completare il pagamento.');
+      setChatError(localize('Completa la verifica del profilo per completare il pagamento.', 'Complete profile verification to complete payment.'));
       return;
     }
 
@@ -4719,19 +5072,19 @@ function AppContent() {
     const amount = Number(bookingHint?.priceValue || 0);
 
     if (!rideId) {
-      setChatError('RideId non disponibile per il pagamento.');
+      setChatError(localize('RideId non disponibile per il pagamento.', 'RideId unavailable for payment.'));
       return;
     }
 
     if (!Number.isFinite(amount) || amount <= 0) {
-      setChatError('Importo pagamento non valido.');
+      setChatError(localize('Importo pagamento non valido.', 'Invalid payment amount.'));
       return;
     }
 
     setChatError('');
     setChatActionLoading(true);
     try {
-      setActionMessage('Autorizzazione pagamento mock in corso...');
+      setActionMessage(localize('Autorizzazione pagamento mock in corso...', 'Mock payment authorization in progress...'));
       await processMockCheckout({
         rideId: String(rideId),
         seats,
@@ -4746,10 +5099,10 @@ function AppContent() {
         body: JSON.stringify({ paymentMethod, amount }),
       });
 
-      setActionMessage('Pagamento completato. Prenotazione confermata.');
+      setActionMessage(localize('Pagamento completato. Prenotazione confermata.', 'Payment completed. Booking confirmed.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile completare il pagamento.');
+      setChatError(error.message || localize('Impossibile completare il pagamento.', 'Unable to complete payment.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4821,10 +5174,10 @@ function AppContent() {
         ...prev,
         {
           id: `msg-additional-request-${Date.now()}`,
-          sender: { _id: user?._id || user?.id || 'demo-passenger', name: user?.name || 'Passeggero demo' },
+          sender: { _id: user?._id || user?.id || 'demo-passenger', name: user?.name || localize('Passeggero demo', 'Demo passenger') },
           booking: bookingId,
           type: 'additional_request_submitted',
-          text: `Nuova richiesta extra: ${normalizedSummary}`,
+          text: localize(`Nuova richiesta extra: ${normalizedSummary}`, `New extra request: ${normalizedSummary}`),
           metadata: {
             bookingId,
             additionalRequestId: requestId,
@@ -4834,12 +5187,12 @@ function AppContent() {
           timestamp: now,
         },
       ]);
-      setActionMessage('Richiesta extra inviata al driver (demo).');
+      setActionMessage(localize('Richiesta extra inviata al driver (demo).', 'Extra request sent to driver (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per inviare richieste extra.');
+      setChatError(localize('Completa la verifica del profilo per inviare richieste extra.', 'Complete profile verification to send extra requests.'));
       return;
     }
 
@@ -4850,10 +5203,10 @@ function AppContent() {
         method: 'POST',
         body: JSON.stringify({ summary: normalizedSummary }),
       });
-      setActionMessage(payload?.message || 'Richiesta extra inviata al driver.');
+      setActionMessage(payload?.message || localize('Richiesta extra inviata al driver.', 'Extra request sent to driver.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile inviare la richiesta extra.');
+      setChatError(error.message || localize('Impossibile inviare la richiesta extra.', 'Unable to send extra request.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4889,12 +5242,12 @@ function AppContent() {
           additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
         };
       });
-      setActionMessage('Proposta supplemento inviata (demo).');
+      setActionMessage(localize('Proposta supplemento inviata (demo).', 'Surcharge proposal sent (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per proporre supplementi.');
+      setChatError(localize('Completa la verifica del profilo per proporre supplementi.', 'Complete profile verification to propose surcharges.'));
       return;
     }
 
@@ -4908,10 +5261,10 @@ function AppContent() {
           surchargeAmount: parsedSurcharge,
         }),
       });
-      setActionMessage(payload?.message || 'Proposta inviata al passeggero.');
+      setActionMessage(payload?.message || localize('Proposta inviata al passeggero.', 'Proposal sent to passenger.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile inviare la proposta di supplemento.');
+      setChatError(error.message || localize('Impossibile inviare la proposta di supplemento.', 'Unable to send surcharge proposal.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4943,12 +5296,14 @@ function AppContent() {
           additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
         };
       });
-      setActionMessage(accept ? 'Supplemento accettato (demo).' : 'Supplemento rifiutato (demo).');
+      setActionMessage(accept
+        ? localize('Supplemento accettato (demo).', 'Surcharge accepted (demo).')
+        : localize('Supplemento rifiutato (demo).', 'Surcharge rejected (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per rispondere ai supplementi.');
+      setChatError(localize('Completa la verifica del profilo per rispondere ai supplementi.', 'Complete profile verification to answer surcharge requests.'));
       return;
     }
 
@@ -4959,10 +5314,12 @@ function AppContent() {
         method: 'POST',
         body: JSON.stringify({ accept }),
       });
-      setActionMessage(payload?.message || (accept ? 'Supplemento accettato.' : 'Supplemento rifiutato.'));
+      setActionMessage(payload?.message || (accept
+        ? localize('Supplemento accettato.', 'Surcharge accepted.')
+        : localize('Supplemento rifiutato.', 'Surcharge rejected.')));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile inviare la risposta al supplemento.');
+      setChatError(error.message || localize('Impossibile inviare la risposta al supplemento.', 'Unable to submit surcharge response.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -4988,12 +5345,12 @@ function AppContent() {
           additionalRequestTotals: computeAdditionalRequestTotals(nextRequests),
         };
       });
-      setActionMessage('Pagamento supplementi completato (demo).');
+      setActionMessage(localize('Pagamento supplementi completato (demo).', 'Surcharge payment completed (demo).'));
       return;
     }
 
     if (authToken && !isVerified) {
-      setChatError('Completa la verifica del profilo per procedere al pagamento.');
+      setChatError(localize('Completa la verifica del profilo per procedere al pagamento.', 'Complete profile verification to proceed with payment.'));
       return;
     }
 
@@ -5003,10 +5360,10 @@ function AppContent() {
       const payload = await apiFetch(`/bookings/${bookingId}/additional-requests/pay`, {
         method: 'POST',
       });
-      setActionMessage(payload?.message || 'Pagamento supplementi completato.');
+      setActionMessage(payload?.message || localize('Pagamento supplementi completato.', 'Surcharge payment completed.'));
       await Promise.all([fetchChatMessages(), loadData()]);
     } catch (error) {
-      setChatError(error.message || 'Impossibile completare il pagamento dei supplementi.');
+      setChatError(error.message || localize('Impossibile completare il pagamento dei supplementi.', 'Unable to complete surcharge payment.'));
     } finally {
       setChatActionLoading(false);
     }
@@ -5041,7 +5398,7 @@ function AppContent() {
           body: JSON.stringify(normalized),
         });
       } catch (error) {
-        showDialog('Avviso', error.message || 'Profilo salvato solo in locale.');
+        showDialog(localize('Avviso', 'Notice'), error.message || localize('Profilo salvato solo in locale.', 'Profile saved locally only.'));
       }
     }
 
@@ -5057,7 +5414,10 @@ function AppContent() {
       return;
     }
 
-    const warningText = 'sei sicuro? il premio è valido solo 3 minuti dal momento del riscatto';
+    const warningText = localize(
+      'Sei sicuro? Il premio è valido solo 3 minuti dal momento del riscatto.',
+      'Are you sure? The reward is valid for only 3 minutes from redemption.'
+    );
 
     const confirmed = await (async () => {
       if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
@@ -5066,11 +5426,11 @@ function AppContent() {
 
       return new Promise(resolve => {
         Alert.alert(
-          'Conferma riscatto',
+          localize('Conferma riscatto', 'Confirm redemption'),
           warningText,
           [
-            { text: 'Annulla', style: 'cancel', onPress: () => resolve(false) },
-            { text: 'Conferma', onPress: () => resolve(true) },
+            { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+            { text: localize('Conferma', 'Confirm'), onPress: () => resolve(true) },
           ],
           {
             cancelable: true,
@@ -5103,7 +5463,7 @@ function AppContent() {
         },
       ]);
       setRewardExpiredNotice(false);
-      setActionMessage('Premio riscattato (modalita demo).');
+      setActionMessage(localize('Premio riscattato (modalità demo).', 'Reward redeemed (demo mode).'));
       return;
     }
 
@@ -5136,15 +5496,15 @@ function AppContent() {
         },
       ]);
       setRewardExpiredNotice(false);
-      setActionMessage(payload?.message || 'Premio riscattato con successo.');
+      setActionMessage(payload?.message || localize('Premio riscattato con successo.', 'Reward redeemed successfully.'));
     } catch (error) {
-      setActionMessage(`Errore riscatto: ${error.message || 'operazione non riuscita'}`);
+      setActionMessage(`${localize('Errore riscatto', 'Redemption error')}: ${error.message || localize('operazione non riuscita', 'operation failed')}`);
     }
   }, [apiFetch, rewards, useMockData]);
 
   const handleClaimTierBonus = useCallback(async tierKey => {
     if (!tierKey) {
-      throw new Error('Tier non valido');
+      throw new Error(localize('Tier non valido', 'Invalid tier'));
     }
 
     if (useMockData) {
@@ -5181,8 +5541,11 @@ function AppContent() {
         };
       });
 
-      setActionMessage(`Bonus tier riscattato (+${claimedBonus} pt, modalita demo).`);
-      return { message: 'Bonus tier riscattato' };
+      setActionMessage(localize(
+        `Bonus tier riscattato (+${claimedBonus} pt, modalità demo).`,
+        `Tier bonus redeemed (+${claimedBonus} pt, demo mode).`
+      ));
+      return { message: localize('Bonus tier riscattato', 'Tier bonus redeemed') };
     }
 
     const payload = await apiFetch('/rewards/tier-bonus/redeem', {
@@ -5191,7 +5554,7 @@ function AppContent() {
     });
 
     setRewards(prev => mergeRewardsState(prev, payload));
-    setActionMessage(payload?.message || 'Bonus tier riscattato con successo.');
+    setActionMessage(payload?.message || localize('Bonus tier riscattato con successo.', 'Tier bonus redeemed successfully.'));
     return payload;
   }, [apiFetch, rewards, useMockData]);
 
@@ -5432,6 +5795,63 @@ function AppContent() {
     return filteredChatThreads.find(item => String(item.rideId) === String(chatTarget.rideId)) || null;
   }, [chatTarget?.rideId, filteredChatThreads, isActiveRideVisible]);
 
+  const reportChatContext = useMemo(() => {
+    const bookingId = chatTarget?.bookingId || null;
+    const rideId = chatTarget?.rideId || null;
+    const routeLabel = activeChatThread
+      ? `${activeChatThread.from} → ${activeChatThread.to}`
+      : '';
+    const privateAvailable = Boolean(bookingId);
+    const announcementsAvailable = Boolean(rideId);
+    const defaultContextType = chatPrivateModeOpen && privateAvailable
+      ? 'booking'
+      : (announcementsAvailable ? 'ride_announcements' : (privateAvailable ? 'booking' : null));
+
+    return {
+      bookingId,
+      rideId,
+      routeLabel,
+      privateAvailable,
+      announcementsAvailable,
+      defaultContextType,
+      hasAnyContext: privateAvailable || announcementsAvailable,
+    };
+  }, [activeChatThread, chatPrivateModeOpen, chatTarget?.bookingId, chatTarget?.rideId]);
+
+  useEffect(() => {
+    if (activeTab !== 'report') {
+      return;
+    }
+
+    setReportForm((prev) => {
+      const defaultContextType = reportChatContext.defaultContextType || 'booking';
+      if (prev.chatContextType === defaultContextType) {
+        return prev;
+      }
+      return {
+        ...prev,
+        chatContextType: defaultContextType,
+      };
+    });
+  }, [activeTab, reportChatContext.defaultContextType]);
+
+  useEffect(() => {
+    if (reportChatContext.hasAnyContext) {
+      return;
+    }
+
+    setReportForm((prev) => {
+      if (!prev.includeChatMessages && !prev.chatDisclosureAccepted) {
+        return prev;
+      }
+      return {
+        ...prev,
+        includeChatMessages: false,
+        chatDisclosureAccepted: false,
+      };
+    });
+  }, [reportChatContext.hasAnyContext]);
+
   const handleChangeChatTarget = useCallback((nextTarget) => {
     if (!nextTarget) {
       setChatTarget(null);
@@ -5467,17 +5887,39 @@ function AppContent() {
     bio: profileSettings.bio,
     preferences: buildPreferenceChips(profileSettings),
   }), [profileSettings, user]);
+  const quickMenuItems = useMemo(
+    () => menuItems.filter(item => (
+      item.id !== 'driver-verification'
+      || String(user?.role || '').toLowerCase() !== 'driver'
+    )),
+    [user?.role]
+  );
   const handleToggleLanguage = useCallback(async () => {
     const nextLanguage = language === 'it' ? 'en' : 'it';
     setAppLanguage(nextLanguage);
     setLanguage(nextLanguage);
     setIsBurgerMenuOpen(false);
+    if (useMockData) {
+      setRewards({
+        balance: Number(mockRewards?.balance || 0),
+        status: mockRewards?.status || 'Bronze',
+        historyLink: localize('Vedi storico', 'View history'),
+        items: normalizeRewardItems(mockRewards?.items),
+        history: normalizeRewardHistoryItems(mockRewards?.history),
+        tierProgress: deriveTierProgress({
+          totalAccumulatedPoints: Number(mockRewards?.balance || 0),
+          currentTier: mockRewards?.status || 'Bronzo',
+        }),
+      });
+    } else {
+      syncRewards();
+    }
     try {
       await storage.setItem(LANGUAGE_KEY, nextLanguage);
     } catch (_error) {
       // Ignore storage write failures: in-memory state already changed.
     }
-  }, [language]);
+  }, [language, syncRewards, useMockData]);
 
   if (!authReady) {
     return (
@@ -5515,7 +5957,7 @@ function AppContent() {
       <TermsAndConditionsScreen
         onAccept={handleAcceptTerms}
         submitting={termsSubmitting}
-        content={TERMS_AND_CONDITIONS_TEXT}
+        content={localize(TERMS_AND_CONDITIONS_TEXT_IT, TERMS_AND_CONDITIONS_TEXT_EN)}
       />
     );
   }
@@ -5547,6 +5989,8 @@ function AppContent() {
       );
     }
     switch (activeTab) {
+      case 'terms':
+        return <TermsLibraryScreen />;
       case 'faq':
         return (
           <FaqScreen
@@ -5674,6 +6118,7 @@ function AppContent() {
             onPrivateChatVisibilityChange={({ visible }) => {
               setChatPrivateModeOpen(Boolean(visible));
             }}
+            onSubmitMessageReport={handleSubmitMessageReportFromChat}
             user={user}
           />
         );
@@ -5681,6 +6126,7 @@ function AppContent() {
         return (
           <ReportScreen
             reportForm={reportForm}
+            reportChatContext={reportChatContext}
             onChangeField={(field, value) => {
               setReportForm(prev => ({ ...prev, [field]: value }));
               setReportFormStatus(prev => ({
@@ -5854,7 +6300,7 @@ function AppContent() {
         <TouchableOpacity style={styles.menuOverlay} activeOpacity={1} onPress={() => setIsBurgerMenuOpen(false)}>
           <TouchableOpacity style={styles.menuCard} activeOpacity={1} onPress={() => {}}>
             <Text style={styles.menuTitle}>{localize('Menu rapido', 'Quick menu')}</Text>
-            {menuItems.map(item => {
+            {quickMenuItems.map(item => {
               const isActive = activeTab === item.id;
               const isRestricted = limitedAccess && restrictedTabs.includes(item.id);
               const isDeleteAction = item.id === 'delete-account';
@@ -6035,13 +6481,16 @@ function AppContent() {
                   }}
                   disabled={driverVerificationSubmitting}
                 />
-                <Text style={styles.driverVerificationTermsText}>Accetto i</Text>
+                <Text style={styles.driverVerificationTermsText}>{localize('Accetto i', 'I accept the')}</Text>
                 <TouchableOpacity
                   onPress={() => setDriverVerificationTermsModalVisible(true)}
                   disabled={driverVerificationSubmitting}
                 >
                   <Text style={styles.driverVerificationTermsLink}>
-                    termini e condizioni per l'invio dei documenti
+                    {localize(
+                      "termini e condizioni per l'invio dei documenti",
+                      'terms and conditions for document submission'
+                    )}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -6053,7 +6502,7 @@ function AppContent() {
                 onPress={closeDriverVerificationFlow}
                 disabled={driverVerificationSubmitting}
               >
-                <Text style={[styles.ctaText, styles.ctaTextDark]}>Annulla</Text>
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Annulla', 'Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.ctaButton, styles.driverVerificationSubmitButton]}
@@ -6074,7 +6523,7 @@ function AppContent() {
       <LegalTextModal
         visible={driverVerificationTermsModalVisible}
         title={localize("Termini e condizioni autista", 'Driver terms and conditions')}
-        content={DRIVER_VERIFICATION_TERMS_TEXT}
+        content={localize(DRIVER_VERIFICATION_TERMS.it, DRIVER_VERIFICATION_TERMS.en)}
         onClose={() => setDriverVerificationTermsModalVisible(false)}
       />
 
@@ -6456,7 +6905,9 @@ function AppContent() {
                               style={[styles.paymentMethodPill, isActive ? styles.paymentMethodPillActive : null]}
                               onPress={() => setBookingRequest(prev => ({ ...prev, paymentMethod: option.value }))}
                             >
-                              <Text style={[styles.paymentMethodText, isActive ? styles.paymentMethodTextActive : null]}>{option.label}</Text>
+                              <Text style={[styles.paymentMethodText, isActive ? styles.paymentMethodTextActive : null]}>
+                                {isEnglishLanguage() ? option.labelEn : option.labelIt}
+                              </Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -7667,12 +8118,23 @@ function ChatScreen({
   openPrivateChatSignal = 0,
   closePrivateChatSignal = 0,
   onPrivateChatVisibilityChange,
+  onSubmitMessageReport,
   user
 }) {
   const [driverReasons, setDriverReasons] = useState({});
   const [showPrivateChat, setShowPrivateChat] = useState(false);
   const [showPrivatePassengerMenu, setShowPrivatePassengerMenu] = useState(false);
   const [rightPaneMode, setRightPaneMode] = useState('chat'); // chat | notifications | specialRequests
+  const [messageReportModalVisible, setMessageReportModalVisible] = useState(false);
+  const [messageReportTermsModalVisible, setMessageReportTermsModalVisible] = useState(false);
+  const [messageReportContextType, setMessageReportContextType] = useState('booking');
+  const [messageReportSubject, setMessageReportSubject] = useState('');
+  const [messageReportDescription, setMessageReportDescription] = useState('');
+  const [messageReportTermsAccepted, setMessageReportTermsAccepted] = useState(false);
+  const [messageReportSelectedIds, setMessageReportSelectedIds] = useState([]);
+  const [messageReportSubmitting, setMessageReportSubmitting] = useState(false);
+  const [messageReportError, setMessageReportError] = useState('');
+  const [messageReportSuccess, setMessageReportSuccess] = useState('');
   const currentUserId = resolveEntityId(user?._id || user?.id);
   const resolvedActiveBookingId = activeBooking?.id || activeBooking?.bookingId || activeBookingId || null;
   const activeBookingDriverId = resolveEntityId(activeBooking?.driverId);
@@ -7963,6 +8425,264 @@ function ChatScreen({
     sanitizeSenderLabel,
     user?.name,
   ]);
+  const reportablePrivateMessages = useMemo(() => {
+    const source = Array.isArray(messages) ? messages : [];
+
+    return source
+      .map((msg, index) => {
+        const messageId = msg?._id || msg?.id || `msg-${index}`;
+        if (!messageId) {
+          return null;
+        }
+
+        const bookingId = getBookingIdFromMessage(msg);
+        if (resolvedActiveBookingId && bookingId && String(bookingId) !== String(resolvedActiveBookingId)) {
+          return null;
+        }
+
+        const text = String(msg?.text || msg?.message || '').trim();
+        if (!text) {
+          return null;
+        }
+
+        const linkedBooking = availableBookings.find(booking => (
+          String(booking.id) === String(bookingId)
+          || String(booking.bookingId) === String(bookingId)
+        )) || (activeBooking && String(activeBooking.id) === String(bookingId) ? activeBooking : null);
+        const author = resolveSenderLabel(msg, linkedBooking);
+
+        return {
+          id: String(messageId),
+          text,
+          author,
+          timestamp: msg?.timestamp || msg?.createdAt || msg?.time || null,
+        };
+      })
+      .filter(Boolean);
+  }, [activeBooking, availableBookings, getBookingIdFromMessage, messages, resolveSenderLabel, resolvedActiveBookingId]);
+
+  const reportableAnnouncementMessages = useMemo(() => {
+    const source = Array.isArray(announcements) ? announcements : [];
+
+    return source
+      .map((item, index) => {
+        const messageId = item?._id || item?.id || `announcement-${index}`;
+        if (!messageId) {
+          return null;
+        }
+
+        const text = String(item?.text || item?.message || '').trim();
+        if (!text) {
+          return null;
+        }
+
+        const author = resolveSenderLabel(item, activeBooking || null);
+        return {
+          id: String(messageId),
+          text,
+          author,
+          timestamp: item?.timestamp || item?.createdAt || item?.time || null,
+        };
+      })
+      .filter(Boolean);
+  }, [activeBooking, announcements, resolveSenderLabel]);
+
+  const activeMessageReportContextType = messageReportContextType === 'ride_announcements'
+    ? 'ride_announcements'
+    : 'booking';
+  const activeReportableMessages = activeMessageReportContextType === 'ride_announcements'
+    ? reportableAnnouncementMessages
+    : reportablePrivateMessages;
+  const hasReportableMessages = activeReportableMessages.length > 0;
+
+  const toggleMessageForReport = useCallback((messageId) => {
+    const normalizedId = String(messageId || '').trim();
+    if (!normalizedId) {
+      return;
+    }
+
+    setMessageReportSelectedIds((prev) => {
+      if (prev.includes(normalizedId)) {
+        return prev.filter((item) => item !== normalizedId);
+      }
+
+      if (prev.length >= REPORT_CHAT_CONTEXT_MAX_MESSAGES) {
+        showDialog(
+          localize('Limite raggiunto', 'Limit reached'),
+          localize(
+            `Puoi selezionare al massimo ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messaggi.`,
+            `You can select at most ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messages.`
+          )
+        );
+        return prev;
+      }
+
+      return [...prev, normalizedId];
+    });
+  }, []);
+
+  const closeMessageReportModal = useCallback(() => {
+    setMessageReportModalVisible(false);
+    setMessageReportTermsModalVisible(false);
+    setMessageReportContextType('booking');
+    setMessageReportSubject('');
+    setMessageReportDescription('');
+    setMessageReportTermsAccepted(false);
+    setMessageReportSelectedIds([]);
+    setMessageReportError('');
+    setMessageReportSuccess('');
+  }, []);
+
+  const openMessageReportModal = useCallback((contextType = 'booking') => {
+    const resolvedContextType = contextType === 'ride_announcements'
+      ? 'ride_announcements'
+      : 'booking';
+    const isAnnouncementsContext = resolvedContextType === 'ride_announcements';
+    const hasContext = isAnnouncementsContext ? Boolean(activeRideId) : Boolean(resolvedActiveBookingId);
+    const reportableMessages = isAnnouncementsContext
+      ? reportableAnnouncementMessages
+      : reportablePrivateMessages;
+
+    if (!hasContext) {
+      showDialog(
+        localize('Seleziona una chat', 'Select a chat'),
+        isAnnouncementsContext
+          ? localize(
+            'Apri prima la sezione avvisi del viaggio per segnalare uno o più messaggi.',
+            'Open trip notices first to report one or more messages.'
+          )
+          : localize(
+            'Apri prima una chat privata per segnalare uno o più messaggi.',
+            'Open a private chat first to report one or more messages.'
+          )
+      );
+      return;
+    }
+
+    if (!reportableMessages.length) {
+      showDialog(
+        localize('Nessun messaggio disponibile', 'No messages available'),
+        isAnnouncementsContext
+          ? localize(
+            'Non ci sono messaggi segnalabili nella sezione avvisi.',
+            'There are no reportable messages in notices.'
+          )
+          : localize(
+            'Non ci sono messaggi segnalabili in questa chat privata.',
+            'There are no reportable messages in this private chat.'
+          )
+      );
+      return;
+    }
+
+    setMessageReportContextType(resolvedContextType);
+    setMessageReportError('');
+    setMessageReportSuccess('');
+    setMessageReportSelectedIds([]);
+    setMessageReportModalVisible(true);
+  }, [activeRideId, reportableAnnouncementMessages, reportablePrivateMessages, resolvedActiveBookingId]);
+
+  const handleSubmitMessageReport = useCallback(async () => {
+    const normalizedSubject = String(messageReportSubject || '').trim();
+    const normalizedDescription = String(messageReportDescription || '').trim();
+    const contextType = messageReportContextType === 'ride_announcements'
+      ? 'ride_announcements'
+      : 'booking';
+
+    if (!normalizedSubject || !normalizedDescription) {
+      setMessageReportError(localize(
+        'Inserisci oggetto e descrizione prima di inviare la segnalazione.',
+        'Please add subject and description before sending the report.'
+      ));
+      return;
+    }
+
+    if (!messageReportSelectedIds.length) {
+      setMessageReportError(localize(
+        'Seleziona almeno un messaggio da segnalare.',
+        'Select at least one message to report.'
+      ));
+      return;
+    }
+
+    if (!messageReportTermsAccepted) {
+      setMessageReportError(localize(
+        'Devi accettare i termini della segnalazione per inviare il report.',
+        'You must accept report terms before sending.'
+      ));
+      return;
+    }
+
+    if (typeof onSubmitMessageReport !== 'function') {
+      setMessageReportError(localize(
+        'Funzione di segnalazione non disponibile al momento.',
+        'Report function is currently unavailable.'
+      ));
+      return;
+    }
+
+    setMessageReportSubmitting(true);
+    setMessageReportError('');
+    setMessageReportSuccess('');
+    try {
+      const ticketCode = await onSubmitMessageReport({
+        subject: normalizedSubject,
+        description: normalizedDescription,
+        contextType,
+        bookingId: contextType === 'booking' ? resolvedActiveBookingId : null,
+        rideId: activeRideId || null,
+        routeLabel: routeLabel || '',
+        selectedMessageIds: messageReportSelectedIds,
+      });
+
+      setMessageReportSuccess(localize(
+        `Segnalazione inviata con successo. Ticket ${ticketCode}.`,
+        `Report sent successfully. Ticket ${ticketCode}.`
+      ));
+      showDialog(
+        localize('Segnalazione inviata', 'Report sent'),
+        localize(
+          `Ticket ${ticketCode} creato con successo.`,
+          `Ticket ${ticketCode} created successfully.`
+        )
+      );
+      closeMessageReportModal();
+    } catch (submitError) {
+      setMessageReportError(submitError?.message || localize(
+        'Impossibile inviare la segnalazione.',
+        'Unable to send the report.'
+      ));
+    } finally {
+      setMessageReportSubmitting(false);
+    }
+  }, [
+    activeRideId,
+    closeMessageReportModal,
+    messageReportContextType,
+    messageReportDescription,
+    messageReportSelectedIds,
+    messageReportSubject,
+    messageReportTermsAccepted,
+    onSubmitMessageReport,
+    resolvedActiveBookingId,
+    routeLabel,
+  ]);
+
+  useEffect(() => {
+    const availableIds = new Set(activeReportableMessages.map((item) => String(item.id)));
+    setMessageReportSelectedIds(prev => prev.filter((item) => availableIds.has(String(item))));
+  }, [activeReportableMessages]);
+
+  useEffect(() => {
+    if (!messageReportModalVisible) {
+      return;
+    }
+
+    if (activeMessageReportContextType === 'booking' && !showPrivateChat) {
+      closeMessageReportModal();
+    }
+  }, [activeMessageReportContextType, closeMessageReportModal, messageReportModalVisible, showPrivateChat]);
+
   const privateChatBookingOptions = useMemo(() => {
     return (activeThread?.privateBookings || [])
       .map((booking, index) => {
@@ -8193,7 +8913,7 @@ function ChatScreen({
 
         <View style={styles.chatMainPane}>
           {shouldShowNotificationsPane ? (
-            <View style={styles.chatPrivateCard}>
+            <View style={[styles.chatPrivateCard, styles.chatPrivateCardExpanded]}>
               <View style={styles.cardHeader}>
                 <Text style={styles.summaryLabel}>{localize('Notifiche', 'Notifications')}</Text>
                 <View style={styles.inlineInputs}>
@@ -8225,7 +8945,7 @@ function ChatScreen({
               </ScrollView>
             </View>
           ) : shouldShowSpecialRequestsPane ? (
-            <View style={styles.chatPrivateCard}>
+            <View style={[styles.chatPrivateCard, styles.chatPrivateCardExpanded]}>
               <View style={styles.cardHeader}>
                 <Text style={styles.summaryLabel}>{localize('Richieste speciali', 'Special requests')}</Text>
                 <View style={styles.inlineInputs}>
@@ -8381,9 +9101,17 @@ function ChatScreen({
 	              <View style={styles.chatAnnouncementCard}>
 	                <View style={styles.cardHeader}>
                   <Text style={styles.summaryLabel}>{localize('Avvisi corsa', 'Ride notices')}</Text>
-	                  <TouchableOpacity style={styles.linkButton} onPress={onRefreshAnnouncements}>
-                    <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
-	                  </TouchableOpacity>
+                  <View style={styles.inlineInputs}>
+	                    <TouchableOpacity style={styles.linkButton} onPress={onRefreshAnnouncements}>
+                      <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
+	                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.linkButton}
+                      onPress={() => openMessageReportModal('ride_announcements')}
+                    >
+                      <Text style={styles.link}>{localize('Segnala un messaggio', 'Report a message')}</Text>
+                    </TouchableOpacity>
+                  </View>
 	                </View>
 	                {announcementsError ? <Text style={styles.errorText}>{announcementsError}</Text> : null}
 	                <ScrollView style={{ maxHeight: 160 }}>
@@ -8475,7 +9203,7 @@ function ChatScreen({
 
             </>
           ) : (
-            <View style={styles.chatPrivateCard}>
+            <View style={[styles.chatPrivateCard, styles.chatPrivateCardExpanded]}>
               <View style={styles.cardHeader}>
                 <View style={styles.inlineInputs}>
                   <TouchableOpacity
@@ -8486,9 +9214,14 @@ function ChatScreen({
                   </TouchableOpacity>
                   <Text style={styles.summaryLabel}>{localize('Chat privata', 'Private chat')}</Text>
                 </View>
-                <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
-                  <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
-                </TouchableOpacity>
+                <View style={styles.inlineInputs}>
+                  <TouchableOpacity style={styles.linkButton} onPress={onRefresh}>
+                    <Text style={styles.link}>{localize('Aggiorna', 'Refresh')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.linkButton} onPress={() => openMessageReportModal('booking')}>
+                    <Text style={styles.link}>{localize('Segnala un messaggio', 'Report a message')}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {isCurrentUserDriverForThread ? (
@@ -8618,7 +9351,7 @@ function ChatScreen({
 	                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
                   {messages.length === 0 && !loading ? <Text style={styles.subtleText}>{localize('Nessun messaggio. Invia il primo!', 'No messages yet. Send the first one!')}</Text> : null}
 	
-	                  <ScrollView style={{ maxHeight: 260 }}>
+	                  <ScrollView style={styles.chatMessagesScroll}>
 	                    {messages.map((msg, index) => {
 	                      const messageId = msg._id || msg.id || `msg-${index}`;
 	                      const bookingId = getBookingIdFromMessage(msg);
@@ -8764,12 +9497,162 @@ function ChatScreen({
           ) : null}
         </View>
       </View>
+
+      <Modal
+        visible={messageReportModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeMessageReportModal}
+      >
+        <View style={styles.profileModalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.sectionTitle}>{localize('Segnala un messaggio', 'Report a message')}</Text>
+              <TouchableOpacity
+                style={styles.modalCloseButton}
+                onPress={closeMessageReportModal}
+                disabled={messageReportSubmitting}
+              >
+                <Text style={styles.modalCloseText}>{localize('Chiudi', 'Close')}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+              <Text style={styles.subtleText}>
+                {localize(
+                  activeMessageReportContextType === 'ride_announcements'
+                    ? `Seleziona fino a ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messaggi dagli avvisi corsa e invia la segnalazione.`
+                    : `Seleziona fino a ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messaggi dalla chat privata e invia la segnalazione.`,
+                  activeMessageReportContextType === 'ride_announcements'
+                    ? `Select up to ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messages from ride notices and send the report.`
+                    : `Select up to ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messages from private chat and send the report.`
+                )}
+              </Text>
+
+              <View style={styles.formGroup}>
+                <Text style={styles.formLabel}>{localize('Oggetto', 'Subject')}</Text>
+                <TextInput
+                  value={messageReportSubject}
+                  onChangeText={setMessageReportSubject}
+                  placeholder={localize('Oggetto della segnalazione', 'Report subject')}
+                  placeholderTextColor="#6b7280"
+                  style={styles.inputField}
+                  editable={!messageReportSubmitting}
+                />
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={styles.formLabel}>{localize('Descrizione', 'Description')}</Text>
+                <TextInput
+                  value={messageReportDescription}
+                  onChangeText={setMessageReportDescription}
+                  placeholder={localize('Descrivi il motivo della segnalazione', 'Describe the reason for this report')}
+                  placeholderTextColor="#6b7280"
+                  multiline
+                  numberOfLines={4}
+                  style={[styles.inputField, styles.reportDescriptionInput]}
+                  editable={!messageReportSubmitting}
+                />
+              </View>
+
+              <View style={styles.formGroup}>
+                <View style={styles.reportAttachmentHeader}>
+                  <Text style={styles.formLabel}>{localize('Messaggi selezionati', 'Selected messages')}</Text>
+                  <Text style={styles.reportAttachmentCounter}>
+                    {messageReportSelectedIds.length}/{REPORT_CHAT_CONTEXT_MAX_MESSAGES}
+                  </Text>
+                </View>
+                {!hasReportableMessages ? (
+                  <Text style={styles.subtleText}>
+                    {activeMessageReportContextType === 'ride_announcements'
+                      ? localize('Nessun messaggio disponibile nella sezione avvisi.', 'No messages available in notices.')
+                      : localize('Nessun messaggio disponibile in questa chat.', 'No messages available in this chat.')}
+                  </Text>
+                ) : (
+                  <View style={styles.messageReportSelectionList}>
+                    {activeReportableMessages.map((item) => {
+                      const isSelected = messageReportSelectedIds.includes(item.id);
+                      return (
+                        <TouchableOpacity
+                          key={`message-report-${item.id}`}
+                          style={[styles.messageReportSelectionRow, isSelected && styles.messageReportSelectionRowActive]}
+                          onPress={() => toggleMessageForReport(item.id)}
+                          disabled={messageReportSubmitting}
+                        >
+                          <View style={[styles.checkbox, isSelected && styles.checkboxChecked]} />
+                          <View style={styles.messageReportSelectionContent}>
+                            <Text style={styles.summaryLabel}>
+                              {item.author || localize('Partecipante', 'Participant')} · {formatTime(item.timestamp)}
+                            </Text>
+                            <Text style={styles.messageReportSelectionText}>{item.text}</Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.formGroup}>
+                <View style={styles.reportTermsRow}>
+                  <TouchableOpacity
+                    style={[styles.checkbox, messageReportTermsAccepted && styles.checkboxChecked]}
+                    onPress={() => setMessageReportTermsAccepted(prev => !prev)}
+                    disabled={messageReportSubmitting}
+                  />
+                  <Text style={styles.reportTermsText}>{localize('Accetto i', 'I accept the')}</Text>
+                  <TouchableOpacity
+                    onPress={() => setMessageReportTermsModalVisible(true)}
+                    disabled={messageReportSubmitting}
+                  >
+                    <Text style={styles.reportTermsLink}>
+                      {localize('termini e condizioni delle segnalazioni', 'report terms and conditions')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {messageReportError ? <Text style={styles.reportFeedbackError}>{messageReportError}</Text> : null}
+              {messageReportSuccess ? <Text style={styles.reportFeedbackSuccess}>{messageReportSuccess}</Text> : null}
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={[styles.ctaButton, styles.ctaSecondary]}
+                onPress={closeMessageReportModal}
+                disabled={messageReportSubmitting}
+              >
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Annulla', 'Cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.ctaButton, messageReportSubmitting && styles.disabledButton]}
+                onPress={handleSubmitMessageReport}
+                disabled={messageReportSubmitting}
+              >
+                {messageReportSubmitting ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.ctaText}>{localize('Invia segnalazione', 'Send report')}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <LegalTextModal
+        visible={messageReportTermsModalVisible}
+        title={localize('Termini e condizioni segnalazioni', 'Report terms and conditions')}
+        content={localize(REPORT_TERMS.it, REPORT_TERMS.en)}
+        onClose={() => setMessageReportTermsModalVisible(false)}
+      />
     </View>
   );
 }
 
 function ReportScreen({
   reportForm,
+  reportChatContext,
   onChangeField,
   onSubmitReport,
   reportFormStatus,
@@ -8781,6 +9664,15 @@ function ReportScreen({
   const [reportTermsModalVisible, setReportTermsModalVisible] = useState(false);
   const attachments = Array.isArray(reportForm.attachments) ? reportForm.attachments : [];
   const hasReachedReportAttachmentLimit = attachments.length >= REPORT_MAX_ATTACHMENTS;
+  const hasChatContext = Boolean(reportChatContext?.hasAnyContext);
+  const hasPrivateChatContext = Boolean(reportChatContext?.privateAvailable);
+  const hasAnnouncementContext = Boolean(reportChatContext?.announcementsAvailable);
+  const selectedChatContextType = reportForm.chatContextType === 'ride_announcements'
+    ? 'ride_announcements'
+    : 'booking';
+  const effectiveChatContextType = selectedChatContextType === 'booking' && !hasPrivateChatContext
+    ? 'ride_announcements'
+    : selectedChatContextType;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -8882,13 +9774,107 @@ function ReportScreen({
         </View>
 
         <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>{localize('Condivisione chat (opzionale)', 'Chat sharing (optional)')}</Text>
+          <View style={styles.reportTermsRow}>
+            <TouchableOpacity
+              style={[styles.checkbox, reportForm.includeChatMessages && styles.checkboxChecked]}
+              onPress={() => {
+                const nextValue = !reportForm.includeChatMessages;
+                onChangeField('includeChatMessages', nextValue);
+                if (!nextValue) {
+                  onChangeField('chatDisclosureAccepted', false);
+                }
+              }}
+              disabled={reportFormStatus.loading || !hasChatContext}
+            />
+            <Text style={styles.reportTermsText}>
+              {localize(
+                `Condivido fino a ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messaggi recenti del contesto chat attivo.`,
+                `Share up to ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} recent messages from active chat context.`
+              )}
+            </Text>
+          </View>
+          {!hasChatContext ? (
+            <Text style={styles.subtleText}>
+              {localize(
+                'Nessuna chat attiva: apri prima una chat prenotazione o gli avvisi di un viaggio.',
+                'No active chat: open a booking chat or trip announcements first.'
+              )}
+            </Text>
+          ) : null}
+          {reportForm.includeChatMessages && hasChatContext ? (
+            <View style={styles.reportChatContextCard}>
+              {(hasPrivateChatContext && hasAnnouncementContext) ? (
+                <View style={styles.reportTypeRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.reportTypeChip,
+                      effectiveChatContextType === 'booking' && styles.reportTypeChipSelected,
+                    ]}
+                    onPress={() => onChangeField('chatContextType', 'booking')}
+                    disabled={reportFormStatus.loading}
+                  >
+                    <Text style={[
+                      styles.reportTypeChipText,
+                      effectiveChatContextType === 'booking' && styles.reportTypeChipTextSelected,
+                    ]}
+                    >
+                      {localize('Chat privata', 'Private chat')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.reportTypeChip,
+                      effectiveChatContextType === 'ride_announcements' && styles.reportTypeChipSelected,
+                    ]}
+                    onPress={() => onChangeField('chatContextType', 'ride_announcements')}
+                    disabled={reportFormStatus.loading}
+                  >
+                    <Text style={[
+                      styles.reportTypeChipText,
+                      effectiveChatContextType === 'ride_announcements' && styles.reportTypeChipTextSelected,
+                    ]}
+                    >
+                      {localize('Avvisi viaggio', 'Trip announcements')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              <Text style={styles.subtleText}>
+                {localize('Contesto selezionato', 'Selected context')}: {
+                  effectiveChatContextType === 'ride_announcements'
+                    ? localize('Avvisi del viaggio', 'Trip announcements')
+                    : localize('Chat privata prenotazione', 'Private booking chat')
+                }
+              </Text>
+              <Text style={styles.subtleText}>
+                {localize('Tratta', 'Route')}: {reportChatContext?.routeLabel || localize('Non disponibile', 'Not available')}
+              </Text>
+              <View style={styles.reportTermsRow}>
+                <TouchableOpacity
+                  style={[styles.checkbox, reportForm.chatDisclosureAccepted && styles.checkboxChecked]}
+                  onPress={() => onChangeField('chatDisclosureAccepted', !reportForm.chatDisclosureAccepted)}
+                  disabled={reportFormStatus.loading}
+                />
+                <Text style={styles.reportTermsText}>
+                  {localize(
+                    'Confermo di condividere volontariamente i messaggi chat e di assumermi la responsabilità della segnalazione.',
+                    'I confirm I voluntarily share chat messages and take responsibility for this report.'
+                  )}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.formGroup}>
           <View style={styles.reportTermsRow}>
             <TouchableOpacity
               style={[styles.checkbox, reportForm.termsAccepted && styles.checkboxChecked]}
               onPress={() => onChangeField('termsAccepted', !reportForm.termsAccepted)}
               disabled={reportFormStatus.loading}
             />
-            <Text style={styles.reportTermsText}>{localize('Accetto i', 'I accept')}</Text>
+            <Text style={styles.reportTermsText}>{localize('Accetto nuovamente i', 'I explicitly accept the')}</Text>
             <TouchableOpacity
               onPress={() => setReportTermsModalVisible(true)}
               disabled={reportFormStatus.loading}
@@ -8948,6 +9934,11 @@ function ReportScreen({
               {Array.isArray(ticket.attachments) && ticket.attachments.length > 0 ? (
                 <Text style={styles.subtleText}>{localize('Allegati', 'Attachments')}: {ticket.attachments.length}</Text>
               ) : null}
+              {ticket?.metadata?.chatContext?.includedByUser ? (
+                <Text style={styles.subtleText}>
+                  {localize('Chat condivisa', 'Shared chat')}: {ticket.metadata.chatContext.messageCount}/{ticket.metadata.chatContext.maxMessages}
+                </Text>
+              ) : null}
               <Text style={styles.subtleText}>
                 {localize('Ultimo aggiornamento', 'Last update')}: {formatDateTime(ticket.updatedAt || ticket.createdAt)}
               </Text>
@@ -8959,7 +9950,7 @@ function ReportScreen({
       <LegalTextModal
         visible={reportTermsModalVisible}
         title={localize('Termini e condizioni segnalazioni', 'Report terms and conditions')}
-        content={REPORT_TERMS_TEXT}
+        content={localize(REPORT_TERMS.it, REPORT_TERMS.en)}
         onClose={() => setReportTermsModalVisible(false)}
       />
     </ScrollView>
@@ -9518,6 +10509,69 @@ function TermsAndConditionsScreen({ onAccept, submitting, content }) {
   );
 }
 
+function TermsLibraryScreen() {
+  const [activeDocument, setActiveDocument] = useState('general');
+  const documents = [
+    {
+      id: 'general',
+      label: localize("Termini d'uso", 'Terms of use'),
+      version: '2026-02-17',
+      content: localize(TERMS_AND_CONDITIONS_TEXT_IT, TERMS_AND_CONDITIONS_TEXT_EN),
+    },
+    {
+      id: 'report',
+      label: localize('Termini segnalazioni', 'Report terms'),
+      version: REPORT_TERMS_VERSION,
+      content: localize(REPORT_TERMS.it, REPORT_TERMS.en),
+    },
+    {
+      id: 'driver',
+      label: localize('Termini autista', 'Driver terms'),
+      version: '2026-02-17',
+      content: localize(DRIVER_VERIFICATION_TERMS.it, DRIVER_VERIFICATION_TERMS.en),
+    },
+  ];
+  const selectedDocument = documents.find(item => item.id === activeDocument) || documents[0];
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{localize('Termini e condizioni', 'Terms and conditions')}</Text>
+        <Text style={styles.subtleText}>
+          {localize(
+            "Consulta in qualsiasi momento tutti i testi legali dell'app.",
+            'Review all app legal documents at any time.'
+          )}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.formLabel}>{localize('Documenti disponibili', 'Available documents')}</Text>
+        <View style={styles.reportTypeRow}>
+          {documents.map((item) => {
+            const isSelected = selectedDocument.id === item.id;
+            return (
+              <TouchableOpacity
+                key={item.id}
+                style={[styles.reportTypeChip, isSelected && styles.reportTypeChipSelected]}
+                onPress={() => setActiveDocument(item.id)}
+              >
+                <Text style={[styles.reportTypeChipText, isSelected && styles.reportTypeChipTextSelected]}>
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={styles.subtleText}>
+          {localize('Versione', 'Version')}: {selectedDocument.version}
+        </Text>
+        <Text style={styles.legalModalBody}>{selectedDocument.content}</Text>
+      </View>
+    </ScrollView>
+  );
+}
+
 function LegalTextModal({ visible, title, content, onClose }) {
   return (
     <Modal
@@ -9764,12 +10818,12 @@ function FaqScreen({ onGoSearch, onGoChat, onOpenDriverVerification }) {
           {localize('Contattaci direttamente e ti rispondiamo al più presto.', 'Contact us directly and we will get back to you soon.')}
         </Text>
         <TouchableOpacity
-          style={[styles.ctaButton, styles.ctaDanger, styles.faqContactButton]}
+          style={[styles.ctaButton, styles.ctaSecondary, styles.faqContactButton]}
           onPress={() => {
-            Linking.openURL('mailto:trentingo.unitn@gmai.com').catch(() => {});
+            Linking.openURL('mailto:trentingo.unitn@gmail.com').catch(() => {});
           }}
         >
-          <Text style={styles.ctaText}>trentingo.unitn@gmai.com</Text>
+          <Text style={[styles.ctaText, styles.ctaTextDark]}>trentingo.unitn@gmail.com</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -10664,6 +11718,44 @@ const styles = StyleSheet.create({
     color: '#b91c1c',
     fontWeight: '700',
   },
+  reportChatContextCard: {
+    marginTop: 8,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#dbeafe',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  messageReportSelectionList: {
+    marginTop: 8,
+    gap: 8,
+  },
+  messageReportSelectionRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  messageReportSelectionRowActive: {
+    borderColor: '#1f7ccf',
+    backgroundColor: '#eef6ff',
+  },
+  messageReportSelectionContent: {
+    flex: 1,
+    gap: 4,
+  },
+  messageReportSelectionText: {
+    color: '#0f172a',
+    fontWeight: '600',
+    fontSize: 13,
+  },
   reportTermsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -11280,6 +12372,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: Platform.OS === 'web' ? 'row' : 'column',
     gap: 12,
+    minHeight: 0,
   },
   chatSidebar: {
     width: Platform.OS === 'web' ? 320 : '100%',
@@ -11288,6 +12381,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#dbe2ea',
     padding: 12,
+    minHeight: 0,
   },
   chatSidebarActionRow: {
     flexDirection: 'row',
@@ -11305,7 +12399,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   chatThreadList: {
-    maxHeight: Platform.OS === 'web' ? 620 : 260,
+    flex: 1,
+    minHeight: 0,
   },
   chatThreadItem: {
     borderWidth: 1,
@@ -11338,6 +12433,7 @@ const styles = StyleSheet.create({
     borderColor: '#dbe2ea',
     padding: 12,
     gap: 10,
+    minHeight: 0,
   },
   chatMainHeader: {
     flexDirection: 'row',
@@ -11534,5 +12630,13 @@ const styles = StyleSheet.create({
     padding: 10,
     backgroundColor: '#fff',
     gap: 8,
+  },
+  chatPrivateCardExpanded: {
+    flex: 1,
+    minHeight: 0,
+  },
+  chatMessagesScroll: {
+    flex: 1,
+    minHeight: 0,
   },
 });

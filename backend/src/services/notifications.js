@@ -126,12 +126,51 @@ export async function sendReportCreatedEmails({ report, attachments = [] }) {
   const senderName = report.senderName || 'Utente';
   const senderEmail = report.senderEmail || 'Email non disponibile';
   const createdAt = formatReportDateTime(report.createdAt);
+  const reportMetadata = report?.metadata && typeof report.metadata === 'object'
+    ? report.metadata
+    : {};
+  const termsAcceptance = reportMetadata?.termsAcceptance || {};
+  const chatContext = reportMetadata?.chatContext || {};
+  const chatMessages = Array.isArray(chatContext.messages)
+    ? chatContext.messages.slice(0, 15)
+    : [];
+  const chatMessageCount = Number(chatContext.messageCount || chatMessages.length || 0);
+  const chatIncluded = Boolean(chatContext.includedByUser);
+  const chatContextType = chatContext.contextType || 'n/d';
+  const chatRouteLabel = chatContext.routeLabel || '-';
+  const termsVersion = String(termsAcceptance.version || 'n/d');
+  const termsAcceptedAt = formatReportDateTime(termsAcceptance.acceptedAt);
+  const chatDisclosureAccepted = Boolean(termsAcceptance.chatDisclosureAccepted);
   const safeDescriptionHtml = escapeHtml(description);
   const safeSenderNameHtml = escapeHtml(senderName);
   const safeSenderEmailHtml = escapeHtml(senderEmail);
   const safeReportTypeHtml = escapeHtml(reportType);
   const safeSubjectHtml = escapeHtml(subject);
   const safeCreatedAtHtml = escapeHtml(createdAt);
+  const safeTermsVersionHtml = escapeHtml(termsVersion);
+  const safeTermsAcceptedAtHtml = escapeHtml(termsAcceptedAt);
+  const safeChatContextTypeHtml = escapeHtml(chatContextType);
+  const safeChatRouteLabelHtml = escapeHtml(chatRouteLabel);
+  const chatIncludedLabel = chatIncluded ? 'SI' : 'NO';
+  const chatDisclosureLabel = chatDisclosureAccepted ? 'SI' : 'NO';
+  const messagePreviewLines = chatMessages.map((item, index) => {
+    const senderLabel = String(item?.sender?.name || 'Partecipante').trim() || 'Partecipante';
+    const timestampLabel = formatReportDateTime(item?.timestamp);
+    const rawText = String(item?.text || '').replace(/\s+/g, ' ').trim();
+    const compactText = rawText.length > 400 ? `${rawText.slice(0, 397)}...` : rawText;
+    return `${index + 1}. [${timestampLabel}] ${senderLabel}: ${compactText || '(messaggio vuoto)'}`;
+  });
+  const messagePreviewHtmlItems = chatMessages.map((item, index) => {
+    const senderLabel = String(item?.sender?.name || 'Partecipante').trim() || 'Partecipante';
+    const timestampLabel = formatReportDateTime(item?.timestamp);
+    const rawText = String(item?.text || '').replace(/\s+/g, ' ').trim();
+    const compactText = rawText.length > 400 ? `${rawText.slice(0, 397)}...` : rawText;
+    const safeSenderLabelHtml = escapeHtml(senderLabel);
+    const safeTimestampLabelHtml = escapeHtml(timestampLabel);
+    const safeMessageTextHtml = escapeHtml(compactText || '(messaggio vuoto)');
+
+    return `<li><p><strong>${index + 1}. ${safeSenderLabelHtml}</strong> <em>(${safeTimestampLabelHtml})</em></p><p>${safeMessageTextHtml}</p></li>`;
+  });
   const supportSubject = `[${ticketId}] ${reportType} - ${subject} (da ${senderName})`;
 
   if (report.senderEmail) {
@@ -139,19 +178,26 @@ export async function sendReportCreatedEmails({ report, attachments = [] }) {
       sendEmail({
         to: report.senderEmail,
         subject: `Ticket ${ticketId} ricevuto`,
-        text: `Ciao ${senderName}, abbiamo ricevuto la tua segnalazione.\nTicket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nDescrizione:\n${description}\nTi aggiorneremo appena possibile.`,
-        html: `<p>Ciao ${safeSenderNameHtml},</p><p>abbiamo ricevuto la tua segnalazione.</p><ul><li><strong>Ticket:</strong> ${ticketId}</li><li><strong>Tipo:</strong> ${safeReportTypeHtml}</li><li><strong>Oggetto:</strong> ${safeSubjectHtml}</li></ul><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p><p>Ti aggiorneremo appena possibile.</p>`,
+        text: `Ciao ${senderName}, abbiamo ricevuto la tua segnalazione.\nTicket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nDescrizione:\n${description}\n\nTermini segnalazione accettati:\n- Versione: ${termsVersion}\n- Data: ${termsAcceptedAt}\n- Consenso condivisione chat: ${chatDisclosureLabel}\n- Condivisione messaggi chat: ${chatIncludedLabel}\n\nTi aggiorneremo appena possibile.`,
+        html: `<p>Ciao ${safeSenderNameHtml},</p><p>abbiamo ricevuto la tua segnalazione.</p><ul><li><strong>Ticket:</strong> ${ticketId}</li><li><strong>Tipo:</strong> ${safeReportTypeHtml}</li><li><strong>Oggetto:</strong> ${safeSubjectHtml}</li></ul><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p><p><strong>Termini segnalazione</strong></p><ul><li><strong>Versione:</strong> ${safeTermsVersionHtml}</li><li><strong>Data accettazione:</strong> ${safeTermsAcceptedAtHtml}</li><li><strong>Consenso condivisione chat:</strong> ${chatDisclosureLabel}</li><li><strong>Condivisione messaggi chat:</strong> ${chatIncludedLabel}</li></ul><p>Ti aggiorneremo appena possibile.</p>`,
       })
     );
   }
 
   if (supportEmail) {
+    const messagesPreviewText = messagePreviewLines.length > 0
+      ? messagePreviewLines.join('\n')
+      : 'Nessun messaggio condiviso.';
+    const messagesPreviewHtml = messagePreviewHtmlItems.length > 0
+      ? `<ol>${messagePreviewHtmlItems.join('')}</ol>`
+      : '<p>Nessun messaggio condiviso.</p>';
+
     tasks.push(
       sendEmail({
         to: supportEmail,
         subject: supportSubject,
-        text: `Ticket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nAutore: ${senderName} <${senderEmail}>\nCreato il: ${createdAt}\n\nDescrizione:\n${description}`,
-        html: `<p><strong>Ticket:</strong> ${ticketId}</p><p><strong>Tipo:</strong> ${safeReportTypeHtml}</p><p><strong>Oggetto:</strong> ${safeSubjectHtml}</p><p><strong>Autore:</strong> ${safeSenderNameHtml} &lt;${safeSenderEmailHtml}&gt;</p><p><strong>Creato il:</strong> ${safeCreatedAtHtml}</p><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p>`,
+        text: `Ticket: ${ticketId}\nTipo: ${reportType}\nOggetto: ${subject}\nAutore: ${senderName} <${senderEmail}>\nCreato il: ${createdAt}\n\nDescrizione:\n${description}\n\nTermini segnalazione:\n- Versione: ${termsVersion}\n- Data accettazione: ${termsAcceptedAt}\n- Consenso condivisione chat: ${chatDisclosureLabel}\n\nContesto chat condiviso: ${chatIncludedLabel}\n- Tipo contesto: ${chatContextType}\n- Tratta: ${chatRouteLabel}\n- Messaggi condivisi: ${chatMessageCount}\n\nEstratto messaggi condivisi:\n${messagesPreviewText}`,
+        html: `<p><strong>Ticket:</strong> ${ticketId}</p><p><strong>Tipo:</strong> ${safeReportTypeHtml}</p><p><strong>Oggetto:</strong> ${safeSubjectHtml}</p><p><strong>Autore:</strong> ${safeSenderNameHtml} &lt;${safeSenderEmailHtml}&gt;</p><p><strong>Creato il:</strong> ${safeCreatedAtHtml}</p><p><strong>Descrizione</strong></p><p>${safeDescriptionHtml}</p><p><strong>Termini segnalazione</strong></p><ul><li><strong>Versione:</strong> ${safeTermsVersionHtml}</li><li><strong>Data accettazione:</strong> ${safeTermsAcceptedAtHtml}</li><li><strong>Consenso condivisione chat:</strong> ${chatDisclosureLabel}</li></ul><p><strong>Contesto chat condiviso:</strong> ${chatIncludedLabel}</p><ul><li><strong>Tipo contesto:</strong> ${safeChatContextTypeHtml}</li><li><strong>Tratta:</strong> ${safeChatRouteLabelHtml}</li><li><strong>Messaggi condivisi:</strong> ${chatMessageCount}</li></ul><p><strong>Estratto messaggi condivisi</strong></p>${messagesPreviewHtml}`,
         attachments,
       })
     );

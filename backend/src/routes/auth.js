@@ -154,6 +154,7 @@ function buildAnonymizedIdentity(userId) {
   return {
     email: `anon+${id}@deleted.trentingo.local`,
     name: 'Utente anonimo',
+    providerId: `deleted-${id}`,
   };
 }
 
@@ -172,7 +173,8 @@ async function anonymizeUserAccount(user, { reason = 'user_request' } = {}) {
   user.email = anonymized.email;
   user.name = anonymized.name;
   user.password = crypto.randomBytes(32).toString('hex');
-  user.providerId = undefined;
+  user.provider = 'local';
+  user.providerId = anonymized.providerId;
   user.emailVerifiedAt = null;
   user.identityStatus = 'unverified';
   user.identityProvider = undefined;
@@ -185,9 +187,17 @@ async function anonymizeUserAccount(user, { reason = 'user_request' } = {}) {
   user.profileSettings = {
     ...profileSettings,
     bio: '',
+    musicGenres: [],
+    talkativeness: 'Tranquillo',
+    petsAllowed: false,
     studyPathType: '',
     studyCourseName: '',
   };
+  user.rewardBalance = 0;
+  user.rewardLifetimePoints = 0;
+  user.driverRatingAvg = null;
+  user.driverRatingCount = 0;
+  user.driverTrustScore = 0.65;
   user.gdprAudit = {
     ...gdprAudit,
     deletion: {
@@ -198,22 +208,64 @@ async function anonymizeUserAccount(user, { reason = 'user_request' } = {}) {
     },
   };
 
-  await user.save();
+  try {
+    await user.save();
+  } catch (error) {
+    // Legacy/partially migrated indexes can still trigger duplicate keys here.
+    if (error?.code !== 11000) {
+      throw error;
+    }
 
-  await Promise.all([
+    const nonce = crypto.randomBytes(4).toString('hex');
+    const id = userId.toString();
+    user.email = `anon+${id}.${Date.now()}.${nonce}@deleted.trentingo.local`;
+    user.providerId = `deleted-${id}-${Date.now()}-${nonce}`;
+    await user.save();
+  }
+  const anonymizedIdentity = {
+    email: user.email,
+    name: user.name,
+  };
+
+  const [sessionResult, rewardResult, reportResult, rideResult] = await Promise.allSettled([
     Session.deleteMany({ user: userId }),
     RewardTransaction.updateMany(
       { user: userId },
-      { $set: { userEmail: anonymized.email, userName: anonymized.name } }
+      { $set: { userEmail: anonymizedIdentity.email, userName: anonymizedIdentity.name } }
     ),
     Report.updateMany(
       { senderId: userId },
-      { $set: { senderName: anonymized.name, senderEmail: anonymized.email } }
+      { $set: { senderName: anonymizedIdentity.name, senderEmail: anonymizedIdentity.email } }
     ),
-    Ride.updateMany({ driverId: userId }, { $set: { driver: anonymized.name } }),
+    Ride.updateMany({ driverId: userId }, { $set: { driver: anonymizedIdentity.name } }),
   ]);
 
-  return anonymized;
+  if (sessionResult.status === 'rejected') {
+    throw sessionResult.reason;
+  }
+
+  if (rewardResult.status === 'rejected') {
+    console.error('Aggiornamento RewardTransaction fallito durante anonimizzazione account', {
+      userId: userId.toString(),
+      error: rewardResult.reason?.message || rewardResult.reason,
+    });
+  }
+
+  if (reportResult.status === 'rejected') {
+    console.error('Aggiornamento Report fallito durante anonimizzazione account', {
+      userId: userId.toString(),
+      error: reportResult.reason?.message || reportResult.reason,
+    });
+  }
+
+  if (rideResult.status === 'rejected') {
+    console.error('Aggiornamento Ride fallito durante anonimizzazione account', {
+      userId: userId.toString(),
+      error: rideResult.reason?.message || rideResult.reason,
+    });
+  }
+
+  return anonymizedIdentity;
 }
 
 function formatIso(value) {

@@ -117,6 +117,10 @@ const reportSchema = new mongoose.Schema(
         message: 'Sono consentiti al massimo 3 allegati',
       },
     },
+    metadata: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
   },
   {
     timestamps: true,

@@ -3,5 +3,12 @@ node_modules/
 .expo-shared/
 npm-debug.log*
 yarn-error.log*
-.env.local
-backend/.env.local
+
+# Environment files (keep only templates tracked)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+!**/*.env.example

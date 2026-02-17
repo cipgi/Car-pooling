@@ -43,6 +43,11 @@ const rewardTransactionSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    rewardNameEn: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     pointsSpent: {
       type: Number,
       required: true,
