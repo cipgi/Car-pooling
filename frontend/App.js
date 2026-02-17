@@ -38,7 +38,6 @@ import {
 import { buildReportTermsTexts } from './src/data/reportTerms';
 import { createReviewsClient } from './src/services/reviewsClient';
 
-const DEFAULT_API_PORT = 4000;
 const REWARDS_AUTO_SYNC_MS = 15000;
 const AUTOCOMPLETE_MIN_CHARS = 3;
 const AUTOCOMPLETE_DEBOUNCE_MS = 300;
@@ -77,14 +76,7 @@ const resolveApiBase = () => {
     return process.env.EXPO_PUBLIC_API_URL;
   }
 
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    const { hostname, protocol } = window.location;
-    if (hostname && hostname !== 'localhost') {
-      return `${protocol}//${hostname}:${DEFAULT_API_PORT}`;
-    }
-  }
-
-  return `http://localhost:${DEFAULT_API_PORT}`;
+  return `https://trentingo-api.duckdns.org`;
 };
 
 const API_BASE = resolveApiBase();
