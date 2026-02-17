@@ -151,10 +151,10 @@ const MUSIC_GENRE_OPTIONS = [
 ];
 const TALKATIVENESS_OPTIONS = ['Socievole', 'Tranquillo'];
 const COURSE_TYPE_OPTIONS = [
-  { value: 'laurea_triennale', label: 'Laurea triennale' },
-  { value: 'laurea_magistrale', label: 'Laurea magistrale' },
-  { value: 'dottorato', label: 'Dottorato' },
-  { value: 'master', label: 'Master' },
+  { value: 'laurea_triennale', labelIt: 'Laurea triennale', labelEn: "Bachelor's degree" },
+  { value: 'laurea_magistrale', labelIt: 'Laurea magistrale', labelEn: "Master's degree" },
+  { value: 'dottorato', labelIt: 'Dottorato', labelEn: 'PhD' },
+  { value: 'master', labelIt: 'Master', labelEn: 'Advanced master' },
 ];
 const COURSE_TYPE_VALUES = COURSE_TYPE_OPTIONS.map(option => option.value);
 const COURSE_OPTIONS_BY_TYPE = {
@@ -508,14 +508,39 @@ const profileSettingsFromLegacyPreferences = preferences => {
   });
 };
 
-const getCourseTypeLabel = value => (
-  COURSE_TYPE_OPTIONS.find(option => option.value === value)?.label || ''
+const getCourseTypeLabel = value => {
+  const option = COURSE_TYPE_OPTIONS.find(item => item.value === value);
+  if (!option) {
+    return '';
+  }
+  return isEnglishLanguage() ? option.labelEn : option.labelIt;
+};
+
+const getMusicGenreLabel = (genre) => {
+  if (genre === 'Elettronica') return localize('Elettronica', 'Electronic');
+  if (genre === 'Classica') return localize('Classica', 'Classical');
+  if (genre === 'Nessuna musica') return localize('Nessuna musica', 'No music');
+  return genre;
+};
+
+const getTalkativenessLabel = (value) => (
+  value === 'Tranquillo'
+    ? localize('Tranquillo', 'Quiet')
+    : localize('Socievole', 'Sociable')
 );
 
 const buildPreferenceChips = settings => {
-  const musicLabel = `Musica: ${(settings.musicGenres || []).join(', ') || 'Nessuna preferenza'}`;
-  const talkLabel = settings.talkativeness === 'Tranquillo' ? 'Viaggio tranquillo' : 'Socievole';
-  const petsLabel = settings.petsAllowed ? 'Animali ammessi' : 'No animali';
+  const musicGenres = (settings.musicGenres || []).map(getMusicGenreLabel);
+  const musicLabel = localize(
+    `Musica: ${musicGenres.join(', ') || 'Nessuna preferenza'}`,
+    `Music: ${musicGenres.join(', ') || 'No preference'}`
+  );
+  const talkLabel = settings.talkativeness === 'Tranquillo'
+    ? localize('Viaggio tranquillo', 'Quiet ride')
+    : localize('Socievole', 'Sociable');
+  const petsLabel = settings.petsAllowed
+    ? localize('Animali ammessi', 'Pets allowed')
+    : localize('No animali', 'No pets');
   return [musicLabel, talkLabel, petsLabel];
 };
 
@@ -674,9 +699,6 @@ const createDefaultReportForm = () => ({
   description: '',
   attachments: [],
   termsAccepted: false,
-  includeChatMessages: false,
-  chatDisclosureAccepted: false,
-  chatContextType: 'booking',
 });
 const createDefaultFeedbackForm = () => ({
   rating: 0,
@@ -4310,18 +4332,6 @@ function AppContent() {
     const normalizedAttachments = Array.isArray(reportForm.attachments)
       ? reportForm.attachments
       : [];
-    const includeChatMessages = Boolean(reportForm.includeChatMessages);
-    const selectedChatContextType = reportForm.chatContextType === 'ride_announcements'
-      ? 'ride_announcements'
-      : 'booking';
-    const effectiveChatContextType = selectedChatContextType === 'booking' && !reportChatContext.privateAvailable
-      ? 'ride_announcements'
-      : selectedChatContextType;
-    const chatContextBookingId = reportChatContext?.bookingId || null;
-    const chatContextRideId = reportChatContext?.rideId || null;
-    const currentContextMessages = effectiveChatContextType === 'ride_announcements'
-      ? (Array.isArray(chatAnnouncements) ? chatAnnouncements : [])
-      : (Array.isArray(chatMessages) ? chatMessages : []);
     const isValidType = REPORT_TYPE_OPTIONS.some(option => option.value === normalizedType);
 
     if (!isValidType || !normalizedSubject || !normalizedDescription) {
@@ -4363,39 +4373,6 @@ function AppContent() {
       });
       return;
     }
-    if (includeChatMessages && !reportChatContext.hasAnyContext) {
-      setReportFormStatus({
-        loading: false,
-        error: 'Nessun contesto chat disponibile: apri prima una chat privata o la sezione avvisi del viaggio.',
-        success: '',
-      });
-      return;
-    }
-    if (includeChatMessages && effectiveChatContextType === 'booking' && !chatContextBookingId) {
-      setReportFormStatus({
-        loading: false,
-        error: 'Contesto chat privata non disponibile. Seleziona una chat prenotazione valida.',
-        success: '',
-      });
-      return;
-    }
-    if (includeChatMessages && effectiveChatContextType === 'ride_announcements' && !chatContextRideId) {
-      setReportFormStatus({
-        loading: false,
-        error: 'Contesto avvisi non disponibile. Seleziona un viaggio valido prima di inviare il report.',
-        success: '',
-      });
-      return;
-    }
-    if (includeChatMessages && !reportForm.chatDisclosureAccepted) {
-      setReportFormStatus({
-        loading: false,
-        error: 'Per condividere i messaggi chat devi confermare esplicitamente la presa di responsabilità.',
-        success: '',
-      });
-      return;
-    }
-
     setReportFormStatus({ loading: true, error: '', success: '' });
     if (useMockData) {
       const nowIso = new Date().toISOString();
@@ -4419,19 +4396,15 @@ function AppContent() {
           termsAcceptance: {
             acceptedAt: nowIso,
             version: REPORT_TERMS_VERSION,
-            chatDisclosureAccepted: includeChatMessages ? Boolean(reportForm.chatDisclosureAccepted) : false,
+            chatDisclosureAccepted: false,
           },
           chatContext: {
-            includedByUser: includeChatMessages,
-            contextType: includeChatMessages ? effectiveChatContextType : null,
-            bookingId: includeChatMessages && effectiveChatContextType === 'booking' ? chatContextBookingId : null,
-            rideId: includeChatMessages
-              ? (effectiveChatContextType === 'ride_announcements' ? chatContextRideId : (chatContextRideId || null))
-              : null,
-            routeLabel: includeChatMessages ? (reportChatContext.routeLabel || '') : '',
-            messageCount: includeChatMessages
-              ? Math.min(currentContextMessages.length, REPORT_CHAT_CONTEXT_MAX_MESSAGES)
-              : 0,
+            includedByUser: false,
+            contextType: null,
+            bookingId: null,
+            rideId: null,
+            routeLabel: '',
+            messageCount: 0,
             maxMessages: REPORT_CHAT_CONTEXT_MAX_MESSAGES,
           },
         },
@@ -4472,15 +4445,13 @@ function AppContent() {
             accepted: true,
             acceptedAt: new Date().toISOString(),
             version: REPORT_TERMS_VERSION,
-            chatDisclosureAccepted: includeChatMessages ? Boolean(reportForm.chatDisclosureAccepted) : false,
+            chatDisclosureAccepted: false,
           },
           chatContext: {
-            includeRecentMessages: includeChatMessages,
-            contextType: includeChatMessages ? effectiveChatContextType : null,
-            bookingId: includeChatMessages && effectiveChatContextType === 'booking' ? chatContextBookingId : null,
-            rideId: includeChatMessages
-              ? (effectiveChatContextType === 'ride_announcements' ? chatContextRideId : (chatContextRideId || null))
-              : null,
+            includeRecentMessages: false,
+            contextType: null,
+            bookingId: null,
+            rideId: null,
           },
         }),
       });
@@ -5795,63 +5766,6 @@ function AppContent() {
     return filteredChatThreads.find(item => String(item.rideId) === String(chatTarget.rideId)) || null;
   }, [chatTarget?.rideId, filteredChatThreads, isActiveRideVisible]);
 
-  const reportChatContext = useMemo(() => {
-    const bookingId = chatTarget?.bookingId || null;
-    const rideId = chatTarget?.rideId || null;
-    const routeLabel = activeChatThread
-      ? `${activeChatThread.from} → ${activeChatThread.to}`
-      : '';
-    const privateAvailable = Boolean(bookingId);
-    const announcementsAvailable = Boolean(rideId);
-    const defaultContextType = chatPrivateModeOpen && privateAvailable
-      ? 'booking'
-      : (announcementsAvailable ? 'ride_announcements' : (privateAvailable ? 'booking' : null));
-
-    return {
-      bookingId,
-      rideId,
-      routeLabel,
-      privateAvailable,
-      announcementsAvailable,
-      defaultContextType,
-      hasAnyContext: privateAvailable || announcementsAvailable,
-    };
-  }, [activeChatThread, chatPrivateModeOpen, chatTarget?.bookingId, chatTarget?.rideId]);
-
-  useEffect(() => {
-    if (activeTab !== 'report') {
-      return;
-    }
-
-    setReportForm((prev) => {
-      const defaultContextType = reportChatContext.defaultContextType || 'booking';
-      if (prev.chatContextType === defaultContextType) {
-        return prev;
-      }
-      return {
-        ...prev,
-        chatContextType: defaultContextType,
-      };
-    });
-  }, [activeTab, reportChatContext.defaultContextType]);
-
-  useEffect(() => {
-    if (reportChatContext.hasAnyContext) {
-      return;
-    }
-
-    setReportForm((prev) => {
-      if (!prev.includeChatMessages && !prev.chatDisclosureAccepted) {
-        return prev;
-      }
-      return {
-        ...prev,
-        includeChatMessages: false,
-        chatDisclosureAccepted: false,
-      };
-    });
-  }, [reportChatContext.hasAnyContext]);
-
   const handleChangeChatTarget = useCallback((nextTarget) => {
     if (!nextTarget) {
       setChatTarget(null);
@@ -6126,7 +6040,6 @@ function AppContent() {
         return (
           <ReportScreen
             reportForm={reportForm}
-            reportChatContext={reportChatContext}
             onChangeField={(field, value) => {
               setReportForm(prev => ({ ...prev, [field]: value }));
               setReportFormStatus(prev => ({
@@ -6387,7 +6300,7 @@ function AppContent() {
         <View style={styles.profileModalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.sectionTitle}>Diventa autista</Text>
+              <Text style={styles.sectionTitle}>{localize('Diventa autista', 'Become a driver')}</Text>
               <TouchableOpacity
                 style={styles.modalCloseButton}
                 onPress={closeDriverVerificationFlow}
@@ -6399,13 +6312,21 @@ function AppContent() {
 
             <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
               <View style={styles.driverVerificationInfoBox}>
-                <Text style={styles.driverVerificationInfoTitle}>Documenti necessari</Text>
-                <Text style={styles.driverVerificationInfoText}>• Patente in corso di validita</Text>
+                <Text style={styles.driverVerificationInfoTitle}>{localize('Documenti necessari', 'Required documents')}</Text>
                 <Text style={styles.driverVerificationInfoText}>
-                  • Documento attestante copertura RC Auto valida
+                  {localize('• Patente in corso di validità', '• Valid driving license')}
                 </Text>
                 <Text style={styles.driverVerificationInfoText}>
-                  • Formati consentiti: PDF, PNG, JPEG (max 5 MB)
+                  {localize(
+                    '• Documento attestante copertura RC Auto valida',
+                    '• Document proving valid vehicle liability insurance'
+                  )}
+                </Text>
+                <Text style={styles.driverVerificationInfoText}>
+                  {localize(
+                    '• Formati consentiti: PDF, PNG, JPEG (max 5 MB)',
+                    '• Allowed formats: PDF, PNG, JPEG (max 5 MB)'
+                  )}
                 </Text>
               </View>
 
@@ -6419,14 +6340,16 @@ function AppContent() {
               ) : null}
 
               <View style={styles.driverVerificationUploadCard}>
-                <Text style={styles.formLabelDark}>Patente</Text>
+                <Text style={styles.formLabelDark}>{localize('Patente', 'Driving license')}</Text>
                 <TouchableOpacity
                   style={[styles.ctaButton, styles.driverVerificationPickButton]}
                   onPress={() => pickDriverVerificationFile('licenseDocument')}
                   disabled={driverVerificationSubmitting}
                 >
                   <Text style={styles.ctaText}>
-                    {driverVerificationForm.licenseDocument ? 'Sostituisci file' : 'Carica file'}
+                    {driverVerificationForm.licenseDocument
+                      ? localize('Sostituisci file', 'Replace file')
+                      : localize('Carica file', 'Upload file')}
                   </Text>
                 </TouchableOpacity>
                 {driverVerificationForm.licenseDocument ? (
@@ -6438,21 +6361,23 @@ function AppContent() {
                       onPress={() => clearDriverVerificationFile('licenseDocument')}
                       disabled={driverVerificationSubmitting}
                     >
-                      <Text style={styles.driverVerificationRemoveText}>Rimuovi</Text>
+                      <Text style={styles.driverVerificationRemoveText}>{localize('Rimuovi', 'Remove')}</Text>
                     </TouchableOpacity>
                   </View>
                 ) : null}
               </View>
 
               <View style={styles.driverVerificationUploadCard}>
-                <Text style={styles.formLabelDark}>Copertura RC Auto</Text>
+                <Text style={styles.formLabelDark}>{localize('Copertura RC Auto', 'Vehicle liability insurance')}</Text>
                 <TouchableOpacity
                   style={[styles.ctaButton, styles.driverVerificationPickButton]}
                   onPress={() => pickDriverVerificationFile('rcAutoCoverageDocument')}
                   disabled={driverVerificationSubmitting}
                 >
                   <Text style={styles.ctaText}>
-                    {driverVerificationForm.rcAutoCoverageDocument ? 'Sostituisci file' : 'Carica file'}
+                    {driverVerificationForm.rcAutoCoverageDocument
+                      ? localize('Sostituisci file', 'Replace file')
+                      : localize('Carica file', 'Upload file')}
                   </Text>
                 </TouchableOpacity>
                 {driverVerificationForm.rcAutoCoverageDocument ? (
@@ -6464,7 +6389,7 @@ function AppContent() {
                       onPress={() => clearDriverVerificationFile('rcAutoCoverageDocument')}
                       disabled={driverVerificationSubmitting}
                     >
-                      <Text style={styles.driverVerificationRemoveText}>Rimuovi</Text>
+                      <Text style={styles.driverVerificationRemoveText}>{localize('Rimuovi', 'Remove')}</Text>
                     </TouchableOpacity>
                   </View>
                 ) : null}
@@ -9652,7 +9577,6 @@ function ChatScreen({
 
 function ReportScreen({
   reportForm,
-  reportChatContext,
   onChangeField,
   onSubmitReport,
   reportFormStatus,
@@ -9664,15 +9588,6 @@ function ReportScreen({
   const [reportTermsModalVisible, setReportTermsModalVisible] = useState(false);
   const attachments = Array.isArray(reportForm.attachments) ? reportForm.attachments : [];
   const hasReachedReportAttachmentLimit = attachments.length >= REPORT_MAX_ATTACHMENTS;
-  const hasChatContext = Boolean(reportChatContext?.hasAnyContext);
-  const hasPrivateChatContext = Boolean(reportChatContext?.privateAvailable);
-  const hasAnnouncementContext = Boolean(reportChatContext?.announcementsAvailable);
-  const selectedChatContextType = reportForm.chatContextType === 'ride_announcements'
-    ? 'ride_announcements'
-    : 'booking';
-  const effectiveChatContextType = selectedChatContextType === 'booking' && !hasPrivateChatContext
-    ? 'ride_announcements'
-    : selectedChatContextType;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
@@ -9769,100 +9684,6 @@ function ReportScreen({
                   </TouchableOpacity>
                 </View>
               ))}
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>{localize('Condivisione chat (opzionale)', 'Chat sharing (optional)')}</Text>
-          <View style={styles.reportTermsRow}>
-            <TouchableOpacity
-              style={[styles.checkbox, reportForm.includeChatMessages && styles.checkboxChecked]}
-              onPress={() => {
-                const nextValue = !reportForm.includeChatMessages;
-                onChangeField('includeChatMessages', nextValue);
-                if (!nextValue) {
-                  onChangeField('chatDisclosureAccepted', false);
-                }
-              }}
-              disabled={reportFormStatus.loading || !hasChatContext}
-            />
-            <Text style={styles.reportTermsText}>
-              {localize(
-                `Condivido fino a ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} messaggi recenti del contesto chat attivo.`,
-                `Share up to ${REPORT_CHAT_CONTEXT_MAX_MESSAGES} recent messages from active chat context.`
-              )}
-            </Text>
-          </View>
-          {!hasChatContext ? (
-            <Text style={styles.subtleText}>
-              {localize(
-                'Nessuna chat attiva: apri prima una chat prenotazione o gli avvisi di un viaggio.',
-                'No active chat: open a booking chat or trip announcements first.'
-              )}
-            </Text>
-          ) : null}
-          {reportForm.includeChatMessages && hasChatContext ? (
-            <View style={styles.reportChatContextCard}>
-              {(hasPrivateChatContext && hasAnnouncementContext) ? (
-                <View style={styles.reportTypeRow}>
-                  <TouchableOpacity
-                    style={[
-                      styles.reportTypeChip,
-                      effectiveChatContextType === 'booking' && styles.reportTypeChipSelected,
-                    ]}
-                    onPress={() => onChangeField('chatContextType', 'booking')}
-                    disabled={reportFormStatus.loading}
-                  >
-                    <Text style={[
-                      styles.reportTypeChipText,
-                      effectiveChatContextType === 'booking' && styles.reportTypeChipTextSelected,
-                    ]}
-                    >
-                      {localize('Chat privata', 'Private chat')}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.reportTypeChip,
-                      effectiveChatContextType === 'ride_announcements' && styles.reportTypeChipSelected,
-                    ]}
-                    onPress={() => onChangeField('chatContextType', 'ride_announcements')}
-                    disabled={reportFormStatus.loading}
-                  >
-                    <Text style={[
-                      styles.reportTypeChipText,
-                      effectiveChatContextType === 'ride_announcements' && styles.reportTypeChipTextSelected,
-                    ]}
-                    >
-                      {localize('Avvisi viaggio', 'Trip announcements')}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-              <Text style={styles.subtleText}>
-                {localize('Contesto selezionato', 'Selected context')}: {
-                  effectiveChatContextType === 'ride_announcements'
-                    ? localize('Avvisi del viaggio', 'Trip announcements')
-                    : localize('Chat privata prenotazione', 'Private booking chat')
-                }
-              </Text>
-              <Text style={styles.subtleText}>
-                {localize('Tratta', 'Route')}: {reportChatContext?.routeLabel || localize('Non disponibile', 'Not available')}
-              </Text>
-              <View style={styles.reportTermsRow}>
-                <TouchableOpacity
-                  style={[styles.checkbox, reportForm.chatDisclosureAccepted && styles.checkboxChecked]}
-                  onPress={() => onChangeField('chatDisclosureAccepted', !reportForm.chatDisclosureAccepted)}
-                  disabled={reportFormStatus.loading}
-                />
-                <Text style={styles.reportTermsText}>
-                  {localize(
-                    'Confermo di condividere volontariamente i messaggi chat e di assumermi la responsabilità della segnalazione.',
-                    'I confirm I voluntarily share chat messages and take responsibility for this report.'
-                  )}
-                </Text>
-              </View>
             </View>
           ) : null}
         </View>
@@ -10076,9 +9897,7 @@ function ProfileScreen({
   const [draft, setDraft] = useState(profileSettings);
   const [editSuccess, setEditSuccess] = useState('');
   const [activeDropdown, setActiveDropdown] = useState('');
-  const selectedCourseTypeLabel = COURSE_TYPE_OPTIONS.find(
-    option => option.value === draft.studyPathType
-  )?.label;
+  const selectedCourseTypeLabel = getCourseTypeLabel(draft.studyPathType);
   const selectedProfileCourseTypeLabel = getCourseTypeLabel(profileSettings.studyPathType);
   const selectedProfileStudyLabel = [selectedProfileCourseTypeLabel, profileSettings.studyCourseName]
     .filter(Boolean)
@@ -10146,7 +9965,9 @@ function ProfileScreen({
               style={styles.driverVerificationActionButton}
               onPress={onOpenDriverVerification}
             >
-              <Text style={styles.driverVerificationActionButtonText}>Diventa autista</Text>
+              <Text style={styles.driverVerificationActionButtonText}>
+                {localize('Diventa autista', 'Become a driver')}
+              </Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -10219,7 +10040,7 @@ function ProfileScreen({
 
             <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Biografia</Text>
+                <Text style={styles.formLabelDark}>{localize('Biografia', 'Bio')}</Text>
                 <TextInput
                   value={draft.bio}
                   onChangeText={text => setDraft(prev => ({ ...prev, bio: text }))}
@@ -10232,7 +10053,7 @@ function ProfileScreen({
               </View>
 
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Generi musicali preferiti</Text>
+                <Text style={styles.formLabelDark}>{localize('Generi musicali preferiti', 'Favorite music genres')}</Text>
                 <View style={styles.filterRow}>
                   {MUSIC_GENRE_OPTIONS.map(option => (
                     <TouchableOpacity
@@ -10241,7 +10062,7 @@ function ProfileScreen({
                       onPress={() => toggleMusicGenre(option)}
                     >
                       <Text style={[styles.chipText, draft.musicGenres.includes(option) && styles.chipTextSelected]}>
-                        {option}
+                        {getMusicGenreLabel(option)}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -10249,7 +10070,7 @@ function ProfileScreen({
               </View>
 
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Stile di viaggio</Text>
+                <Text style={styles.formLabelDark}>{localize('Stile di viaggio', 'Travel style')}</Text>
                 <View style={styles.choiceWrap}>
                   {TALKATIVENESS_OPTIONS.map(option => (
                     <TouchableOpacity
@@ -10258,7 +10079,7 @@ function ProfileScreen({
                       onPress={() => setDraft(prev => ({ ...prev, talkativeness: option }))}
                     >
                       <Text style={[styles.choiceButtonText, draft.talkativeness === option && styles.choiceButtonTextActive]}>
-                        {option}
+                        {getTalkativenessLabel(option)}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -10266,7 +10087,7 @@ function ProfileScreen({
               </View>
 
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Animali in auto</Text>
+                <Text style={styles.formLabelDark}>{localize('Animali in auto', 'Pets in car')}</Text>
                 <View style={styles.choiceWrap}>
                   <TouchableOpacity
                     style={[styles.choiceButton, draft.petsAllowed && styles.choiceButtonActive]}
@@ -10288,7 +10109,7 @@ function ProfileScreen({
               </View>
 
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Tipo di percorso</Text>
+                <Text style={styles.formLabelDark}>{localize('Tipo di percorso', 'Study type')}</Text>
                 <TouchableOpacity
                   style={[
                     styles.dropdownTrigger,
@@ -10302,7 +10123,7 @@ function ProfileScreen({
                       !selectedCourseTypeLabel && styles.dropdownPlaceholderText,
                     ]}
                   >
-                    {selectedCourseTypeLabel || 'Seleziona tipologia'}
+                    {selectedCourseTypeLabel || localize('Seleziona tipologia', 'Select study type')}
                   </Text>
                   <Text style={styles.dropdownChevron}>
                     {activeDropdown === 'pathType' ? '▲' : '▼'}
@@ -10326,7 +10147,7 @@ function ProfileScreen({
                           }}
                         >
                           <Text style={[styles.dropdownOptionText, isSelected && styles.dropdownOptionTextActive]}>
-                            {option.label}
+                            {isEnglishLanguage() ? option.labelEn : option.labelIt}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -10336,7 +10157,7 @@ function ProfileScreen({
               </View>
 
               <View style={styles.preferenceSection}>
-                <Text style={styles.formLabelDark}>Corso</Text>
+                <Text style={styles.formLabelDark}>{localize('Corso', 'Course')}</Text>
                 <TouchableOpacity
                   style={[
                     styles.dropdownTrigger,
@@ -10357,7 +10178,7 @@ function ProfileScreen({
                       !draft.studyCourseName && styles.dropdownPlaceholderText,
                     ]}
                   >
-                    {draft.studyCourseName || 'Seleziona corso'}
+                    {draft.studyCourseName || localize('Seleziona corso', 'Select course')}
                   </Text>
                   <Text style={styles.dropdownChevron}>
                     {activeDropdown === 'courseName' ? '▲' : '▼'}
@@ -11717,16 +11538,6 @@ const styles = StyleSheet.create({
   reportAttachmentRemoveText: {
     color: '#b91c1c',
     fontWeight: '700',
-  },
-  reportChatContextCard: {
-    marginTop: 8,
-    backgroundColor: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#dbeafe',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    gap: 6,
   },
   messageReportSelectionList: {
     marginTop: 8,
