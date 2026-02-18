@@ -1,0 +1,890 @@
+openapi: 3.0.0
+info:
+  title: TrentinGo / Car Pooling API
+  version: 1.0.0
+  description: API completa per la gestione di corse, prenotazioni, rewards, recensioni, segnalazioni e identità.
+servers:
+  - url: /
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    User:
+      type: object
+      properties:
+        _id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [driver, passenger]
+        identityStatus:
+          type: string
+          enum: [unverified, pending, verified]
+    Ride:
+      type: object
+      properties:
+        _id:
+          type: string
+        driverId:
+          type: string
+        status:
+          type: string
+          enum: [scheduled, in_progress, completed, cancelled]
+        price:
+          type: number
+    Booking:
+      type: object
+      properties:
+        _id:
+          type: string
+        ride:
+          type: string
+        passengerId:
+          type: string
+        status:
+          type: string
+          enum: [pending, confirmed, cancelled, pending_special_request]
+    Message:
+      type: object
+      properties:
+        _id:
+          type: string
+        text:
+          type: string
+        type:
+          type: string
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: Autenticazione e gestione del profilo utente
+  - name: Identity
+    description: Verifica dell'identità tramite SPID, CIE, UniTN
+  - name: Rides
+    description: Creazione, ricerca e gestione dei viaggi
+  - name: Bookings
+    description: Prenotazioni, richieste speciali e supplementi
+  - name: Payments
+    description: Checkout e transazioni
+  - name: Reports
+    description: Segnalazioni ticket e supporto
+  - name: Reviews
+    description: Recensioni driver e moderazione
+  - name: Rewards
+    description: Punti fedeltà, redeem e bonus tier
+
+paths:
+  # ==========================================
+  # AUTH
+  # ==========================================
+  /auth/oauth/{provider}:
+    get:
+      tags: [Auth]
+      summary: Avvia il flusso OAuth (Google, UniTN)
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [google, unitn]
+        - name: redirectUri
+          in: query
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect al provider
+
+  /auth/oauth/callback:
+    get:
+      tags: [Auth]
+      summary: Endpoint di callback OAuth
+      security: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: code
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Accesso effettuato con successo
+
+  /auth/demo-guest:
+    post:
+      tags: [Auth]
+      summary: Genera un account Guest Demo per test rapidi
+      security: []
+      responses:
+        '200':
+          description: Account ospite creato
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rigenera i token usando il refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Token rigenerato
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profilo dell'utente autenticato
+      responses:
+        '200':
+          description: Dati utente
+    delete:
+      tags: [Auth]
+      summary: Anonimizza/Elimina l'account corrente
+      responses:
+        '200':
+          description: Account anonimizzato
+
+  /auth/me/export:
+    get:
+      tags: [Auth]
+      summary: Esporta tutti i dati dell'utente (GDPR) in uno ZIP (CSV)
+      responses:
+        '200':
+          description: Download archivio ZIP
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+
+  /auth/me/profile-settings:
+    patch:
+      tags: [Auth]
+      summary: Aggiorna impostazioni opzionali (bio, musica, ecc.)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Profilo aggiornato
+
+  /auth/users/{userId}/public:
+    get:
+      tags: [Auth]
+      summary: Profilo pubblico di un utente
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dati pubblici utente
+
+  /auth/driver-verification/request:
+    post:
+      tags: [Auth]
+      summary: Invia richiesta con documenti per diventare Autista Verificato
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Richiesta inviata
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Effettua il logout e distrugge la sessione
+      responses:
+        '200':
+          description: Logout effettuato
+
+  /auth/verify-mock:
+    post:
+      tags: [Auth]
+      summary: (MOCK) Forza lo stato utente a "driver verificato"
+      responses:
+        '200':
+          description: Promosso a driver
+
+  /auth/reset-mock:
+    post:
+      tags: [Auth]
+      summary: (MOCK) Azzera lo stato utente a passeggero base
+      responses:
+        '200':
+          description: Retrocesso a passeggero
+
+  # ==========================================
+  # IDENTITY
+  # ==========================================
+  /identity/status:
+    get:
+      tags: [Identity]
+      summary: Ottieni stato della verifica documentale dell'utente
+      responses:
+        '200':
+          description: Stato identità
+
+  /identity/verify/{provider}:
+    post:
+      tags: [Identity]
+      summary: Avvia verifica identità
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [spid, cie, unitn]
+      responses:
+        '201':
+          description: Token di validazione generato
+
+  /identity/verify/{provider}/callback:
+    post:
+      tags: [Identity]
+      summary: Callback per il provider d'identità (conferma esito)
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [spid, cie, unitn]
+      responses:
+        '200':
+          description: Identità verificata
+
+  # ==========================================
+  # RIDES
+  # ==========================================
+  /rides:
+    get:
+      tags: [Rides]
+      summary: Cerca corse pianificate in base a filtri (from, to, date, seats)
+      responses:
+        '200':
+          description: Elenco corse
+    post:
+      tags: [Rides]
+      summary: Crea una nuova corsa (da driver)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Corsa creata con successo
+
+  /rides/mine:
+    get:
+      tags: [Rides]
+      summary: Ottiene tutte le corse create dall'utente (driver)
+      responses:
+        '200':
+          description: Storico corse personali
+
+  /rides/places/autocomplete:
+    get:
+      tags: [Rides]
+      summary: Proxy per Google Places Autocomplete API
+      responses:
+        '200':
+          description: Suggerimenti luoghi
+
+  /rides/request-notification:
+    post:
+      tags: [Rides]
+      summary: Registra un avviso per ricevere notifiche se compare una certa tratta
+      responses:
+        '201':
+          description: Notifica registrata
+
+  /rides/public/{rideId}:
+    get:
+      tags: [Rides]
+      summary: Ottieni i dettagli di base pubblici di una corsa (senza Auth)
+      security: []
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Corsa pubblica trovata
+
+  /rides/{rideId}:
+    get:
+      tags: [Rides]
+      summary: Ottieni i dettagli completi di una corsa
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dettaglio corsa
+    patch:
+      tags: [Rides]
+      summary: Modifica dati della corsa (se ancora aperta)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Corsa aggiornata
+    delete:
+      tags: [Rides]
+      summary: Cancella una corsa (se ancora aperta)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Corsa cancellata
+
+  /rides/{rideId}/start:
+    post:
+      tags: [Rides]
+      summary: Segnala l'inizio del viaggio (solo driver)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Corsa iniziata
+
+  /rides/{rideId}/complete:
+    post:
+      tags: [Rides]
+      summary: Segnala la fine del viaggio (solo driver) - Eroga punti fedeltà
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Corsa terminata e premi assegnati
+
+  /rides/{rideId}/book:
+    post:
+      tags: [Rides]
+      summary: Prenota la corsa (come passeggero)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seats:
+                  type: integer
+                specialRequest:
+                  type: string
+      responses:
+        '201':
+          description: Prenotazione effettuata (o messa in attesa per special request)
+
+  /rides/{rideId}/announcements:
+    get:
+      tags: [Rides]
+      summary: Leggi gli avvisi di gruppo (bacheca della corsa)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista avvisi
+    post:
+      tags: [Rides]
+      summary: Crea un nuovo avviso per la corsa (solo driver)
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+      responses:
+        '201':
+          description: Avviso inviato
+
+  /rides/{rideId}/messages:
+    get:
+      tags: [Rides]
+      summary: Leggi messaggi della chat legata alla corsa
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista messaggi
+    post:
+      tags: [Rides]
+      summary: Invia un messaggio nella chat della corsa
+      parameters:
+        - name: rideId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+      responses:
+        '201':
+          description: Messaggio inviato
+
+  # ==========================================
+  # BOOKINGS
+  # ==========================================
+  /bookings/mine:
+    get:
+      tags: [Bookings]
+      summary: Recupera tutte le prenotazioni attive dell'utente
+      responses:
+        '200':
+          description: Elenco prenotazioni personali
+
+  /bookings/chat-notifications:
+    get:
+      tags: [Bookings]
+      summary: Ritorna gli ultimi messaggi non letti per l'utente (notifiche)
+      responses:
+        '200':
+          description: Notifiche chat
+
+  /bookings/{bookingId}/status:
+    patch:
+      tags: [Bookings]
+      summary: Aggiorna lo stato base (cancella o accetta) (Driver)
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Stato aggiornato
+
+  /bookings/{bookingId}/messages:
+    get:
+      tags: [Bookings]
+      summary: Messaggi 1-a-1 passeggero/driver per questa prenotazione
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Storico messaggi privati
+    post:
+      tags: [Bookings]
+      summary: Invia un messaggio privato sulla prenotazione
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Messaggio inviato
+
+  /bookings/{bookingId}/additional-requests:
+    post:
+      tags: [Bookings]
+      summary: (Passeggero) Invia una richiesta di deviazione/supplemento extra
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Richiesta extra inviata
+
+  /bookings/{bookingId}/additional-requests/{requestId}/proposal:
+    post:
+      tags: [Bookings]
+      summary: (Driver) Propone un prezzo per la richiesta extra
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Proposta economica inviata
+
+  /bookings/{bookingId}/additional-requests/{requestId}/passenger-response:
+    post:
+      tags: [Bookings]
+      summary: (Passeggero) Accetta o rifiuta la proposta economica extra
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Risposta registrata
+
+  /bookings/{bookingId}/additional-requests/pay:
+    post:
+      tags: [Bookings]
+      summary: (Passeggero) Paga tutti i supplementi extra accettati
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Supplementi pagati
+
+  /bookings/{bookingId}/special-request/driver-decision:
+    post:
+      tags: [Bookings]
+      summary: (Driver) Accetta/Rifiuta la "Special Request" iniziale allegata alla prenotazione
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Decisione registrata
+
+  /bookings/{bookingId}/special-request/pay:
+    post:
+      tags: [Bookings]
+      summary: (Passeggero) Completa il pagamento della Special Request accettata (conferma booking)
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Prenotazione confermata
+
+  /bookings/{bookingId}/special-request/passenger-response:
+    post:
+      tags: [Bookings]
+      summary: (Passeggero) Risponde ad un eventuale sovrapprezzo proposto sulla special request
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Risposta salvata
+
+  # ==========================================
+  # PAYMENTS
+  # ==========================================
+  /payments/mock/checkout:
+    post:
+      tags: [Payments]
+      summary: Simula il gateway di pagamento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Pagamento autorizzato
+
+  # ==========================================
+  # REPORTS
+  # ==========================================
+  /reports:
+    post:
+      tags: [Reports]
+      summary: Crea un nuovo ticket di segnalazione (utente, bug, viaggio, pagamento)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Ticket inviato
+  /reports/mine:
+    get:
+      tags: [Reports]
+      summary: Vedi lo storico delle tue segnalazioni
+      responses:
+        '200':
+          description: Elenco ticket personali
+  /reports/{reportId}/status:
+    patch:
+      tags: [Reports]
+      summary: (Admin) Aggiorna lo stato di un ticket
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Status ticket modificato
+
+  # ==========================================
+  # REVIEWS
+  # ==========================================
+  /reviews:
+    post:
+      tags: [Reviews]
+      summary: Crea una recensione per un autista al termine di un viaggio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bookingId:
+                  type: string
+                rating:
+                  type: integer
+                comment:
+                  type: string
+      responses:
+        '201':
+          description: Recensione salvata
+
+  /reviews/mine:
+    get:
+      tags: [Reviews]
+      summary: Storico delle proprie recensioni scritte/ricevute
+      responses:
+        '200':
+          description: Array 'given' e 'received'
+
+  /reviews/driver/{driverId}:
+    get:
+      tags: [Reviews]
+      summary: Ottieni i feedback pubblici per un determinato autista
+      parameters:
+        - name: driverId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Elenco feedback e aggregato (voto medio)
+
+  /reviews/{id}/flag:
+    post:
+      tags: [Reviews]
+      summary: Segnala una recensione (come inopportuna/falsa)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Flag inserito
+
+  /reviews/{id}/moderation:
+    patch:
+      tags: [Reviews]
+      summary: (Admin) Modera (oscura o approva) una recensione
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Moderazione applicata
+
+  # ==========================================
+  # REWARDS
+  # ==========================================
+  /rewards:
+    get:
+      tags: [Rewards]
+      summary: Elenca i premi disponibili dal database base
+      responses:
+        '200':
+          description: Lista di premi (menu bar, fotocopie, ecc.)
+
+  /rewards/redeem:
+    post:
+      tags: [Rewards]
+      summary: Usa i punti accumulati per riscattare un premio fisico
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rewardId:
+                  type: string
+      responses:
+        '201':
+          description: Premio riscattato, crediti scalati
+
+  /rewards/tier-bonus/redeem:
+    post:
+      tags: [Rewards]
+      summary: Riscatta il bonus extra di punti quando sali di livello (es. Bronze, Silver, Gold)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tier:
+                  type: string
+                  enum: [bronze, silver, gold]
+      responses:
+        '200':
+          description: Punti bonus applicati all'account
+
+  /rewards/history:
+    get:
+      tags: [Rewards]
+      summary: Storico di spesa punti/premi per l'utente loggato
+      responses:
+        '200':
+          description: Array RewardTransactions
+
+  /rewards/transactions:
+    get:
+      tags: [Rewards]
+      summary: (Admin) Vedi tutte le transazioni reward del sistema
+      responses:
+        '200':
+          description: Log totale premi erogati
