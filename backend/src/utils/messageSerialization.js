@@ -14,6 +14,12 @@ export function isAutomatedMessageType(type) {
   return AUTOMATED_MESSAGE_TYPES.has(String(type || '').toLowerCase());
 }
 
+export function shouldUseBotSenderLabel(type, metadata = null) {
+  void metadata;
+  const normalizedType = String(type || '').toLowerCase();
+  return isAutomatedMessageType(normalizedType);
+}
+
 export function sanitizeSenderLabel(value) {
   const label = String(value || '').trim();
   if (!label || label.includes('@') || label.toLowerCase() === 'utente') {
@@ -22,7 +28,7 @@ export function sanitizeSenderLabel(value) {
   return label;
 }
 
-export function buildSenderPayload(sender, type) {
+export function buildSenderPayload(sender, type, metadata = null) {
   if (!sender) {
     return sender;
   }
@@ -35,7 +41,7 @@ export function buildSenderPayload(sender, type) {
     return sender;
   }
 
-  const senderName = isAutomatedMessageType(type)
+  const senderName = shouldUseBotSenderLabel(type, metadata)
     ? 'bot'
     : sanitizeSenderLabel(sender.name || sender.email) || 'Partecipante';
 
@@ -47,7 +53,11 @@ export function serializeMessage(message) {
   raw.text = decryptMessageText(raw?.textEncrypted, raw?.text);
   delete raw.textEncrypted;
 
-  const senderPayload = buildSenderPayload(message?.sender || raw?.sender, raw?.type);
+  const senderPayload = buildSenderPayload(
+    message?.sender || raw?.sender,
+    raw?.type,
+    raw?.metadata || null
+  );
   if (senderPayload) {
     raw.sender = senderPayload;
   }

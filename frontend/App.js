@@ -3155,6 +3155,14 @@ function AppContent() {
       return;
     }
 
+    if (authToken && user?.role !== 'driver') {
+      setActionMessage(localize(
+        'non hai un profilo abilitato! diventa un autista per pubblicare corse!',
+        'You do not have an enabled profile. Become a driver to publish rides!'
+      ));
+      return;
+    }
+
     if (authToken && !isVerified) {
       setActionMessage(localize('Completa la verifica del profilo per proporre una corsa.', 'Complete profile verification to propose a ride.'));
       return;
@@ -3191,6 +3199,17 @@ function AppContent() {
     setActionMessage('');
 
     try {
+      if (authToken && user?.role !== 'driver') {
+        throw new Error(localize(
+          'non hai un profilo abilitato! diventa un autista per pubblicare corse!',
+          'You do not have an enabled profile. Become a driver to publish rides!'
+        ));
+      }
+
+      if (authToken && !isVerified) {
+        throw new Error(localize('Completa la verifica del profilo per proporre una corsa.', 'Complete profile verification to propose a ride.'));
+      }
+
       if (!newRide.from.trim() || !newRide.to.trim() || !newRide.date.trim() || !newRide.time.trim()) {
         throw new Error(localize('Compila tutti i campi obbligatori.', 'Fill in all required fields.'));
       }
@@ -5545,6 +5564,8 @@ function AppContent() {
     [user]
   );
   const isVerified = useMockData ? true : identityStatus === 'verified';
+  const isDriver = user?.role === 'driver';
+  const canOfferRide = useMockData ? true : Boolean(authToken) && isDriver && isVerified;
   const limitedAccess = useMockData ? false : Boolean(authToken) && !isVerified;
 
   const currentUserId = resolveEntityId(user?._id || user?.id);
@@ -6087,6 +6108,7 @@ function AppContent() {
             todayTrips={myTodayTrips}
             nextTrips={filteredTrips}
             rideRequests={bookings}
+            canOfferRide={canOfferRide}
             tripStatusFilter={tripStatusFilter}
             onChangeTripStatusFilter={setTripStatusFilter}
             onProposeRide={handleProposeRide}
@@ -6182,7 +6204,11 @@ function AppContent() {
         <Animated.View style={[styles.ambientDot, styles.ambientDotTwo, { opacity: ambientDotTwoOpacity }]} />
       </View>
       <View style={styles.header}>
-        <View style={styles.brandBlock}>
+        <TouchableOpacity
+          style={styles.brandBlock}
+          onPress={() => setActiveTab('home')}
+          activeOpacity={0.85}
+        >
           <Image source={TRENTINGO_LOGO_MARK} style={styles.brandMarkImage} resizeMode="contain" />
           <View style={styles.brandTextWrap}>
             <Text style={styles.appName}>
@@ -6195,7 +6221,7 @@ function AppContent() {
             <Animated.View style={[styles.brandSpark, { transform: [{ translateY: sparkleShift }] }]} />
             <Animated.View style={[styles.brandSpark, styles.brandSparkAlt, { transform: [{ translateY: sparkleShift }] }]} />
           </View>
-        </View>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.menuButton} onPress={() => setIsBurgerMenuOpen(true)}>
           <AppIcon iconId="menu" size={20} />
         </TouchableOpacity>
@@ -6928,6 +6954,7 @@ function HomeScreen({
   todayTrips,
   nextTrips,
   rideRequests,
+  canOfferRide,
   tripStatusFilter,
   onChangeTripStatusFilter,
   onProposeRide,
@@ -6976,7 +7003,10 @@ function HomeScreen({
           <Stat label={localize('Livello', 'Level')} value={user.stats?.level || 'Bronze'} />
         </View>
         <View style={styles.actionRow}>
-          <TouchableOpacity style={[styles.ctaButton, styles.ctaSecondary]} onPress={onProposeRide}>
+          <TouchableOpacity
+            style={[styles.ctaButton, styles.ctaSecondary, !canOfferRide && styles.disabledButton]}
+            onPress={onProposeRide}
+          >
             <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Offri un passaggio!', 'Offer ride')}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>
@@ -9034,18 +9064,25 @@ function ChatScreen({
 	                <ScrollView style={{ maxHeight: 160 }}>
                   {!announcements?.length ? <Text style={styles.subtleText}>{localize('Nessun avviso pubblicato.', 'No notices posted.')}</Text> : null}
 	                  {announcements?.map((item, index) => (
-	                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
-                    {(() => {
-                      const announcementSenderId = resolveEntityId(item?.sender)
-                        || resolveEntityId(item?.metadata?.passengerId);
-                      const announcementSenderName = sanitizeSenderLabel(item?.sender?.name)
-                        || sanitizeSenderLabel(item?.metadata?.passengerName)
-                          || localize('Autista', 'Driver');
-                      const isPassengerJoinedAnnouncement = String(item?.metadata?.event || '').toLowerCase() === 'passenger_joined';
+		                <View key={item._id || item.id || `announcement-${index}`} style={styles.announcementItem}>
+	                    {(() => {
+	                      const isPassengerJoinedAnnouncement = String(item?.metadata?.event || '').toLowerCase() === 'passenger_joined';
+	                      const announcementSenderId = resolveEntityId(item?.sender);
+	                      const announcementSenderName = sanitizeSenderLabel(item?.sender?.name)
+	                        || localize('bot', 'bot');
+	                      const canOpenAnnouncementSenderProfile = Boolean(
+	                        announcementSenderId
+	                        && announcementSenderName
+	                        && String(announcementSenderName).toLowerCase() !== 'bot'
+	                      );
+	                      const joinedPassengerId = resolveEntityId(item?.metadata?.passengerId)
+	                        || resolveEntityId(item?.sender);
+	                      const joinedPassengerName = sanitizeSenderLabel(item?.metadata?.passengerName)
+	                        || localize('Passeggero', 'Passenger');
 
-                      return (
+	                      return (
                         <>
-                          {announcementSenderId ? (
+                          {canOpenAnnouncementSenderProfile ? (
                             <TouchableOpacity onPress={() => onOpenPublicProfile?.(announcementSenderId, announcementSenderName)}>
                               <Text style={styles.profileLinkText}>{announcementSenderName}</Text>
                             </TouchableOpacity>
@@ -9054,15 +9091,15 @@ function ChatScreen({
                           )}
                           {isPassengerJoinedAnnouncement ? (
                             <Text style={styles.messageText}>
-                              {announcementSenderId ? (
+                              {joinedPassengerId ? (
                                 <Text
                                   style={styles.messageInlineProfileLink}
-                                  onPress={() => onOpenPublicProfile?.(announcementSenderId, announcementSenderName)}
+                                  onPress={() => onOpenPublicProfile?.(joinedPassengerId, joinedPassengerName)}
                                 >
-                                  {announcementSenderName}
+                                  {joinedPassengerName}
                                 </Text>
                               ) : null}
-                              <Text>{announcementSenderId ? ' si è unito al viaggio!' : (item.text || '')}</Text>
+                              <Text>{joinedPassengerName ? ' si è unito al viaggio!' : (item.text || '')}</Text>
                             </Text>
                           ) : (
                             <Text style={styles.messageText}>{item.text}</Text>

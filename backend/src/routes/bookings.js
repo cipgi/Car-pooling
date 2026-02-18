@@ -15,9 +15,9 @@ import {
 import { roundCurrency } from '../utils/currency.js';
 import { decryptMessageText } from '../utils/messageCrypto.js';
 import {
-  isAutomatedMessageType,
   sanitizeSenderLabel,
   serializeMessage,
+  shouldUseBotSenderLabel,
 } from '../utils/messageSerialization.js';
 
 const router = express.Router();
@@ -275,7 +275,7 @@ router.get(
         routeLabel: `${routeFrom} → ${routeTo}`,
         sender: {
           id: item.sender?._id?.toString?.() || item.sender?._id || null,
-          name: isAutomatedMessageType(item.type)
+          name: shouldUseBotSenderLabel(item.type, item.metadata)
             ? 'bot'
             : sanitizeSenderLabel(item.sender?.name) || 'Partecipante',
         },
