@@ -7657,7 +7657,7 @@ function SearchScreen({
             <View key={trip.id} style={styles.tripCard}>
               <View style={styles.tripTime}>
                 <Text style={styles.tripTimeText}>{trip.time || '—'}</Text>
-                <Text style={styles.subtleText}>{trip.duration || localize('Durata stimata', 'Estimated duration')}</Text>
+                <Text style={styles.subtleText}>{trip.date || '-'}</Text>
               </View>
               <View style={styles.tripDetails}>
                 <Text style={styles.tripRoute}>{trip.from}</Text>
