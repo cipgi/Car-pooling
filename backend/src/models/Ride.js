@@ -26,7 +26,7 @@ const passengerSchema = new mongoose.Schema(
     seats: {
       type: Number,
       required: true,
-      min: 1,
+      min: 0,
     },
     luggage: {
       type: Number,
@@ -77,7 +77,7 @@ const rideSchema = new mongoose.Schema(
     durationValue: { type: Number, default: 0, min: 0 },
 
     time: { type: Date, required: true },
-    seats: { type: Number, required: true, min: 1 },
+    seats: { type: Number, required: true, min: 0 },
     luggage: { type: Number, required: true, min: 0, default: 0 },
     price: { type: Number, required: true, min: 0 },
     pricing: { type: pricingBreakdownSchema, default: () => ({}) },

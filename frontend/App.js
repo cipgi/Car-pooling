@@ -15,7 +15,8 @@ import {
   Linking,
   Platform,
   Switch,
-  Image
+  Image,
+  useWindowDimensions
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as AuthSession from 'expo-auth-session';
@@ -325,40 +326,17 @@ function DateInputWithPicker({
   placeholder = 'YYYY-MM-DD',
   inputStyle,
 }) {
-  const webDateInputRef = useRef(null);
-
   if (Platform.OS === 'web') {
-    const openCalendar = () => {
-      const input = webDateInputRef.current;
-      if (!input) {
-        return;
-      }
-      if (typeof input.showPicker === 'function') {
-        input.showPicker();
-        return;
-      }
-      input.focus();
-      input.click();
-    };
-
     return (
       <View>
-        <View style={styles.webDateInputRow}>
-          <View style={styles.webDateInputGrow}>
-            <input
-              ref={webDateInputRef}
-              type="date"
-              value={value || ''}
-              onChange={(event) => onChangeText(event.target.value)}
-              placeholder={placeholder}
-              style={WEB_DATE_INPUT_STYLE}
-              aria-label="Data viaggio"
-            />
-          </View>
-          <TouchableOpacity style={styles.webDateButton} onPress={openCalendar}>
-            <Text style={styles.webDateButtonText}>Calendario</Text>
-          </TouchableOpacity>
-        </View>
+        <input
+          type="date"
+          value={value || ''}
+          onChange={(event) => onChangeText(event.target.value)}
+          placeholder={placeholder}
+          style={WEB_DATE_INPUT_STYLE}
+          aria-label="Data viaggio"
+        />
       </View>
     );
   }
@@ -6576,168 +6554,170 @@ function AppContent() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>
-              {rideEditingTarget ? localize('Modifica corsa', 'Edit ride') : localize('Nuova corsa', 'New ride')}
-            </Text>
-
-            <Text style={styles.label}>{localize('Da', 'From')}</Text>
-            <TextInput
-              style={styles.inputField}
-              placeholder={localize('Partenza (es. Trento)', 'Departure (e.g. Trento)')}
-              value={newRide.from}
-              onChangeText={(t) => handleNewRideLocationChange('from', t)}
-              onFocus={() => setActiveNewRideAutocompleteField('from')}
-              onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'from' ? null : prev)), 120)}
-            />
-            {activeNewRideAutocompleteField === 'from' ? (
-              <View style={styles.autocompletePanel}>
-                {newRideAutocompleteState.from.loading ? (
-                  <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
-                ) : null}
-                {!newRideAutocompleteState.from.loading && newRideAutocompleteState.from.error ? (
-                  <Text style={styles.autocompleteError}>{newRideAutocompleteState.from.error}</Text>
-                ) : null}
-                {!newRideAutocompleteState.from.loading && !newRideAutocompleteState.from.error
-                && newRideAutocompleteState.from.items.length > 0
-                  ? newRideAutocompleteState.from.items.map((item, index) => (
-                    <TouchableOpacity
-                      key={`${item.placeId || item.description}-${index}`}
-                      style={styles.autocompleteItem}
-                      onPress={() => selectNewRideSuggestion('from', item)}
-                    >
-                      <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
-                      {item.secondaryText ? (
-                        <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  ))
-                  : null}
-              </View>
-            ) : null}
-            {newRide.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.fromSelected ? (
-              <Text style={styles.autocompleteSelectionHintModal}>
-                {localize('Seleziona la partenza dai suggerimenti.', 'Select departure from suggestions.')}
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalTitle}>
+                {rideEditingTarget ? localize('Modifica corsa', 'Edit ride') : localize('Nuova corsa', 'New ride')}
               </Text>
-            ) : null}
 
-            <Text style={styles.label}>{localize('A', 'To')}</Text>
-            <TextInput
-              style={styles.inputField}
-              placeholder={localize('Destinazione (es. Povo)', 'Destination (e.g. Povo)')}
-              value={newRide.to}
-              onChangeText={(t) => handleNewRideLocationChange('to', t)}
-              onFocus={() => setActiveNewRideAutocompleteField('to')}
-              onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'to' ? null : prev)), 120)}
-            />
-            {activeNewRideAutocompleteField === 'to' ? (
-              <View style={styles.autocompletePanel}>
-                {newRideAutocompleteState.to.loading ? (
-                  <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
-                ) : null}
-                {!newRideAutocompleteState.to.loading && newRideAutocompleteState.to.error ? (
-                  <Text style={styles.autocompleteError}>{newRideAutocompleteState.to.error}</Text>
-                ) : null}
-                {!newRideAutocompleteState.to.loading && !newRideAutocompleteState.to.error
-                && newRideAutocompleteState.to.items.length > 0
-                  ? newRideAutocompleteState.to.items.map((item, index) => (
-                    <TouchableOpacity
-                      key={`${item.placeId || item.description}-${index}`}
-                      style={styles.autocompleteItem}
-                      onPress={() => selectNewRideSuggestion('to', item)}
-                    >
-                      <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
-                      {item.secondaryText ? (
-                        <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  ))
-                  : null}
-              </View>
-            ) : null}
-            {newRide.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.toSelected ? (
-              <Text style={styles.autocompleteSelectionHintModal}>
-                {localize('Seleziona la destinazione dai suggerimenti.', 'Select destination from suggestions.')}
-              </Text>
-            ) : null}
-
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <Text style={styles.label}>{localize('Data (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
-                <DateInputWithPicker
-                  value={newRide.date}
-                  onChangeText={(t) => setNewRide({ ...newRide, date: t })}
-                  inputStyle={styles.inputField}
-                  placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
-                />
-              </View>
-              <View style={styles.col}>
-                <Text style={styles.label}>{localize('Ora (HH:mm)', 'Time (HH:mm)')}</Text>
-                <TimeInputWithPicker
-                  value={newRide.time}
-                  onChangeText={(t) => setNewRide({ ...newRide, time: t })}
-                  inputStyle={styles.inputField}
-                />
-              </View>
-            </View>
-
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <Text style={styles.label}>{localize('Posti disponibili', 'Available seats')}</Text>
-                <TextInput
-                  style={styles.inputField}
-                  keyboardType="numeric"
-                  value={newRide.seats}
-                  onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
-                />
-              </View>
-              <View style={styles.col}>
-                <View style={styles.infoLabelRow}>
-                  <Text style={styles.label}>{localize('Numero valigie', 'Luggage count')}</Text>
-                  <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
-                    <Text style={styles.infoIconText}>i</Text>
-                  </TouchableOpacity>
+              <Text style={styles.label}>{localize('Da', 'From')}</Text>
+              <TextInput
+                style={styles.inputField}
+                placeholder={localize('Partenza (es. Trento)', 'Departure (e.g. Trento)')}
+                value={newRide.from}
+                onChangeText={(t) => handleNewRideLocationChange('from', t)}
+                onFocus={() => setActiveNewRideAutocompleteField('from')}
+                onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'from' ? null : prev)), 120)}
+              />
+              {activeNewRideAutocompleteField === 'from' ? (
+                <View style={styles.autocompletePanel}>
+                  {newRideAutocompleteState.from.loading ? (
+                    <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
+                  ) : null}
+                  {!newRideAutocompleteState.from.loading && newRideAutocompleteState.from.error ? (
+                    <Text style={styles.autocompleteError}>{newRideAutocompleteState.from.error}</Text>
+                  ) : null}
+                  {!newRideAutocompleteState.from.loading && !newRideAutocompleteState.from.error
+                  && newRideAutocompleteState.from.items.length > 0
+                    ? newRideAutocompleteState.from.items.map((item, index) => (
+                      <TouchableOpacity
+                        key={`${item.placeId || item.description}-${index}`}
+                        style={styles.autocompleteItem}
+                        onPress={() => selectNewRideSuggestion('from', item)}
+                      >
+                        <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
+                        {item.secondaryText ? (
+                          <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
+                        ) : null}
+                      </TouchableOpacity>
+                    ))
+                    : null}
                 </View>
-                <TextInput
-                  style={styles.inputField}
-                  keyboardType="numeric"
-                  value={newRide.luggage}
-                  onChangeText={(t) => setNewRide({ ...newRide, luggage: t })}
-                />
+              ) : null}
+              {newRide.from.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.fromSelected ? (
+                <Text style={styles.autocompleteSelectionHintModal}>
+                  {localize('Seleziona la partenza dai suggerimenti.', 'Select departure from suggestions.')}
+                </Text>
+              ) : null}
+
+              <Text style={styles.label}>{localize('A', 'To')}</Text>
+              <TextInput
+                style={styles.inputField}
+                placeholder={localize('Destinazione (es. Povo)', 'Destination (e.g. Povo)')}
+                value={newRide.to}
+                onChangeText={(t) => handleNewRideLocationChange('to', t)}
+                onFocus={() => setActiveNewRideAutocompleteField('to')}
+                onBlur={() => setTimeout(() => setActiveNewRideAutocompleteField(prev => (prev === 'to' ? null : prev)), 120)}
+              />
+              {activeNewRideAutocompleteField === 'to' ? (
+                <View style={styles.autocompletePanel}>
+                  {newRideAutocompleteState.to.loading ? (
+                    <Text style={styles.autocompleteHint}>{localize('Caricamento suggerimenti...', 'Loading suggestions...')}</Text>
+                  ) : null}
+                  {!newRideAutocompleteState.to.loading && newRideAutocompleteState.to.error ? (
+                    <Text style={styles.autocompleteError}>{newRideAutocompleteState.to.error}</Text>
+                  ) : null}
+                  {!newRideAutocompleteState.to.loading && !newRideAutocompleteState.to.error
+                  && newRideAutocompleteState.to.items.length > 0
+                    ? newRideAutocompleteState.to.items.map((item, index) => (
+                      <TouchableOpacity
+                        key={`${item.placeId || item.description}-${index}`}
+                        style={styles.autocompleteItem}
+                        onPress={() => selectNewRideSuggestion('to', item)}
+                      >
+                        <Text style={styles.autocompleteMainText}>{item.mainText || item.description}</Text>
+                        {item.secondaryText ? (
+                          <Text style={styles.autocompleteSecondaryText}>{item.secondaryText}</Text>
+                        ) : null}
+                      </TouchableOpacity>
+                    ))
+                    : null}
+                </View>
+              ) : null}
+              {newRide.to.trim().length >= AUTOCOMPLETE_MIN_CHARS && !newRide.toSelected ? (
+                <Text style={styles.autocompleteSelectionHintModal}>
+                  {localize('Seleziona la destinazione dai suggerimenti.', 'Select destination from suggestions.')}
+                </Text>
+              ) : null}
+
+              <View style={styles.row}>
+                <View style={styles.col}>
+                  <Text style={styles.label}>{localize('Data (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
+                  <DateInputWithPicker
+                    value={newRide.date}
+                    onChangeText={(t) => setNewRide({ ...newRide, date: t })}
+                    inputStyle={styles.inputField}
+                    placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
+                  />
+                </View>
+                <View style={styles.col}>
+                  <Text style={styles.label}>{localize('Ora (HH:mm)', 'Time (HH:mm)')}</Text>
+                  <TimeInputWithPicker
+                    value={newRide.time}
+                    onChangeText={(t) => setNewRide({ ...newRide, time: t })}
+                    inputStyle={styles.inputField}
+                  />
+                </View>
               </View>
-            </View>
-            {formStatus.error ? <Text style={styles.errorText}>{formStatus.error}</Text> : null}
-            <TouchableOpacity
-              style={[styles.ctaButton, styles.ctaSecondary, styles.fullWidthButton, { marginTop: 8 }]}
-              onPress={handlePreviewNewRideRouteInGoogleMaps}
-            >
-              <Text style={[styles.ctaText, styles.ctaTextDark]}>
-                {localize('Apri percorso su Google Maps', 'Open route in Google Maps')}
-              </Text>
-            </TouchableOpacity>
 
-            <View style={styles.modalActions}>
+              <View style={styles.row}>
+                <View style={styles.col}>
+                  <Text style={styles.label}>{localize('Posti disponibili', 'Available seats')}</Text>
+                  <TextInput
+                    style={styles.inputField}
+                    keyboardType="numeric"
+                    value={newRide.seats}
+                    onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
+                  />
+                </View>
+                <View style={styles.col}>
+                  <View style={styles.infoLabelRow}>
+                    <Text style={styles.label}>{localize('Numero valigie', 'Luggage count')}</Text>
+                    <TouchableOpacity style={styles.infoIconButton} onPress={showLuggagePolicyInfo}>
+                      <Text style={styles.infoIconText}>i</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <TextInput
+                    style={styles.inputField}
+                    keyboardType="numeric"
+                    value={newRide.luggage}
+                    onChangeText={(t) => setNewRide({ ...newRide, luggage: t })}
+                  />
+                </View>
+              </View>
+              {formStatus.error ? <Text style={styles.errorText}>{formStatus.error}</Text> : null}
               <TouchableOpacity
-                style={[styles.btn, styles.btnOutline]}
-                onPress={() => { setModalVisible(false); setRideEditingTarget(null); }}
+                style={[styles.ctaButton, styles.ctaSecondary, styles.fullWidthButton, { marginTop: 8 }]}
+                onPress={handlePreviewNewRideRouteInGoogleMaps}
               >
-                <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
+                <Text style={[styles.ctaText, styles.ctaTextDark]}>
+                  {localize('Apri percorso su Google Maps', 'Open route in Google Maps')}
+                </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.btn, styles.btnPrimary]}
-                onPress={submitNewRide}
-                disabled={formStatus.loading}
-              >
-                {formStatus.loading ?
-                  <ActivityIndicator color="#fff" /> :
-                  <Text style={styles.btnTextPrimary}>
-                    {rideEditingTarget
-                      ? localize('Salva modifiche', 'Save changes')
-                      : localize('Pubblica', 'Publish')}
-                  </Text>
-                }
-              </TouchableOpacity>
-            </View>
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={[styles.btn, styles.btnOutline]}
+                  onPress={() => { setModalVisible(false); setRideEditingTarget(null); }}
+                >
+                  <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.btn, styles.btnPrimary]}
+                  onPress={submitNewRide}
+                  disabled={formStatus.loading}
+                >
+                  {formStatus.loading ?
+                    <ActivityIndicator color="#fff" /> :
+                    <Text style={styles.btnTextPrimary}>
+                      {rideEditingTarget
+                        ? localize('Salva modifiche', 'Save changes')
+                        : localize('Pubblica', 'Publish')}
+                    </Text>
+                  }
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -6750,10 +6730,11 @@ function AppContent() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>{localize('Conferma passaggio', 'Confirm ride')}</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalTitle}>{localize('Conferma passaggio', 'Confirm ride')}</Text>
 
-            {selectedRide && (
-              <View style={{ marginBottom: 20 }}>
+              {selectedRide && (
+                <View style={{ marginBottom: 20 }}>
                 {/* 1. Tratta */}
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15 }}>
                   <View style={{ alignItems: 'center', marginRight: 10 }}>
@@ -6895,45 +6876,46 @@ function AppContent() {
                     {localize('Include supplemento valigie', 'Includes luggage surcharge')}: €{(safeBookingLuggageCount * DEFAULT_LUGGAGE_SURCHARGE_EUR).toFixed(2)}
                   </Text>
                 ) : null}
-              </View>
-            )}
+                </View>
+              )}
 
-            {/* AZIONI MODALE */}
-            <View style={styles.modalActions}>
-              {selectedRide?.viewOnly ? (
-                <TouchableOpacity
-                  style={[styles.btn, styles.btnOutline]}
-                  onPress={() => setBookingModalVisible(false)}
-                >
-                  <Text style={styles.btnTextOutline}>{localize('Chiudi', 'Close')}</Text>
-                </TouchableOpacity>
-              ) : (
-                <>
+              {/* AZIONI MODALE */}
+              <View style={styles.modalActions}>
+                {selectedRide?.viewOnly ? (
                   <TouchableOpacity
                     style={[styles.btn, styles.btnOutline]}
                     onPress={() => setBookingModalVisible(false)}
                   >
-                    <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
+                    <Text style={styles.btnTextOutline}>{localize('Chiudi', 'Close')}</Text>
                   </TouchableOpacity>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      style={[styles.btn, styles.btnOutline]}
+                      onPress={() => setBookingModalVisible(false)}
+                    >
+                      <Text style={styles.btnTextOutline}>{localize('Annulla', 'Cancel')}</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={[styles.btn, styles.btnPrimary]}
-                    onPress={handleConfirmPurchase}
-                    disabled={bookingActionLoading}
-                  >
-                    {bookingActionLoading ? (
-                      <ActivityIndicator color="#fff" />
-                    ) : (
-                      <Text style={styles.btnTextPrimary}>
-                        {bookingRequest.specialRequest.trim()
-                          ? localize('Invia richiesta', 'Send request')
-                          : localize('Paga', 'Pay')}
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
+                    <TouchableOpacity
+                      style={[styles.btn, styles.btnPrimary]}
+                      onPress={handleConfirmPurchase}
+                      disabled={bookingActionLoading}
+                    >
+                      {bookingActionLoading ? (
+                        <ActivityIndicator color="#fff" />
+                      ) : (
+                        <Text style={styles.btnTextPrimary}>
+                          {bookingRequest.specialRequest.trim()
+                            ? localize('Invia richiesta', 'Send request')
+                            : localize('Paga', 'Pay')}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -7004,12 +6986,12 @@ function HomeScreen({
         </View>
         <View style={styles.actionRow}>
           <TouchableOpacity
-            style={[styles.ctaButton, styles.ctaSecondary, !canOfferRide && styles.disabledButton]}
+            style={[styles.ctaButton, styles.ctaSecondary, styles.actionRowButton, !canOfferRide && styles.disabledButton]}
             onPress={onProposeRide}
           >
             <Text style={[styles.ctaText, styles.ctaTextDark]}>{localize('Offri un passaggio!', 'Offer ride')}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToSearch}>
+          <TouchableOpacity style={[styles.ctaButton, styles.actionRowButton]} onPress={onNavigateToSearch}>
             <Text style={styles.ctaText}>{localize('Prenota passaggio', 'Book ride')}</Text>
           </TouchableOpacity>
         </View>
@@ -8072,6 +8054,8 @@ function ChatScreen({
   const [showPrivateChat, setShowPrivateChat] = useState(false);
   const [showPrivatePassengerMenu, setShowPrivatePassengerMenu] = useState(false);
   const [rightPaneMode, setRightPaneMode] = useState('chat'); // chat | notifications | specialRequests
+  const { width: viewportWidth } = useWindowDimensions();
+  const isNarrowWebLayout = Platform.OS === 'web' && viewportWidth < 960;
   const [messageReportModalVisible, setMessageReportModalVisible] = useState(false);
   const [messageReportTermsModalVisible, setMessageReportTermsModalVisible] = useState(false);
   const [messageReportContextType, setMessageReportContextType] = useState('booking');
@@ -8780,11 +8764,20 @@ function ChatScreen({
   const shouldShowNotificationsPane = rightPaneMode === 'notifications';
   const shouldShowSpecialRequestsPane = rightPaneMode === 'specialRequests';
   const shouldShowChatPane = !shouldShowNotificationsPane && !shouldShowSpecialRequestsPane;
+  const showSidebarPane = !isNarrowWebLayout || (!hasActiveSelection && !shouldShowNotificationsPane && !shouldShowSpecialRequestsPane);
+  const showMainPane = !isNarrowWebLayout || !showSidebarPane;
+  const handleBackToSidebar = useCallback(() => {
+    setShowPrivateChat(false);
+    setShowPrivatePassengerMenu(false);
+    setRightPaneMode('chat');
+    onChangeTarget?.(null);
+  }, [onChangeTarget]);
 
   return (
     <View style={styles.chatPageContainer}>
       <View style={styles.chatLayout}>
-        <View style={styles.chatSidebar}>
+        {showSidebarPane ? (
+          <View style={[styles.chatSidebar, isNarrowWebLayout && styles.chatSidebarMobile]}>
           <Text style={styles.sectionTitle}>{localize('Viaggi', 'Trips')}</Text>
           <View style={styles.chatSidebarActionRow}>
             <TouchableOpacity
@@ -8856,9 +8849,16 @@ function ChatScreen({
               );
             })}
           </ScrollView>
-        </View>
+          </View>
+        ) : null}
 
-        <View style={styles.chatMainPane}>
+        {showMainPane ? (
+          <View style={[styles.chatMainPane, isNarrowWebLayout && styles.chatMainPaneMobile]}>
+            {isNarrowWebLayout ? (
+              <TouchableOpacity style={styles.chatMobileBackButton} onPress={handleBackToSidebar}>
+                <Text style={styles.link}>{localize('← Torna ai viaggi', '← Back to trips')}</Text>
+              </TouchableOpacity>
+            ) : null}
           {shouldShowNotificationsPane ? (
             <View style={[styles.chatPrivateCard, styles.chatPrivateCardExpanded]}>
               <View style={styles.cardHeader}>
@@ -9449,7 +9449,8 @@ function ChatScreen({
           )}
             </>
           ) : null}
-        </View>
+          </View>
+        ) : null}
       </View>
 
       <Modal
@@ -10930,7 +10931,15 @@ const styles = StyleSheet.create({
   greeting: { color: '#0f2742', fontSize: 24, fontWeight: '800' },
   primarySubtitle: { color: '#3b5d7b', marginTop: 4, fontWeight: '500' },
   statsRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
-  actionRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  actionRow: { 
+    flexDirection: 'row', 
+    width: '100%', 
+    maxWidth: 350,       // <--- Blocca la larghezza su schermi grandi
+    alignSelf: 'left', // <--- Mantiene i bottoni al centro della card
+    gap: 10, 
+    marginTop: 14 
+  },
+  actionRowButton: { flex: 1, alignItems: 'center' },
   stat: { alignItems: 'flex-start', flex: 1 },
   statValue: { fontWeight: '800', fontSize: 16, color: '#0f2742' },
   statValueLight: { color: '#0f2742' },
@@ -11678,27 +11687,6 @@ const styles = StyleSheet.create({
     color: '#0f172a',
     fontWeight: '600'
   },
-  webDateInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  webDateInputGrow: {
-    flex: 1,
-  },
-  webDateButton: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#d8e5f4',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  webDateButtonText: {
-    color: '#1d4f84',
-    fontWeight: '700',
-    fontSize: 12,
-  },
   webDateHint: {
     marginTop: 4,
     color: '#64748b',
@@ -12079,6 +12067,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 20,
     padding: 20,
+    maxHeight: '90%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
@@ -12223,6 +12212,10 @@ const styles = StyleSheet.create({
     padding: 12,
     minHeight: 0,
   },
+  chatSidebarMobile: {
+    width: '100%',
+    flex: 1,
+  },
   chatSidebarActionRow: {
     flexDirection: 'row',
     gap: 8,
@@ -12274,6 +12267,19 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 10,
     minHeight: 0,
+  },
+  chatMainPaneMobile: {
+    width: '100%',
+  },
+  chatMobileBackButton: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: '#dbe2ea',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: '#f8fafc',
+    marginBottom: 6,
   },
   chatMainHeader: {
     flexDirection: 'row',
