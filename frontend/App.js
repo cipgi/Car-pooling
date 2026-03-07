@@ -314,10 +314,10 @@ const formatDocumentSize = sizeBytes => {
 
 const showDialog = (title, message) => {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
-    window.alert(`${title}\n\n${message}`);
+    //window.alert(`${title}\n\n${message}`);
     return;
   }
-  Alert.alert(title, message);
+  ////Alert.alert(title, message);
 };
 
 function DateInputWithPicker({
@@ -1797,7 +1797,7 @@ function AppContent() {
 
         if (error) {
           setAuthError(decodeURIComponent(error));
-          Alert.alert(localize('Errore login', 'Login error'), decodeURIComponent(error));
+          ////Alert.alert(localize('Errore login', 'Login error'), decodeURIComponent(error));
           return;
         }
 
@@ -2659,14 +2659,14 @@ function AppContent() {
     }
 
     return new Promise(resolve => {
-      Alert.alert(
+      /*Alert.alert(
         localize('Conferma invio', 'Confirm submission'),
         message,
         [
           { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
           { text: localize('Conferma', 'Confirm'), onPress: () => resolve(true) },
         ]
-      );
+      );*/
     });
   };
 
@@ -2854,11 +2854,11 @@ function AppContent() {
         setTermsAccepted(false);
         setTermsReady(true);
         await handleLogout();
-        // Su web usiamo un semplice alert, su mobile Alert.alert
+        // Su web usiamo un semplice alert, su mobile //Alert.alert
         if (Platform.OS === 'web') {
-          window.alert(localize('Account cancellato.', 'Account deleted.'));
+          //window.alert(localize('Account cancellato.', 'Account deleted.'));
         } else {
-          Alert.alert(localize('Fatto', 'Done'), localize('Account cancellato.', 'Account deleted.'));
+          //Alert.alert(localize('Fatto', 'Done'), localize('Account cancellato.', 'Account deleted.'));
         }
       } catch (error) {
         const statusCode = Number(error?.status || 0);
@@ -2878,9 +2878,9 @@ function AppContent() {
         }
 
         if (Platform.OS === 'web') {
-          window.alert(message);
+          //window.alert(message);
         } else {
-          Alert.alert(localize('Errore', 'Error'), message);
+          //Alert.alert(localize('Errore', 'Error'), message);
         }
         if (!shouldForceLogout) {
           setActionMessage('');
@@ -2900,8 +2900,8 @@ function AppContent() {
         await performDelete();
       }
     } else {
-      // Su Mobile usiamo l'Alert nativo bello
-      Alert.alert(
+      // Su Mobile usiamo l'//Alert nativo bello
+      /*Alert.alert(
         localize('Elimina account', 'Delete account'),
         localize(
           'Sei sicuro? Questa azione cancella il tuo account, rimuove i dati personali e chiude le sessioni attive.',
@@ -2915,7 +2915,7 @@ function AppContent() {
             onPress: performDelete
           }
         ]
-      );
+      );*/
     }
   };
 
@@ -3088,7 +3088,7 @@ function AppContent() {
           'Confirm ride cancellation? Passengers will be notified by email.'
         ))
       : await new Promise(resolve => {
-          Alert.alert(
+          /*Alert.alert(
             localize('Cancella corsa', 'Delete ride'),
             localize(
               'Confermi la cancellazione della corsa? I passeggeri verranno avvisati via email.',
@@ -3098,7 +3098,7 @@ function AppContent() {
               { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
               { text: localize('Cancella', 'Delete'), style: 'destructive', onPress: () => resolve(true) },
             ]
-          );
+          );*/
         });
 
     if (!confirmed) {
@@ -3307,25 +3307,25 @@ function AppContent() {
 
       if (!Number.isInteger(seats) || seats < 1) {
         setActionMessage(localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
-        Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
+        //Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di posti valido.', 'Enter a valid number of seats.'));
         return;
       }
 
       if (!Number.isInteger(luggage) || luggage < 0) {
         setActionMessage(localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
-        Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
+        //Alert.alert(localize('Errore', 'Error'), localize('Inserisci un numero di valigie valido.', 'Enter a valid number of luggage items.'));
         return;
       }
 
       if (typeof selectedRide.seatsLeft === 'number' && seats > selectedRide.seatsLeft) {
         setActionMessage(localize('I posti richiesti superano la disponibilità della corsa.', 'Requested seats exceed ride availability.'));
-        Alert.alert(localize('Posti insufficienti', 'Insufficient seats'), localize('I posti richiesti superano la disponibilità della corsa.', 'Requested seats exceed ride availability.'));
+        //Alert.alert(localize('Posti insufficienti', 'Insufficient seats'), localize('I posti richiesti superano la disponibilità della corsa.', 'Requested seats exceed ride availability.'));
         return;
       }
 
       if (typeof selectedRide.luggageLeft === 'number' && luggage > selectedRide.luggageLeft) {
         setActionMessage(localize('Le valigie richieste superano la disponibilità della corsa.', 'Requested luggage exceeds ride availability.'));
-        Alert.alert(localize('Bagagliaio insufficiente', 'Insufficient luggage capacity'), localize('Le valigie richieste superano la disponibilità della corsa.', 'Requested luggage exceeds ride availability.'));
+        //Alert.alert(localize('Bagagliaio insufficiente', 'Insufficient luggage capacity'), localize('Le valigie richieste superano la disponibilità della corsa.', 'Requested luggage exceeds ride availability.'));
         return;
       }
 
@@ -3345,7 +3345,7 @@ function AppContent() {
           });
         } catch (error) {
           setActionMessage(error.message || localize('Pagamento mock non riuscito.', 'Mock payment failed.'));
-          Alert.alert(localize('Pagamento non riuscito', 'Payment failed'), error.message || localize('Riprova tra poco.', 'Please try again shortly.'));
+          //Alert.alert(localize('Pagamento non riuscito', 'Payment failed'), error.message || localize('Riprova tra poco.', 'Please try again shortly.'));
           return;
         }
       }
@@ -3527,7 +3527,7 @@ function AppContent() {
       return true;
     } catch (error) {
       setActionMessage(`${localize('Errore prenotazione', 'Booking error')}: ${error.message}`);
-      Alert.alert(localize('Errore prenotazione', 'Booking error'), error.message || localize('Impossibile completare la prenotazione.', 'Unable to complete booking.'));
+      //Alert.alert(localize('Errore prenotazione', 'Booking error'), error.message || localize('Impossibile completare la prenotazione.', 'Unable to complete booking.'));
       return false;
     }
   };
@@ -3860,7 +3860,7 @@ function AppContent() {
     try {
       await Linking.openURL(routeUrl);
     } catch (_error) {
-      Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
+      //Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
     }
   };
 
@@ -3879,7 +3879,7 @@ function AppContent() {
     try {
       await Linking.openURL(routeUrl);
     } catch (_error) {
-      Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
+      //Alert.alert(localize('Errore', 'Error'), localize('Impossibile aprire Google Maps in questo momento.', 'Unable to open Google Maps right now.'));
     }
   }, []);
 
@@ -3916,12 +3916,12 @@ function AppContent() {
   // 2. FUNZIONE NOTIFICA (POST)
   const handleRequestNotification = async () => {
     if (authToken && !isVerified) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Verifica il profilo per attivare le notifiche.', 'Verify your profile to enable notifications.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Verifica il profilo per attivare le notifiche.', 'Verify your profile to enable notifications.'));
       return;
     }
 
     if (!formState.fromSelected || !formState.toSelected || !formState.fromPlaceId || !formState.toPlaceId) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Seleziona partenza e destinazione dai suggerimenti prima di attivare la notifica.', 'Select departure and destination from suggestions before enabling notifications.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Seleziona partenza e destinazione dai suggerimenti prima di attivare la notifica.', 'Select departure and destination from suggestions before enabling notifications.'));
       return;
     }
 
@@ -3929,19 +3929,19 @@ function AppContent() {
     const luggageRequested = Number.parseInt(formState.luggage, 10);
     const requestedDateTime = parseDateAndTimeInput(formState.date, formState.time);
     if (!requestedDateTime) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci una data/ora valida prima di attivare la notifica.', 'Enter a valid date/time before enabling notifications.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci una data/ora valida prima di attivare la notifica.', 'Enter a valid date/time before enabling notifications.'));
       return;
     }
     if (isDateTimeInPast(formState.date, formState.time)) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Non puoi attivare notifiche per una data/ora nel passato.', 'You cannot enable notifications for a past date/time.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Non puoi attivare notifiche per una data/ora nel passato.', 'You cannot enable notifications for a past date/time.'));
       return;
     }
     if (!Number.isInteger(seatsRequested) || seatsRequested < 1) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero posti valido prima di attivare la notifica.', 'Enter a valid number of seats before enabling notifications.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero posti valido prima di attivare la notifica.', 'Enter a valid number of seats before enabling notifications.'));
       return;
     }
     if (!Number.isInteger(luggageRequested) || luggageRequested < 0) {
-      Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero valigie valido prima di attivare la notifica.', 'Enter a valid luggage number before enabling notifications.'));
+      //Alert.alert(localize('Attenzione', 'Warning'), localize('Inserisci un numero valigie valido prima di attivare la notifica.', 'Enter a valid luggage number before enabling notifications.'));
       return;
     }
 
@@ -3958,9 +3958,9 @@ function AppContent() {
           luggage: luggageRequested,
         })
       });
-      Alert.alert(localize('Fatto!', 'Done!'), localize('Ti invieremo una notifica appena un autista pubblicherà questa tratta.', 'We will notify you as soon as a driver publishes this route.'));
+      //Alert.alert(localize('Fatto!', 'Done!'), localize('Ti invieremo una notifica appena un autista pubblicherà questa tratta.', 'We will notify you as soon as a driver publishes this route.'));
     } catch (error) {
-      Alert.alert(localize('Errore', 'Error'), localize('Impossibile attivare la notifica al momento.', 'Unable to enable the notification right now.'));
+      //Alert.alert(localize('Errore', 'Error'), localize('Impossibile attivare la notifica al momento.', 'Unable to enable the notification right now.'));
     }
   };
 
@@ -4741,14 +4741,14 @@ function AppContent() {
     const confirm = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
       ? window.confirm(localize('Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.', 'Confirm ride start? An automatic notice will be sent to passengers.'))
       : await new Promise(resolve => {
-          Alert.alert(
+          /*Alert.alert(
             localize('Inizia corsa', 'Start ride'),
             localize('Confermi avvio corsa? Verrà inviato un avviso automatico ai passeggeri.', 'Confirm ride start? An automatic notice will be sent to passengers.'),
             [
               { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
-              { text: localize('Conferma', 'Confirm'), style: 'default', onPress: () => resolve(true) },
+              { text: localize('Conferma', 'Confirm'), typeof //style: 'default', onPress: () => resolve(true) },
             ]
-          );
+          );*/
         });
     if (!confirm) {
       return;
@@ -4796,14 +4796,14 @@ function AppContent() {
     const confirm = Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function'
       ? window.confirm(localize('Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.', 'Confirm ride completion? An automatic notice will be sent and reward points will be updated.'))
       : await new Promise(resolve => {
-          Alert.alert(
+          /*Alert.alert(
             localize('Termina corsa', 'Complete ride'),
             localize('Confermi di terminare la corsa? Verrà inviato un avviso automatico e aggiornati i punti reward.', 'Confirm ride completion? An automatic notice will be sent and reward points will be updated.'),
             [
               { text: localize('Annulla', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
               { text: localize('Conferma', 'Confirm'), style: 'default', onPress: () => resolve(true) },
             ]
-          );
+          );*/
         });
     if (!confirm) {
       return;
@@ -5385,7 +5385,7 @@ function AppContent() {
       }
 
       return new Promise(resolve => {
-        Alert.alert(
+        /*Alert.alert(
           localize('Conferma riscatto', 'Confirm redemption'),
           warningText,
           [
@@ -5396,7 +5396,7 @@ function AppContent() {
             cancelable: true,
             onDismiss: () => resolve(false),
           }
-        );
+        );*/
       });
     })();
 
@@ -7775,9 +7775,9 @@ function RewardsScreen({
     } catch (error) {
       const message = error?.message || localize('Impossibile riscattare il bonus tier.', 'Unable to redeem tier bonus.');
       if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
-        window.alert(message);
+        //window.alert(message);
       } else {
-        Alert.alert(localize('Errore', 'Error'), message);
+        //Alert.alert(localize('Errore', 'Error'), message);
       }
     } finally {
       setTierClaimingKey('');
