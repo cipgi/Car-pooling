@@ -6561,7 +6561,7 @@ function AppContent() {
 
               <Text style={styles.label}>{localize('Da', 'From')}</Text>
               <TextInput
-                style={styles.inputField}
+                style={[styles.inputField, styles.newRideInputMargin]}
                 placeholder={localize('Partenza (es. Trento)', 'Departure (e.g. Trento)')}
                 value={newRide.from}
                 onChangeText={(t) => handleNewRideLocationChange('from', t)}
@@ -6601,7 +6601,7 @@ function AppContent() {
 
               <Text style={styles.label}>{localize('A', 'To')}</Text>
               <TextInput
-                style={styles.inputField}
+                style={[styles.inputField, styles.newRideInputMargin]}
                 placeholder={localize('Destinazione (es. Povo)', 'Destination (e.g. Povo)')}
                 value={newRide.to}
                 onChangeText={(t) => handleNewRideLocationChange('to', t)}
@@ -6642,20 +6642,24 @@ function AppContent() {
               <View style={styles.row}>
                 <View style={styles.col}>
                   <Text style={styles.label}>{localize('Data (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
-                  <DateInputWithPicker
-                    value={newRide.date}
-                    onChangeText={(t) => setNewRide({ ...newRide, date: t })}
-                    inputStyle={styles.inputField}
-                    placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
-                  />
+                  <View style={styles.newRideInputMargin}>
+                    <DateInputWithPicker
+                      value={newRide.date}
+                      onChangeText={(t) => setNewRide({ ...newRide, date: t })}
+                      inputStyle={styles.inputField}
+                      placeholder={localize('Es. 2026-03-04', 'E.g. 2026-03-04')}
+                    />
+                  </View>
                 </View>
                 <View style={styles.col}>
                   <Text style={styles.label}>{localize('Ora (HH:mm)', 'Time (HH:mm)')}</Text>
-                  <TimeInputWithPicker
-                    value={newRide.time}
-                    onChangeText={(t) => setNewRide({ ...newRide, time: t })}
-                    inputStyle={styles.inputField}
-                  />
+                  <View style={styles.newRideInputMargin}>
+                    <TimeInputWithPicker
+                      value={newRide.time}
+                      onChangeText={(t) => setNewRide({ ...newRide, time: t })}
+                      inputStyle={styles.inputField}
+                    />
+                  </View>
                 </View>
               </View>
 
@@ -6663,7 +6667,7 @@ function AppContent() {
                 <View style={styles.col}>
                   <Text style={styles.label}>{localize('Posti disponibili', 'Available seats')}</Text>
                   <TextInput
-                    style={styles.inputField}
+                    style={[styles.inputField, styles.newRideInputMargin]}
                     keyboardType="numeric"
                     value={newRide.seats}
                     onChangeText={(t) => setNewRide({ ...newRide, seats: t })}
@@ -6677,7 +6681,7 @@ function AppContent() {
                     </TouchableOpacity>
                   </View>
                   <TextInput
-                    style={styles.inputField}
+                    style={[styles.inputField, styles.newRideInputMargin]}
                     keyboardType="numeric"
                     value={newRide.luggage}
                     onChangeText={(t) => setNewRide({ ...newRide, luggage: t })}
@@ -11686,6 +11690,9 @@ const styles = StyleSheet.create({
     borderColor: '#d8e5f4',
     color: '#0f172a',
     fontWeight: '600'
+  },
+  newRideInputMargin: {
+    margin: 2,
   },
   webDateHint: {
     marginTop: 4,
