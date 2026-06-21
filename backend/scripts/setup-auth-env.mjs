@@ -31,7 +31,13 @@ function setIfMissing(key, nextValue, empties = ['']) {
   }
 }
 
-setIfMissing('MONGODB_URI', 'mongodb+srv://giorgiopodoleanu_db_user:phTPcOTnsygCelVO@clustercarpooling.dhhla8b.mongodb.net/?appName=ClusterCarPooling');
+// Non hardcodare credenziali nel sorgente: prendile da env, altrimenti lascia un placeholder da compilare.
+setIfMissing(
+  'MONGODB_URI',
+  process.env.MONGODB_URI ||
+    'mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?appName=<app>',
+  ['', 'mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?appName=<app>']
+);
 setIfMissing('JWT_SECRET', crypto.randomBytes(48).toString('hex'), ['', 'changeme']);
 setIfMissing('PII_ENCRYPTION_KEY', crypto.randomBytes(32).toString('base64'), ['']);
 setIfMissing('OAUTH_REDIRECT_URI', 'http://localhost:4000/auth/oauth/callback');
@@ -66,5 +72,6 @@ const out = [
 fs.writeFileSync(envPath, out, 'utf8');
 
 console.log(`File .env aggiornato: ${envPath}`);
-console.log('Valori impostati automaticamente: MONGODB_URI, JWT_SECRET, PII_ENCRYPTION_KEY, OAUTH_REDIRECT_URI.');
-console.log('Da compilare manualmente: credenziali OAuth (Google e, se usato, UniTrento).');
+console.log('Valori impostati automaticamente: JWT_SECRET, PII_ENCRYPTION_KEY, OAUTH_REDIRECT_URI.');
+console.log('MONGODB_URI: preso da process.env.MONGODB_URI se presente, altrimenti placeholder da compilare.');
+console.log('Da compilare manualmente: MONGODB_URI (se non in env) e credenziali OAuth (Google e, se usato, UniTrento).');
